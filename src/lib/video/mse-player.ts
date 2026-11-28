@@ -7,7 +7,7 @@ import {
   spsDimensions,
 } from "./h264";
 import { createInitSegment, createMediaSegment } from "./fmp4";
-import { createSegmentQueue, trimRange } from "./mse-queue-core";
+import { createSegmentQueue, MSE_EMPTY_STUCK_MS, MSE_STRANDED_SECONDS, quotaRange, strandedSeekTarget, trimRange } from "./mse-queue-core";
 
 /** Access units held while the MediaSource opens. Past this, wait for the next keyframe. */
 const MAX_HELD = 120;
@@ -53,6 +53,8 @@ export class MseH264Player {
   private keyTimes: number[] = [];
   private lastSeekAt = 0;
   private raf = 0;
+  private emptySince: number | null = null;
+  private lastStuckAt = 0;
   private closed = false;
   private painted = false;
 
@@ -65,6 +67,8 @@ export class MseH264Player {
     ) => void,
     private onPlaying: () => void,
     private onError: (message: string) => void,
+    /** The element has had nothing buffered for a while although pictures were appended: start the player over. */
+    private onStuck?: () => void,
   ) {
     this.video = document.createElement("video");
     this.video.muted = true;
@@ -103,9 +107,18 @@ export class MseH264Player {
    */
   get played(): number {
     // Playback position in ms. Not `getVideoPlaybackQuality().totalVideoFrames`: Chromium keeps counting decoded
-    // frames on a paused element, so a stalled picture would still look like progress.
-    return Math.round(this.video.currentTime * 1000);
+    // frames on a paused element, so a stalled picture would still look like progress. And only while the playhead
+    // is on buffered video: past the data (or with nothing buffered) the clock runs on over a frozen picture.
+    const video = this.video;
+    const buffered = video.buffered;
+    const onVideo =
+      buffered.length > 0 &&
+      video.currentTime >= buffered.start(0) - 0.05 &&
+      video.currentTime <= buffered.end(buffered.length - 1) + MSE_STRANDED_SECONDS;
+    if (onVideo) this.lastPlayed = Math.round(video.currentTime * 1000);
+    return this.lastPlayed;
   }
+  private lastPlayed = 0;
 
   /** What the hidden video element is doing, for the perf report. */
   health(): MsePlaybackHealth {
@@ -137,6 +150,7 @@ export class MseH264Player {
     }
     if (video.buffered.length > 0) {
       const end = video.buffered.end(video.buffered.length - 1);
+      if (this.seekIfStranded()) return "jumped";
       if (end - video.currentTime > 1) {
         try {
           video.currentTime = Math.max(video.currentTime, end - 0.1);
@@ -293,8 +307,10 @@ export class MseH264Player {
       if (quota && this.video.buffered.length > 0) {
         this.queue.unshift(next);
         try {
+          // Only up to a keyframe: a cut inside a GOP removes the whole GOP, the picture on screen included.
           const start = this.video.buffered.start(0);
-          sb.remove(start, start + 1);
+          const range = quotaRange(start, this.video.currentTime, this.keyTimes) ?? { start, end: start + 1 };
+          sb.remove(range.start, range.end);
         } catch {
           if (!this.closed) this.onError("H264 playback failed");
         }
@@ -309,7 +325,8 @@ export class MseH264Player {
   private trim(sb: SourceBuffer) {
     const now = performance.now();
     if (now - this.lastTrimAt < 2000 || this.video.buffered.length === 0) return;
-    const range = trimRange(this.video.buffered.start(0), this.video.currentTime);
+    const buffered = this.video.buffered;
+    const range = trimRange(buffered.start(0), this.video.currentTime, buffered.end(buffered.length - 1), this.keyTimes);
     if (!range) return;
     this.lastTrimAt = now;
     try {
@@ -319,10 +336,52 @@ export class MseH264Player {
     }
   }
 
+  /**
+   * Pictures were appended and nothing is buffered: the element has nothing to show and no seek can help (a hidden
+   * tab used to empty the buffer that way). Only a new player does. Runs on animation frames, so only while visible.
+   */
+  private watchEmpty() {
+    const now = performance.now();
+    if (this.video.buffered.length > 0 || !this.sb || this.appendedCount === 0) {
+      this.emptySince = null;
+      return;
+    }
+    this.emptySince ??= now;
+    if (now - this.emptySince < MSE_EMPTY_STUCK_MS || now - this.lastStuckAt < 5000) return;
+    this.lastStuckAt = now;
+    this.onStuck?.();
+  }
+
+  /**
+   * A hidden tab lets the element's clock run on while the pictures are appended behind it; on return the
+   * playhead is past all buffered video and the last frame stays up for ever. Seek back onto the video.
+   */
+  private seekIfStranded(): boolean {
+    const video = this.video;
+    if (video.buffered.length === 0) return false;
+    const now = performance.now();
+    if (now - this.lastSeekAt < 1000) return false;
+    const target = strandedSeekTarget(
+      video.buffered.start(0),
+      video.buffered.end(video.buffered.length - 1),
+      video.currentTime,
+    );
+    if (target === null) return false;
+    this.lastSeekAt = now;
+    try {
+      video.currentTime = target;
+      if (video.paused) void video.play().catch(() => {});
+    } catch {
+      // seeking while the buffer updates; the next look tries again
+    }
+    return true;
+  }
+
   /** Jump only to a keyframe, and not on every frame. */
   private catchUp() {
     const video = this.video;
     if (video.buffered.length === 0) return;
+    if (this.seekIfStranded()) return;
     const end = video.buffered.end(video.buffered.length - 1);
     if (end - video.currentTime < 0.75) return;
     const now = performance.now();
@@ -343,6 +402,7 @@ export class MseH264Player {
     if (this.closed) return;
     const width = this.video.videoWidth;
     const height = this.video.videoHeight;
+    this.watchEmpty();
     if (width > 0 && height > 0) {
       this.paint(this.video, width, height);
       this.catchUp();
