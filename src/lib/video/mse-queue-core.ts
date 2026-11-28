@@ -75,3 +75,24 @@ export function trimRange(bufferedStart: number, currentTime: number): { start: 
   const end = currentTime - MSE_KEEP_BEHIND_SECONDS;
   return end - bufferedStart >= 2 ? { start: bufferedStart, end } : null;
 }
+
+/** The playhead may sit this far past the newest buffered picture before it counts as stranded (normal starvation is a few frames). */
+export const MSE_STRANDED_SECONDS = 0.5;
+
+/**
+ * Where to seek when the playhead is not on the buffered video: past its end (a hidden tab let the clock run on
+ * while pictures were appended behind it, so the element shows its last frame for ever), or before its start.
+ * `end` is the newest buffered time, `keyTimes` the recent keyframe times. Returns the time to seek to, or null
+ * when the playhead is where it should be.
+ */
+export function strandedSeekTarget(
+  bufferedStart: number,
+  bufferedEnd: number,
+  currentTime: number,
+  keyTimes: readonly number[],
+): number | null {
+  if (!(bufferedEnd > bufferedStart)) return null;
+  if (currentTime >= bufferedStart - 0.05 && currentTime <= bufferedEnd + MSE_STRANDED_SECONDS) return null;
+  const key = [...keyTimes].reverse().find((time) => time >= bufferedStart && time < bufferedEnd - 0.02);
+  return key ?? Math.max(bufferedStart, bufferedEnd - 0.1);
+}

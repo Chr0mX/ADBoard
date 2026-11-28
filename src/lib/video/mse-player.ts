@@ -7,7 +7,7 @@ import {
   spsDimensions,
 } from "./h264";
 import { createInitSegment, createMediaSegment } from "./fmp4";
-import { createSegmentQueue, trimRange } from "./mse-queue-core";
+import { createSegmentQueue, strandedSeekTarget, trimRange } from "./mse-queue-core";
 
 /** Access units held while the MediaSource opens. Past this, wait for the next keyframe. */
 const MAX_HELD = 120;
@@ -137,6 +137,7 @@ export class MseH264Player {
     }
     if (video.buffered.length > 0) {
       const end = video.buffered.end(video.buffered.length - 1);
+      if (this.seekIfStranded()) return "jumped";
       if (end - video.currentTime > 1) {
         try {
           video.currentTime = Math.max(video.currentTime, end - 0.1);
@@ -319,10 +320,37 @@ export class MseH264Player {
     }
   }
 
+  /**
+   * A hidden tab lets the element's clock run on while the pictures are appended behind it; on return the
+   * playhead is past all buffered video and the last frame stays up for ever. Seek back onto the video.
+   */
+  private seekIfStranded(): boolean {
+    const video = this.video;
+    if (video.buffered.length === 0) return false;
+    const now = performance.now();
+    if (now - this.lastSeekAt < 1000) return false;
+    const target = strandedSeekTarget(
+      video.buffered.start(0),
+      video.buffered.end(video.buffered.length - 1),
+      video.currentTime,
+      this.keyTimes,
+    );
+    if (target === null) return false;
+    this.lastSeekAt = now;
+    try {
+      video.currentTime = target;
+      if (video.paused) void video.play().catch(() => {});
+    } catch {
+      // seeking while the buffer updates; the next look tries again
+    }
+    return true;
+  }
+
   /** Jump only to a keyframe, and not on every frame. */
   private catchUp() {
     const video = this.video;
     if (video.buffered.length === 0) return;
+    if (this.seekIfStranded()) return;
     const end = video.buffered.end(video.buffered.length - 1);
     if (end - video.currentTime < 0.75) return;
     const now = performance.now();

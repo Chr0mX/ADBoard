@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createSegmentQueue, trimRange } from "./mse-queue-core.ts";
+import { createSegmentQueue, strandedSeekTarget, trimRange } from "./mse-queue-core.ts";
 
 test("the queue never grows past its limit and resumes on a keyframe", () => {
   const queue = createSegmentQueue<number>(3);
@@ -36,4 +36,13 @@ test("played video is trimmed only when a few seconds are behind", () => {
   assert.equal(trimRange(0, 5.5), null);
   assert.deepEqual(trimRange(0, 10), { start: 0, end: 6 });
   assert.deepEqual(trimRange(100, 120), { start: 100, end: 116 });
+});
+
+test("a playhead past all buffered video (a tab that was hidden) is sent back onto it, to a keyframe if known", () => {
+  assert.equal(strandedSeekTarget(90, 93, 116, [91, 92.5]), 92.5);
+  assert.equal(strandedSeekTarget(90, 93, 116, []), 92.9);
+  assert.equal(strandedSeekTarget(90, 93, 93.4, [92]), null, "a few frames of starvation is normal");
+  assert.equal(strandedSeekTarget(90, 93, 91, [92]), null, "inside the buffer");
+  assert.equal(strandedSeekTarget(90, 93, 80, [92]), 92, "before the buffer (trimmed under the playhead)");
+  assert.equal(strandedSeekTarget(0, 0, 5, []), null, "nothing buffered");
 });
