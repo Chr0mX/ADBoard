@@ -1264,6 +1264,11 @@ class SharedStream {
       (message) => {
         if (generation === this.generation) this.setState({ decodeState: "error", error: message });
       },
+      () => {
+        if (generation !== this.generation || !this.socket) return;
+        this.note("mse-empty");
+        this.recoverDecoder();
+      },
     );
   }
 

@@ -70,11 +70,22 @@ export function createSegmentQueue<T>(limit = MAX_MSE_QUEUE): BoundedSegmentQueu
 /** Keep at most this many seconds of already played video in the SourceBuffer. */
 export const MSE_KEEP_BEHIND_SECONDS = 4;
 
-/** The range of played media to remove, or null when there is too little to bother. */
-export function trimRange(bufferedStart: number, currentTime: number): { start: number; end: number } | null {
-  const end = currentTime - MSE_KEEP_BEHIND_SECONDS;
+/**
+ * The range of played media to remove, or null when there is too little to bother. It never reaches into the
+ * newest `MSE_KEEP_BEHIND_SECONDS` of the buffer, whatever the playhead says: a playhead stranded past the data
+ * (a hidden tab) would otherwise have every buffered picture removed, and the element would show nothing for good.
+ */
+export function trimRange(
+  bufferedStart: number,
+  currentTime: number,
+  bufferedEnd: number = Number.POSITIVE_INFINITY,
+): { start: number; end: number } | null {
+  const end = Math.min(currentTime, bufferedEnd) - MSE_KEEP_BEHIND_SECONDS;
   return end - bufferedStart >= 2 ? { start: bufferedStart, end } : null;
 }
+
+/** Nothing buffered for this long, with pictures appended and the page visible, counts as a stuck player. */
+export const MSE_EMPTY_STUCK_MS = 1200;
 
 /** The playhead may sit this far past the newest buffered picture before it counts as stranded (normal starvation is a few frames). */
 export const MSE_STRANDED_SECONDS = 0.5;

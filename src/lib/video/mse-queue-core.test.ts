@@ -46,3 +46,9 @@ test("a playhead past all buffered video (a tab that was hidden) is sent back on
   assert.equal(strandedSeekTarget(90, 93, 80, [92]), 92, "before the buffer (trimmed under the playhead)");
   assert.equal(strandedSeekTarget(0, 0, 5, []), null, "nothing buffered");
 });
+
+test("trim never removes the newest video, even when the playhead is stranded past it", () => {
+  assert.deepEqual(trimRange(90, 116, 93), null, "a playhead 23 s ahead of the data must not empty the buffer");
+  assert.deepEqual(trimRange(80, 116, 93), { start: 80, end: 89 });
+  assert.deepEqual(trimRange(0, 10, 10.2), { start: 0, end: 6 }, "a normal playhead trims as before");
+});
