@@ -280,7 +280,7 @@ function AccountDialog({
       }}
     >
       <section className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-6 shadow-lg">
-        <h2 id="adboard-account-title" className="font-display text-xl font-bold text-[var(--pc-ink)]">
+        <h2 id="adboard-account-title" className="font-display text-xl font-semibold text-[var(--pc-ink)]">
           {hasAccount ? "Change password" : "Set a password"}
         </h2>
         {!hasAccount && (
@@ -368,7 +368,7 @@ function Screen({ children }: { children: ReactNode }) {
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-6 shadow-lg">
-      <h1 className="font-display text-xl font-bold tracking-tight text-[var(--pc-ink)]">{title}</h1>
+      <h1 className="font-display text-xl font-semibold tracking-tight text-[var(--pc-ink)]">{title}</h1>
       {children}
     </section>
   );

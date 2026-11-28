@@ -1,5 +1,6 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import { SwitchRow } from "@/components/ui/switch";
 import { saveBlob } from "@/lib/api/download";
 import { useEffect, useState } from "react";
@@ -409,8 +410,9 @@ function RecoveryList() {
           data-recovery={device.id}
           className="rounded-xl border border-[var(--pc-warn)]/40 bg-[var(--pc-warn-soft)] p-3"
         >
-          <p className="font-display text-sm font-semibold text-[var(--pc-warn)]">
-            ⚠ {device.name} Offline
+          <p className="flex items-center gap-2 font-display text-sm font-semibold text-[var(--pc-warn)]">
+            <TriangleAlert className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
+            {device.name} offline
           </p>
           <p className="mt-1 text-xs text-[var(--pc-muted)]">
             Last seen: {formatSeen(desk.lastSeen[device.id])}
@@ -418,7 +420,7 @@ function RecoveryList() {
           <div className="mt-2 flex flex-wrap gap-2">
             <Action label="Reconnect" disabled={busyId === device.id} onClick={() => void recover(device, "reconnect")} />
             <Action label="Restart ADB" disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
-            <Action label="View Logs" onClick={() => desk.open("developer", "logs", device.id)} />
+            <Action label="View logs" onClick={() => desk.open("developer", "logs", device.id)} />
           </div>
           {notes[device.id] && <p className="mt-1 text-xs text-[var(--pc-muted)]">{notes[device.id]}</p>}
         </article>

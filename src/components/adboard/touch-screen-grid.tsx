@@ -1,6 +1,7 @@
 "use client";
 
 import { countRender } from "@/lib/video/perf-core";
+import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import { createSerialQueue, shouldSendMove } from "@/lib/ui/pointer-flow";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { tileFlags } from "@/lib/ui/tile-flags";
@@ -796,7 +797,7 @@ const TouchScreenTile = memo(function TouchScreenTile({
             <div
               className="pointer-events-none absolute inset-0"
               style={{
-                background: `linear-gradient(165deg, hsl(${device.wallpaperHue} 42% 22%), hsl(${(device.wallpaperHue + 40) % 360} 28% 10%))`,
+                background: phoneWallpaper(device.wallpaperHue),
               }}
             />
             {configured && (
@@ -940,7 +941,7 @@ const TouchScreenTile = memo(function TouchScreenTile({
         <div
           className="pointer-events-none absolute inset-0"
           style={{
-            background: `linear-gradient(165deg, hsl(${device.wallpaperHue} 42% 22%), hsl(${(device.wallpaperHue + 40) % 360} 28% 10%))`,
+            background: phoneWallpaper(device.wallpaperHue),
           }}
         />
         {configured && (

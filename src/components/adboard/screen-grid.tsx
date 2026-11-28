@@ -1,6 +1,7 @@
 "use client";
 
 import { useDeviceVideo } from "@/hooks/use-device-video";
+import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import type { SelectionEvent } from "@/hooks/use-adboard";
 import { cn } from "@/lib/utils";
 import type { Device } from "@/lib/devices/types";
@@ -134,7 +135,7 @@ function ScreenTile({
         <div
           className="absolute inset-0"
           style={{
-            background: `linear-gradient(165deg, hsl(${device.wallpaperHue} 42% 22%), hsl(${(device.wallpaperHue + 40) % 360} 28% 10%))`,
+            background: phoneWallpaper(device.wallpaperHue),
           }}
         />
         {configured && (

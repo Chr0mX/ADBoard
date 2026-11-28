@@ -1,5 +1,6 @@
 "use client";
 
+import { Check, Minus, X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Device, DeviceOpResult } from "@/lib/devices/types";
@@ -143,12 +144,20 @@ export function ResultList({ rows }: { rows: ResultRow[] }) {
           <span className="w-24 shrink-0 text-[var(--pc-ink)]">{row.deviceName}</span>
           <span
             className={cn(
+              "inline-flex items-center gap-1",
               row.state === "ok" && "text-[var(--pc-signal)]",
               row.state === "error" && "text-[var(--pc-warn)]",
               row.state === "skipped" && "text-[var(--pc-muted)]",
             )}
           >
-            {row.state === "ok" ? "✓" : row.state === "error" ? "✕" : "—"} {row.detail}
+            {row.state === "ok" ? (
+              <Check className="size-4 shrink-0" strokeWidth={1.5} aria-label="done" />
+            ) : row.state === "error" ? (
+              <X className="size-4 shrink-0" strokeWidth={1.5} aria-label="failed" />
+            ) : (
+              <Minus className="size-4 shrink-0" strokeWidth={1.5} aria-label="skipped" />
+            )}
+            {row.detail}
           </span>
         </li>
       ))}

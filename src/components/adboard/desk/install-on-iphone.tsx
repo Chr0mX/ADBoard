@@ -38,7 +38,7 @@ export function InstallOnIphone() {
       <h3 className="t-heading text-[var(--pc-ink)]">Install on iPhone</h3>
       {platform.standalone ? (
         <p className="text-xs text-[var(--pc-muted)]">
-          Running as a Home Screen app ✓. After an ADBoard update, remove the icon and add it again from Safari so iOS picks up the new version.
+          Running as a Home Screen app. After an ADBoard update, remove the icon and add it again from Safari so iOS picks up the new version.
         </p>
       ) : (
         <ol className="list-decimal space-y-1 pl-5 text-xs text-[var(--pc-ink)]">

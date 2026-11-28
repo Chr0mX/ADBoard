@@ -1,5 +1,6 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
 import { AppIcon } from "@/components/adboard/app-icon";
@@ -136,7 +137,7 @@ export function AppsPanel() {
             </button>
           </div>
           {library.apps.length === 0 && (
-            <EmptyState title="No apps saved yet." action={<button type="button" className="pc-toggle pc-toggle-md" onClick={() => setAdding({})}>Add app</button>}>
+            <EmptyState title="No apps saved yet" action={<button type="button" className="pc-toggle pc-toggle-md" onClick={() => setAdding({})}>Add app</button>}>
               Save an app here to launch it on one phone or on all of them with one tap.
             </EmptyState>
           )}
@@ -177,10 +178,11 @@ export function AppsPanel() {
                     <button
                       type="button"
                       data-add-app
-                      className="flex min-h-24 items-center justify-center rounded-xl border border-dashed border-[var(--pc-line)] text-sm"
+                      className="flex min-h-24 items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--pc-line)] text-sm"
                       onClick={() => setAdding({ group: "Custom" })}
                     >
-                      ➕ Add App
+                      <Plus className="size-4 text-[var(--pc-muted)]" strokeWidth={1.5} aria-hidden />
+                      Add app
                     </button>
                   )}
                 </div>

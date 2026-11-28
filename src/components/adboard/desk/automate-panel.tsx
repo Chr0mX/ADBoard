@@ -250,7 +250,7 @@ function JobLibrary({
           </p>
         )}
         {library.macros.length === 0 && (
-          <EmptyState title="No saved jobs yet.">Add an action below, or press New job.</EmptyState>
+          <EmptyState title="No saved jobs yet">Add an action below, or press New job.</EmptyState>
         )}
         {folders.map((folder) => (
           <div key={folder} className="flex flex-col gap-1" data-shell-folder={folder}>
@@ -338,7 +338,7 @@ function JobLibrary({
                   </div>
                   <p className="text-meta text-[var(--pc-muted)]">{action.description}</p>
                   {action.recordedOnly ? (
-                    <p className="text-meta italic text-[var(--pc-muted)]">Made with Record touches in Control; appears here as a job in “Recorded”.</p>
+                    <p className="text-meta text-[var(--pc-muted)]">Made with Record touches in Control; appears here as a job in “Recorded”.</p>
                   ) : (
                     <button
                       type="button"

@@ -184,7 +184,7 @@ export function StepList({
                 className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-1 text-left"
               >
                 <span
-                  className="flex size-6 shrink-0 items-center justify-center rounded-full text-meta font-bold text-[#071016]"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full text-meta font-semibold text-[#071016]"
                   style={{ backgroundColor: stepColor(index) }}
                 >
                   {index + 1}

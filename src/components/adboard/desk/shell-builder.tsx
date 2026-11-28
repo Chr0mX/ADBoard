@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Crosshair, Play, Square, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Copy, Crosshair, Play, Square, Trash2 } from "lucide-react";
 import {
   ACTIONS,
   CATEGORIES,
@@ -473,7 +473,7 @@ function JobEditor({ macro, focusStepId }: { macro: SavedMacro; focusStepId: str
                       ? "Ready"
                       : "Offline"
                     : item.status === "done"
-                      ? "Completed ✓"
+                      ? "Completed"
                       : item.status === "failed"
                         ? `Step ${item.step} failed${item.detail ? `: ${item.detail}` : ""}`
                         : item.status === "skipped"
@@ -619,7 +619,7 @@ function StepRow({
         <button type="button" aria-expanded={selected} onClick={onSelect} className="flex min-h-12 min-w-0 flex-1 items-center gap-2 py-1 text-left">
           <span
             className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-full text-meta font-bold",
+              "flex size-6 shrink-0 items-center justify-center rounded-full text-meta font-semibold",
               touchGeometry(step) ? "text-[#071016]" : "border border-[var(--pc-line)] text-[var(--pc-ink)]",
             )}
             style={touchGeometry(step) ? { backgroundColor: stepColor(index) } : undefined}
@@ -641,7 +641,7 @@ function StepRow({
                   )}
                   title={status.detail}
                 >
-                  {status.status === "ok" ? "✓" : status.status}
+                  {status.status === "ok" ? <Check className="inline size-4" strokeWidth={1.5} aria-label="ok" /> : status.status}
                 </span>
               )}
             </span>
@@ -687,7 +687,7 @@ function StepEditor({
     <div className="flex flex-col gap-2 border-t border-[var(--pc-line)] p-3" data-shell-editor>
       {action ? (
         <p className="text-xs text-[var(--pc-muted)]">
-          {action.description} <span className="italic">{MECHANISM_LABEL[action.mechanism].hint}.</span>
+          {action.description} <span>{MECHANISM_LABEL[action.mechanism].hint}.</span>
         </p>
       ) : (
         <p className="text-xs text-[var(--pc-warn)]">This step type is not supported and fails when run. Delete it or replace it.</p>

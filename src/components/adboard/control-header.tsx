@@ -31,7 +31,7 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
   }, [section]);
   return (
     <header className="relative z-10 flex shrink-0 flex-nowrap items-center gap-2 border-b border-[var(--pc-line)] px-3 py-1 sm:px-4">
-      <h1 className="shrink-0 font-display text-base font-bold tracking-tight text-[var(--pc-ink)]">
+      <h1 className="shrink-0 font-display text-base font-semibold text-[var(--pc-ink)]">
         ADBoard
       </h1>
 
@@ -80,10 +80,12 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
               <span
                 data-events-badge={badge}
                 title={`${badge} new warning${badge === 1 ? "" : "s"} or error${badge === 1 ? "" : "s"}`}
-                className={`ml-1.5 inline-flex min-w-5 items-center justify-center rounded-full px-1 text-meta font-bold text-[var(--pc-on-warn)] ${
-                  alerts.worst === "warning" ? "bg-[var(--pc-caution)]" : "bg-[var(--pc-warn)]"
-                }`}
+                className="ml-1.5 inline-flex items-center gap-1 text-meta tabular-nums text-[var(--pc-muted)]"
               >
+                <span
+                  aria-hidden
+                  className={`size-1.5 rounded-full ${alerts.worst === "warning" ? "bg-[var(--pc-caution)]" : "bg-[var(--pc-warn)]"}`}
+                />
                 {badge}
               </span>
             )}

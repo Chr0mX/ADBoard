@@ -1,6 +1,7 @@
 "use client";
 
 import { countRender } from "@/lib/video/perf-core";
+import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Camera,
@@ -1312,10 +1313,7 @@ export function PhoneScreen({
               aspectRatio: fitted.width > 0 ? undefined : `${videoWidth} / ${videoHeight}`,
               background: offline
                 ? "linear-gradient(160deg, #1a1f24 0%, #0c0e10 100%)"
-                : `linear-gradient(165deg,
-                    hsl(${device.wallpaperHue} 42% 22%) 0%,
-                    hsl(${(device.wallpaperHue + 40) % 360} 35% 14%) 55%,
-                    hsl(${(device.wallpaperHue + 80) % 360} 28% 10%) 100%)`,
+                : phoneWallpaper(device.wallpaperHue),
             }}
           >
             {/* H264 canvas — always mounted when agent configured so decoder can paint */}
@@ -1339,21 +1337,6 @@ export function PhoneScreen({
             {/* Placeholder / mock chrome when not decoding live video */}
             {!offline && device && !showingVideo && !awaitingPicture && (
               <>
-                <div className="pointer-events-none absolute inset-0 opacity-40">
-                  <div
-                    className="absolute -right-10 top-16 h-40 w-40 rounded-full blur-3xl"
-                    style={{
-                      background: `hsl(${device.wallpaperHue} 70% 55% / 0.5)`,
-                    }}
-                  />
-                  <div
-                    className="absolute -left-8 bottom-24 h-36 w-36 rounded-full blur-3xl"
-                    style={{
-                      background: `hsl(${(device.wallpaperHue + 90) % 360} 60% 50% / 0.35)`,
-                    }}
-                  />
-                </div>
-
                 <div className="relative z-10 flex h-full flex-col px-4 pb-6 pt-9 text-white">
                   <div className="flex items-center justify-between font-mono text-meta opacity-80">
                     <span>09:41</span>
@@ -1363,7 +1346,7 @@ export function PhoneScreen({
                   </div>
 
                   <div className="mt-10 space-y-1">
-                    <p className="font-display text-3xl font-bold tracking-tight">
+                    <p className="font-display text-3xl font-semibold tracking-tight">
                       {device.name}
                     </p>
                     <p className="text-sm text-white/70">{device.model}</p>

@@ -320,7 +320,7 @@ function DockSteps({
               className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-left"
             >
               <span
-                className="flex size-5 shrink-0 items-center justify-center rounded-full text-meta font-bold text-[#071016]"
+                className="flex size-5 shrink-0 items-center justify-center rounded-full text-meta font-semibold text-[#071016]"
                 style={{ backgroundColor: stepColor(index) }}
               >
                 {index + 1}

@@ -164,7 +164,7 @@ export function ShellPreview({
               >
                 <span
                   className={cn(
-                    "flex items-center justify-center rounded-full font-bold shadow-[0_0_0_2px_rgba(0,0,0,0.55)] transition-transform",
+                    "flex items-center justify-center rounded-full font-semibold shadow-[0_0_0_2px_rgba(0,0,0,0.55)] transition-transform",
                     end === "end" ? "size-5 border-2 bg-transparent text-meta" : "size-7 text-meta text-[#071016]",
                     selected ? "scale-110" : "opacity-60",
                     step.enabled === false && "opacity-30",

@@ -264,7 +264,7 @@ export function EventsPanel({ desktop = false }: { desktop?: boolean } = {}) {
             <input
               type="search"
               value={search}
-              placeholder="Search: phone, macro, error, run id…"
+              placeholder="Search events"
               onChange={(event) => setSearch(event.target.value)}
               className={cn(fieldClass, "w-full pl-8")}
               data-events-search
@@ -611,7 +611,7 @@ function MacroStatsCard({
                 </div>
                 <div className="flex items-center gap-2" aria-label={`${pct}% of runs finished`}>
                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--pc-line)]">
-                    <div className={cn("h-full", pct >= 90 ? "bg-[var(--pc-signal)]" : pct >= 50 ? "bg-[#f1c40f]" : "bg-[var(--pc-warn)]")} style={{ width: `${pct}%` }} />
+                    <div className={cn("h-full", pct >= 90 ? "bg-[var(--pc-signal)]" : pct >= 50 ? "bg-[var(--pc-caution)]" : "bg-[var(--pc-warn)]")} style={{ width: `${pct}%` }} />
                   </div>
                   <span className="w-10 text-right text-meta text-[var(--pc-ink)]">{pct}%</span>
                 </div>
