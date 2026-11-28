@@ -43,7 +43,7 @@ ADBoard\
 ├── logs\            adboard.log (rotated at 5 MB, 3 kept), shell_run_history.json
 │                    events.jsonl                 event history (Events tab), one event per line, bounded by its limits
 │                    .adboard-running             present while ADBoard runs; tells a crash from a clean stop
-│                    video-diagnostics-<time>-<trigger>.json   video freeze snapshots (newest 50 kept)
+│                    video-diagnostics-<time>-<trigger>.json   old video freeze snapshots; the page no longer saves new ones
 ├── backups\         history\     the last 20 saved versions of each store (Macros → Versions)
 │                    deleted\     files of deleted or renamed macros and scripts
 │                    corrupt\     copies of files that could not be read
