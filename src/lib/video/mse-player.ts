@@ -7,7 +7,7 @@ import {
   spsDimensions,
 } from "./h264";
 import { createInitSegment, createMediaSegment } from "./fmp4";
-import { createSegmentQueue, MSE_EMPTY_STUCK_MS, MSE_STRANDED_SECONDS, strandedSeekTarget, trimRange } from "./mse-queue-core";
+import { createSegmentQueue, MSE_EMPTY_STUCK_MS, MSE_STRANDED_SECONDS, quotaRange, strandedSeekTarget, trimRange } from "./mse-queue-core";
 
 /** Access units held while the MediaSource opens. Past this, wait for the next keyframe. */
 const MAX_HELD = 120;
@@ -307,8 +307,10 @@ export class MseH264Player {
       if (quota && this.video.buffered.length > 0) {
         this.queue.unshift(next);
         try {
+          // Only up to a keyframe: a cut inside a GOP removes the whole GOP, the picture on screen included.
           const start = this.video.buffered.start(0);
-          sb.remove(start, start + 1);
+          const range = quotaRange(start, this.video.currentTime, this.keyTimes) ?? { start, end: start + 1 };
+          sb.remove(range.start, range.end);
         } catch {
           if (!this.closed) this.onError("H264 playback failed");
         }
@@ -324,7 +326,7 @@ export class MseH264Player {
     const now = performance.now();
     if (now - this.lastTrimAt < 2000 || this.video.buffered.length === 0) return;
     const buffered = this.video.buffered;
-    const range = trimRange(buffered.start(0), this.video.currentTime, buffered.end(buffered.length - 1));
+    const range = trimRange(buffered.start(0), this.video.currentTime, buffered.end(buffered.length - 1), this.keyTimes);
     if (!range) return;
     this.lastTrimAt = now;
     try {
@@ -363,7 +365,6 @@ export class MseH264Player {
       video.buffered.start(0),
       video.buffered.end(video.buffered.length - 1),
       video.currentTime,
-      this.keyTimes,
     );
     if (target === null) return false;
     this.lastSeekAt = now;
