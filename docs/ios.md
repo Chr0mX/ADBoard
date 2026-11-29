@@ -73,6 +73,24 @@ A step that is still working (finding the phone, mounting the disk image, starti
 
 The disk image is mounted by `mounter auto-mount`, which downloads the image the first time. Its last output line is shown as progress. If it has not finished after 5 minutes ADBoard stops it and says to unlock the phone and check the internet connection; it is tried again after pressing Restart. Every command and the end of its output is written to `logs\ios\commands.log`, and the mount's full output to `logs\ios\ios-<udid>-mount.log`.
 
+## Taps, swipes and typing
+
+Control sends input to an iPhone through WebDriverAgent (`ios/input.rs`); the same routes, buttons and macros as for Android phones.
+
+| Page action | What the iPhone gets |
+|---|---|
+| Click | a tap |
+| Press and hold for 0.5 s or more without moving | a long press |
+| Drag | a swipe, sent when the button is released, taking as long as the drag took (60 ms to 1.5 s) |
+| Macro / scroll gesture with one finger | that path, with its timing |
+| Typing, paste | typed into the focused field (a paste types the text; the clipboard itself is not shared) |
+| Enter, Backspace, Tab, Space | the same key; other special keys are ignored |
+| Home, volume up/down | the buttons; Power locks the phone |
+| Back | an edge swipe from the left (iOS has no Back button) |
+| Recent | App Switcher: swipe up and hold, or a double Home press on phones with a Home button |
+
+Limits: WebDriverAgent plays a gesture per request, so there is no live drag (an item does not follow the pointer) and each action takes roughly 100-200 ms. A click is sent when the button is released. Multi-finger gestures are refused with a message. Typing needs a focused text field.
+
 ## Reaching WebDriverAgent
 
 WebDriverAgent's HTTP server keeps a connection open after it answers, and so does the USB forward. ADBoard therefore reads each answer by its `Content-Length` (or its last chunk) and never waits for the connection to close; waiting for the close made the readiness check time out even though WebDriverAgent was running. If WebDriverAgent still does not answer within 90 s the message says which case it is: the forward cannot reach the phone's port 8100, the connection was accepted but nothing answered, or something that is not WebDriverAgent answered. Each readiness request may take up to 5 s.

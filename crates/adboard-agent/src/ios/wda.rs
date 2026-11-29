@@ -226,6 +226,37 @@ impl Wda {
         .await
     }
 
+    /// A swipe that holds at the end before lifting (the App Switcher gesture on phones without a Home button).
+    pub async fn swipe_hold(&mut self, from: (f64, f64), to: (f64, f64), duration_ms: u32, hold_ms: u32) -> Result<(), WdaError> {
+        self.pointer(vec![
+            json!({"type": "pointerMove", "duration": 0, "x": from.0.round(), "y": from.1.round()}),
+            json!({"type": "pointerDown"}),
+            json!({"type": "pointerMove", "duration": duration_ms.max(1), "x": to.0.round(), "y": to.1.round()}),
+            json!({"type": "pause", "duration": hold_ms}),
+            json!({"type": "pointerUp"}),
+        ])
+        .await
+    }
+
+    /// One finger along a path: down at the first point, a timed move to each next point, up.
+    pub async fn stroke(&mut self, points: &[(f64, f64)], total_ms: u32) -> Result<(), WdaError> {
+        let Some(first) = points.first() else { return Ok(()) };
+        let mut steps = vec![
+            json!({"type": "pointerMove", "duration": 0, "x": first.0.round(), "y": first.1.round()}),
+            json!({"type": "pointerDown"}),
+        ];
+        let legs = points.len().saturating_sub(1).max(1) as u32;
+        let per = (total_ms / legs).max(1);
+        if points.len() == 1 {
+            steps.push(json!({"type": "pause", "duration": total_ms.max(40)}));
+        }
+        for p in points.iter().skip(1) {
+            steps.push(json!({"type": "pointerMove", "duration": per, "x": p.0.round(), "y": p.1.round()}));
+        }
+        steps.push(json!({"type": "pointerUp"}));
+        self.pointer(steps).await
+    }
+
     pub async fn home(&mut self) -> Result<(), WdaError> {
         self.request("POST", "/wda/homescreen", None).await.map(|_| ())
     }

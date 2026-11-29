@@ -329,6 +329,14 @@ impl AppState {
         };
         let sessions = &self.inner.sessions;
 
+        // A real iPhone: WebDriverAgent plays one finger at a time (the mock iPhone keeps the stub below).
+        if device.platform == adboard_protocol::Platform::Ios && self.inner.ios.handle(&device.serial).is_some() {
+            return match self.inner.ios.gesture(&device.serial, strokes).await {
+                Ok(()) => result(InjectStatus::Ok, Some("WebDriverAgent".into())),
+                Err(e) => result(InjectStatus::Error, Some(e)),
+            };
+        }
+
         if !sessions.adb_available() {
             // Mock fleet: keep the timing so a macro runs at its real pace.
             tokio::time::sleep(Duration::from_millis(u64::from(crate::gesture::total_ms(strokes))))

@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod fetch;
+pub mod input;
 pub mod manager;
 pub mod pmd3;
 pub mod runner;

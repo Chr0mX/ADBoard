@@ -161,6 +161,14 @@ impl IosManager {
         true
     }
 
+    /// Tests: register a phone with a ready-made handle (no runner).
+    #[cfg(test)]
+    pub(crate) fn add_for_test(&self, phone: UsbPhone, handle: Arc<PhoneHandle>) {
+        super::register_serial(&phone.udid);
+        let (cancel, _rx) = watch::channel(false);
+        self.lock().insert(phone.udid.clone(), Entry { phone, handle, cancel, task: None });
+    }
+
     pub fn handle(&self, serial: &str) -> Option<Arc<PhoneHandle>> {
         self.lock().get(serial).map(|e| e.handle.clone())
     }

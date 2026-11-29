@@ -191,6 +191,22 @@ impl SessionManager {
         })
     }
 
+    /// The iPhone manager when `serial` is a real iPhone (one with a WebDriverAgent bring-up). The mock iPhone has
+    /// none and keeps the mock fleet's stubbed input.
+    fn ios_for(&self, serial: &str) -> Option<&Arc<crate::ios::manager::IosManager>> {
+        if !crate::ios::is_ios_serial(serial) {
+            return None;
+        }
+        self.ios.get().filter(|m| m.handle(serial).is_some())
+    }
+
+    fn ios_result(r: Result<(), String>) -> InjectResult {
+        match r {
+            Ok(()) => InjectResult { status: InjectStatus::Ok, detail: Some("WebDriverAgent".into()) },
+            Err(e) => InjectResult { status: InjectStatus::Error, detail: Some(e) },
+        }
+    }
+
     pub fn set_ios(&self, ios: Arc<crate::ios::manager::IosManager>) {
         let _ = self.ios.set(ios);
     }
@@ -1169,6 +1185,10 @@ impl SessionManager {
         if text.len() > 256 * 1024 {
             return Err("clipboard text is too long".into());
         }
+        if let Some(ios) = self.ios_for(serial) {
+            // An iPhone has no shared clipboard here: a paste is typed instead.
+            return if paste { ios.type_text(serial, text).await } else { Err("the clipboard cannot be set on an iPhone".into()) };
+        }
         let sender = {
             let guard = self.sessions.read().await;
             guard.get(serial).and_then(|live| live.control.clone())
@@ -1181,6 +1201,9 @@ impl SessionManager {
 
     pub async fn inject_text(&self, serial: &str, text: &str) -> Result<(), String> {
         self.video_hub.note_input(serial).await;
+        if let Some(ios) = self.ios_for(serial) {
+            return ios.type_text(serial, text).await;
+        }
         let sender = self.control_sender(serial).await;
         let Some(sender) = sender else {
             return Err("scrcpy control is not connected".into());
@@ -1198,6 +1221,9 @@ impl SessionManager {
     ) -> Result<(), String> {
         if action == 0 {
             self.video_hub.note_input(serial).await;
+        }
+        if let Some(ios) = self.ios_for(serial) {
+            return ios.key(serial, action, keycode).await;
         }
         let sender = self.control_sender(serial).await;
         let Some(sender) = sender else {
@@ -1372,6 +1398,10 @@ impl SessionManager {
     pub async fn inject_tap(&self, serial: &str, tap: &MappedTap) -> InjectResult {
         self.video_hub.note_input(serial).await;
         let _ = self.ensure_session(serial).await;
+        if let Some(ios) = self.ios_for(serial) {
+            let (w, h) = (f64::from(tap.width.max(1)), f64::from(tap.height.max(1)));
+            return Self::ios_result(ios.tap(serial, f64::from(tap.x) / w, f64::from(tap.y) / h).await);
+        }
 
         let Some(adb) = self.adb_path.clone() else {
             info!(
@@ -1465,6 +1495,11 @@ impl SessionManager {
     ) -> InjectResult {
         if matches!(phase, PointerPhase::Down | PointerPhase::Up) {
             self.video_hub.note_input(serial).await;
+        }
+        if let Some(ios) = self.ios_for(serial) {
+            let nx = f64::from(x) / f64::from(width.saturating_sub(1).max(1));
+            let ny = f64::from(y) / f64::from(height.saturating_sub(1).max(1));
+            return Self::ios_result(ios.pointer(serial, phase, nx, ny).await);
         }
         let sender = {
             let guard = self.sessions.read().await;
@@ -1644,6 +1679,9 @@ impl SessionManager {
     pub async fn inject_nav(&self, serial: &str, action: NavActionType) -> InjectResult {
         self.video_hub.note_input(serial).await;
         let _ = self.ensure_session(serial).await;
+        if let Some(ios) = self.ios_for(serial) {
+            return Self::ios_result(ios.nav(serial, action).await);
+        }
         let keycode = nav_keycode(action);
 
         let Some(adb) = self.adb_path.clone() else {

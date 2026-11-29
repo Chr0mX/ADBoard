@@ -57,11 +57,13 @@ pub struct PhoneHandle {
     pub size: Mutex<Option<(f64, f64)>>,
     /// Counts each time the phone turns between portrait and landscape (the picture must start again).
     pub turns: std::sync::atomic::AtomicU64,
+    /// Where the finger went down (normalised) and when, until it lifts (see `ios::input`).
+    pub finger: Mutex<Option<super::input::Finger>>,
 }
 
 impl PhoneHandle {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(PhoneState::new()), wda: tokio::sync::Mutex::new(None), size: Mutex::new(None), turns: std::sync::atomic::AtomicU64::new(0) })
+        Arc::new(Self { state: Mutex::new(PhoneState::new()), wda: tokio::sync::Mutex::new(None), size: Mutex::new(None), turns: std::sync::atomic::AtomicU64::new(0), finger: Mutex::new(None) })
     }
 
     pub fn snapshot(&self) -> PhoneState {
