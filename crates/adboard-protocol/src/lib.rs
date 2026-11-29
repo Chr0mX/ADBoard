@@ -13,6 +13,21 @@ pub enum ConnectionType {
     Network,
 }
 
+/// Which operating system a phone runs. Older peers do not send it: they are Android.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    #[default]
+    Android,
+    Ios,
+}
+
+impl Platform {
+    pub fn is_android(&self) -> bool {
+        matches!(self, Platform::Android)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum DeviceStatus {
@@ -133,6 +148,10 @@ pub struct Device {
     /// Marketing name for `model` ("Samsung Galaxy S24") from the device-model cache, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_name: Option<String>,
+    /// `android` unless the phone is an iPhone. Left out of the JSON for Android phones.
+    #[serde(default, skip_serializing_if = "Platform::is_android")]
+    pub platform: Platform,
+    /// The OS version of the phone, whatever the platform (the name is kept for older peers).
     pub android_version: String,
     pub serial: String,
     pub connection: ConnectionType,
@@ -897,6 +916,7 @@ mod tests {
             name: "S24".into(),
             model: "SM-S921B".into(),
             model_name: None,
+            platform: Platform::Android,
             android_version: "14".into(),
             serial: "R5CW90ABC1".into(),
             connection: ConnectionType::Usb,

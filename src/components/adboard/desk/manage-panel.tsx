@@ -341,7 +341,7 @@ function InfoPanel({ device }: { device: Device | null }) {
   const rows: Array<[string, string]> = [
     ["Name", device.name],
     ["Model", fields.model || device.model],
-    ["Android", fields.android || device.androidVersion],
+    [device.platform === "ios" ? "iOS" : "Android", fields.android || device.androidVersion],
     ["Serial", device.serial],
     ["Resolution", `${device.resolution.width} × ${device.resolution.height}`],
     ["Refresh Rate", device.fps ? `${device.fps} Hz` : "—"],
@@ -375,7 +375,7 @@ function parseInfo(text: string) {
   const temp = fields.temperature;
   return {
     model: fields.model,
-    android: fields.android,
+    android: fields.android || fields.ios,
     level: fields.level,
     temperature: temp ? `${(Number(temp) / 10).toFixed(0)}°C` : "",
     storage: fields.storage,

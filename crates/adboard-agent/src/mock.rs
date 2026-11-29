@@ -50,6 +50,7 @@ fn s24(host_id: &str, host_name: &str) -> Device {
             name: "S24".into(),
             model: "SM-S921B".into(),
             model_name: None,
+            platform: adboard_protocol::Platform::Android,
             android_version: "14".into(),
             serial: "R5CW90ABC1".into(),
             connection: ConnectionType::Usb,
@@ -81,6 +82,7 @@ fn s23(host_id: &str, host_name: &str) -> Device {
             name: "S23".into(),
             model: "SM-S911B".into(),
             model_name: None,
+            platform: adboard_protocol::Platform::Android,
             android_version: "14".into(),
             serial: "R3CT50XYZ9".into(),
             connection: ConnectionType::Usb,
@@ -112,6 +114,7 @@ fn pixel(host_id: &str, host_name: &str) -> Device {
             name: "Pixel".into(),
             model: "Pixel 8".into(),
             model_name: None,
+            platform: adboard_protocol::Platform::Android,
             android_version: "15".into(),
             serial: "35251FDH2001XY".into(),
             connection: ConnectionType::Network,
@@ -143,6 +146,7 @@ fn a52(host_id: &str, host_name: &str) -> Device {
             name: "A52".into(),
             model: "SM-A525F".into(),
             model_name: None,
+            platform: adboard_protocol::Platform::Android,
             android_version: "13".into(),
             serial: "R58M31DEAD".into(),
             connection: ConnectionType::Usb,
@@ -165,6 +169,47 @@ fn a52(host_id: &str, host_name: &str) -> Device {
         host_id,
         host_name,
     )
+}
+
+/// A mock iPhone (opt-in with `ADBOARD_MOCK_IOS=1`), so the UI and tests can show an iOS phone
+/// without hardware. Points are in iOS points, the picture is the test pattern like the others.
+fn iphone15(host_id: &str, host_name: &str) -> Device {
+    tag(
+        Device {
+            id: "iphone15".into(),
+            name: "iPhone 15".into(),
+            model: "iPhone15,4".into(),
+            model_name: Some("iPhone 15".into()),
+            platform: adboard_protocol::Platform::Ios,
+            android_version: "17.5".into(),
+            serial: "00008120-001A2B3C4D5E6F01".into(),
+            connection: ConnectionType::Usb,
+            status: DeviceStatus::Online,
+            battery: Some(64),
+            temperature_c: None,
+            cpu_percent: None,
+            memory_percent: None,
+            resolution: DeviceResolution {
+                width: 1170,
+                height: 2532,
+            },
+            fps: Some(15),
+            bitrate_mbps: Some(2.1),
+            latency_ms: Some(140),
+            host: host_name.into(),
+            host_id: Some(host_id.into()),
+            wallpaper_hue: 160,
+        },
+        host_id,
+        host_name,
+    )
+}
+
+/// `ADBOARD_MOCK_IOS=1` adds the mock iPhone to the mock fleet.
+pub fn mock_ios_from_env() -> bool {
+    crate::env::var("MOCK_IOS")
+        .map(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false)
 }
 
 /// `ADBOARD_MOCK_COUNT`: a mock fleet of exactly this many phones (1..=64),
@@ -195,6 +240,14 @@ pub fn mock_fleet_of(host_id: &str, host_name: &str, count: usize) -> Vec<Device
 
 /// Build a mock fleet for the given profile, tagged to `host_id` / `host_name`.
 pub fn mock_fleet(host_id: &str, host_name: &str, profile: MockProfile) -> Vec<Device> {
+    let mut fleet = mock_android_fleet(host_id, host_name, profile);
+    if mock_ios_from_env() && profile != MockProfile::Lxc {
+        fleet.push(iphone15(host_id, host_name));
+    }
+    fleet
+}
+
+fn mock_android_fleet(host_id: &str, host_name: &str, profile: MockProfile) -> Vec<Device> {
     if let Some(count) = mock_count_from_env() {
         return mock_fleet_of(host_id, host_name, count);
     }
@@ -236,6 +289,18 @@ mod tests {
         assert_eq!(fleet.len(), 2);
         assert!(fleet.iter().all(|d| d.effective_host_id() == "windows-host"));
         assert!(fleet.iter().all(|d| d.status == DeviceStatus::Online));
+    }
+
+    #[test]
+    fn the_mock_iphone_is_an_ios_device_and_android_phones_stay_android() {
+        let phone = iphone15("h", "h");
+        assert_eq!(phone.platform, adboard_protocol::Platform::Ios);
+        let json = serde_json::to_value(&phone).unwrap();
+        assert_eq!(json["platform"], "ios");
+        let android = serde_json::to_value(&s24("h", "h")).unwrap();
+        assert!(android.get("platform").is_none(), "Android phones keep the old JSON shape");
+        let back: Device = serde_json::from_value(android).unwrap();
+        assert_eq!(back.platform, adboard_protocol::Platform::Android);
     }
 
     #[test]

@@ -8,6 +8,7 @@ import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
+import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody, TaskbarBody, TaskbarReset } from "@/components/adboard/desk/settings-panel";
 import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
 
@@ -38,6 +39,7 @@ export function SettingsDesktop() {
   const entries: Entry[] = [
     { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "Quality, audio and screen-off for the target phones. Screen size and Quiet Mode change every online phone.", body: <StreamBody /> },
     { id: "virtual", label: "Virtual displays", group: "Phones", title: "Virtual displays", blurb: "Extra Android screens that run their own apps.", body: <VirtualDisplayCard bare /> },
+    { id: "ios", label: "iPhone tools", group: "Phones", title: "iPhone tools", blurb: "What iPhones need on this computer, with a download for the parts ADBoard can fetch.", body: <IosToolsCard bare /> },
     { id: "control", label: "Control", group: "Controls", title: "Control", blurb: "Keyboard, touch diagnostics, cursor, stats and the edge tab.", body: <ControlBody /> },
     { id: "grid", label: "Grid view", group: "Controls", title: "Grid view", blurb: "How the phone tiles are arranged.", body: <GridBody /> },
     { id: "taskbar", label: "Phone taskbar", group: "Controls", title: "Phone taskbar", blurb: "Which tools sit beside Back, Home and Recent.", action: <TaskbarReset />, body: <TaskbarBody /> },

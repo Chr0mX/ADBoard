@@ -1294,3 +1294,26 @@ async fn a_video_heartbeat_says_what_the_phone_produced_and_what_this_socket_was
     assert!(beat["sourceIdleMs"].is_u64(), "{beat}");
     assert_eq!(beat["instance"].as_str().map(str::len), Some(12), "{beat}");
 }
+
+/// The iPhone tools doctor answers with one row per prerequisite, needs the token, and refuses
+/// unknown tools. (No download is started here: it would write into the real tools folder.)
+#[tokio::test]
+async fn ios_tools_doctor_lists_every_prerequisite() {
+    let state = AppState::new(Role::Controller, "ios-test".into(), "ios-test".into(), 0, None);
+    let token = state.api_token().to_string();
+    let app = router_with_auth(state, WebAuth::new(None, false));
+
+    let anonymous = Request::builder().method("GET").uri("/api/ios/tools").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    let response = app.clone().oneshot(json_request("GET", "/api/ios/tools", &token, serde_json::Value::Null)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let doctor: serde_json::Value = serde_json::from_str(&body_text(response).await).unwrap();
+    let ids: Vec<&str> = doctor["checks"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["usbmux", "ffmpeg", "pymobiledevice3", "wda"]);
+    assert!(doctor["checks"].as_array().unwrap().iter().all(|c| ["none", "download", "manual"].contains(&c["action"].as_str().unwrap())));
+    assert!(doctor["folder"].is_string() && doctor["ready"].is_boolean());
+
+    let unknown = json_request("POST", "/api/ios/tools/rm-rf/download", &token, serde_json::Value::Null);
+    assert_eq!(app.clone().oneshot(unknown).await.unwrap().status(), StatusCode::BAD_REQUEST);
+}

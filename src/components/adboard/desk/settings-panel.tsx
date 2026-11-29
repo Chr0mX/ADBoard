@@ -34,6 +34,7 @@ import { TOUCH_DIAGNOSTICS_KEY } from "@/components/adboard/touch-diagnostics";
 import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
+import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 
 /**
  * One place for the app's existing settings. Nothing here has its own
@@ -419,6 +420,8 @@ export function SettingsPanel() {
         </section>
 
         <VirtualDisplayCard />
+
+        <IosToolsCard />
 
         <NotificationsCard />
 

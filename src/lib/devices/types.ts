@@ -1,3 +1,5 @@
+/** Absent means Android (older agents do not send it). */
+export type Platform = "android" | "ios";
 export type ConnectionType = "usb" | "network";
 /**
  * `stale` is made by the page, never sent by the agent: the phone was online at the last answer, but
@@ -18,6 +20,9 @@ export interface Device {
   id: string;
   name: string;
   model: string;
+  /** `android` unless the phone is an iPhone; absent from older agents. */
+  platform?: Platform;
+  /** OS version, whatever the platform. */
   androidVersion: string;
   serial: string;
   connection: ConnectionType;

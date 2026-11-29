@@ -466,6 +466,7 @@ pub fn adb_line_to_device(
         name: short,
         model,
         model_name,
+        platform: adboard_protocol::Platform::Android,
         android_version: "—".into(),
         serial: line.serial.clone(),
         connection: line.connection,

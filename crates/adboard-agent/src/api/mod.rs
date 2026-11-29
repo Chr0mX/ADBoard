@@ -1,5 +1,6 @@
 //! HTTP + WebSocket API for the ADBoard UI + agent mesh.
 
+mod ios;
 mod virtual_display;
 mod wireless;
 mod macros;
@@ -10,6 +11,7 @@ mod ws;
 mod ws_close;
 mod video_diag;
 use auth::*;
+use ios::{ios_tool_download, ios_tools};
 use input::*;
 use monitoring::*;
 use ws::*;
@@ -250,6 +252,8 @@ pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
         .route("/api/notifications/test", post(notifications_test))
         .route("/api/quiet-cycle", get(quiet_cycle_get).put(quiet_cycle_put))
         .route("/api/quiet-cycle/stop", post(quiet_cycle_stop))
+        .route("/api/ios/tools", get(ios_tools))
+        .route("/api/ios/tools/{tool}/download", post(ios_tool_download))
         .route("/api/ocr/status", get(ocr_status))
         .route("/api/ocr/read", post(ocr_read))
         .route("/api/system/storage", get(crate::system_api::storage))

@@ -94,6 +94,26 @@ impl AppState {
                 Err(error) => op_error(device, error),
             };
         }
+        // iPhones have no adb: only touch gestures and the device info are answered here.
+        // Everything else is an Android feature (apps, files, shell, screen size, power) and says so.
+        if device.platform == adboard_protocol::Platform::Ios {
+            match op {
+                "info" => {
+                    return op_ok(
+                        device,
+                        format!(
+                            "model: {}\nios: {}\nserial: {}\nlevel: {}",
+                            device.model,
+                            device.android_version,
+                            device.serial,
+                            device.battery.map(|n| n.to_string()).unwrap_or_default(),
+                        ),
+                    )
+                }
+                "tap" | "swipe" | "longPress" => {}
+                _ => return op_error(device, format!("\"{op}\" is not available for iPhones")),
+            }
+        }
         if op == "displaySize" {
             return self.apply_display_size(device, arg).await;
         }

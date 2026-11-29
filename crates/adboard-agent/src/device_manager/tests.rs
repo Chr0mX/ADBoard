@@ -397,6 +397,7 @@ fn sample(serial: &str, status: DeviceStatus) -> Device {
         name: serial.into(),
         model: "m".into(),
         model_name: None,
+        platform: adboard_protocol::Platform::Android,
         android_version: "15".into(),
         serial: serial.into(),
         connection: adboard_protocol::ConnectionType::Usb,
@@ -1211,4 +1212,30 @@ mod tracking {
         assert!(!state.inner.connections.tracker_up.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(state.connection_generation("AAA"), 0);
     }
+}
+
+/// iPhones have no adb: Android-only commands say so, and the info answer names iOS.
+#[tokio::test]
+async fn android_only_commands_are_refused_for_an_iphone() {
+    let state = AppState::new(Role::Controller, "ios-cmd".into(), "ios-cmd".into(), 0, None);
+    let mut phone = sample("IOS-UDID-1", DeviceStatus::Online);
+    phone.id = "ios-1".into();
+    phone.platform = adboard_protocol::Platform::Ios;
+    phone.android_version = "17.5".into();
+    phone.host_id = Some("ios-cmd".into());
+    *state.inner.devices.write().await = vec![phone];
+
+    for op in ["packages", "shell", "displaySize", "reboot", "files", "screenshot"] {
+        let reply = state
+            .run_command(DeviceCommandRequest { target_ids: vec!["ios-1".into()], op: op.into(), arg: None, arg2: None })
+            .await
+            .unwrap();
+        let error = reply.results[0].error.clone().unwrap_or_default();
+        assert!(error.contains("not available for iPhones"), "{op}: {error}");
+    }
+    let info = state
+        .run_command(DeviceCommandRequest { target_ids: vec!["ios-1".into()], op: "info".into(), arg: None, arg2: None })
+        .await
+        .unwrap();
+    assert!(info.results[0].output.as_deref().unwrap_or("").contains("ios: 17.5"), "{:?}", info.results[0]);
 }

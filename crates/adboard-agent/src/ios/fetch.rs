@@ -1,0 +1,215 @@
+//! A small streaming HTTP(S) download to a file, with redirects and a progress callback.
+//! Uses the TLS stack the agent already has (rustls + ring) so no HTTP client crate is added.
+
+use std::path::Path;
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+
+/// Larger than any tool we fetch (the ffmpeg zip is ~100 MB).
+pub const MAX_BYTES: u64 = 600 * 1024 * 1024;
+const MAX_REDIRECTS: u8 = 6;
+
+struct Target {
+    tls: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+fn parse(url: &str, allow_http: bool) -> Result<Target, String> {
+    let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else if let (true, Some(r)) = (allow_http, url.strip_prefix("http://")) {
+        (false, r)
+    } else {
+        return Err("only https downloads are allowed".into());
+    };
+    let (authority, path) = match rest.split_once('/') {
+        Some((a, p)) => (a, format!("/{p}")),
+        None => (rest, "/".to_string()),
+    };
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h.to_string(), p.parse::<u16>().map_err(|_| "bad port in the URL".to_string())?),
+        None => (authority.to_string(), if tls { 443 } else { 80 }),
+    };
+    Ok(Target { tls, host, port, path })
+}
+
+/// Download `url` to `dest` (written as `dest.part`, then renamed). `progress(done, total)` is called as
+/// bytes arrive. Returns the number of bytes written.
+pub async fn download(
+    url: &str,
+    dest: &Path,
+    allow_http: bool,
+    mut progress: impl FnMut(u64, Option<u64>) + Send,
+) -> Result<u64, String> {
+    let mut url = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let target = parse(&url, allow_http)?;
+        match fetch_once(&target, dest, &mut progress).await? {
+            Outcome::Done(n) => return Ok(n),
+            Outcome::Redirect(next) => {
+                url = if next.starts_with("http") {
+                    next
+                } else {
+                    format!("{}://{}:{}{}", if target.tls { "https" } else { "http" }, target.host, target.port, next)
+                };
+            }
+        }
+    }
+    Err("too many redirects".into())
+}
+
+enum Outcome {
+    Done(u64),
+    Redirect(String),
+}
+
+async fn fetch_once(
+    t: &Target,
+    dest: &Path,
+    progress: &mut (impl FnMut(u64, Option<u64>) + Send),
+) -> Result<Outcome, String> {
+    let tcp = tokio::time::timeout(Duration::from_secs(20), tokio::net::TcpStream::connect((t.host.as_str(), t.port)))
+        .await
+        .map_err(|_| format!("{} did not answer", t.host))?
+        .map_err(|e| format!("cannot reach {}: {e}", t.host))?;
+    if t.tls {
+        let name = rustls::pki_types::ServerName::try_from(t.host.clone()).map_err(|_| format!("bad host name {}", t.host))?;
+        let stream = tokio_rustls::TlsConnector::from(crate::notify::tls_config())
+            .connect(name, tcp)
+            .await
+            .map_err(|e| format!("TLS with {} failed: {e}", t.host))?;
+        exchange(stream, t, dest, progress).await
+    } else {
+        exchange(tcp, t, dest, progress).await
+    }
+}
+
+async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    t: &Target,
+    dest: &Path,
+    progress: &mut (impl FnMut(u64, Option<u64>) + Send),
+) -> Result<Outcome, String> {
+    let mut reader = BufReader::new(stream);
+    let req = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: ADBoard/{}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+        t.path,
+        t.host,
+        env!("CARGO_PKG_VERSION")
+    );
+    reader.get_mut().write_all(req.as_bytes()).await.map_err(|e| format!("{}: {e}", t.host))?;
+
+    let mut line = String::new();
+    reader.read_line(&mut line).await.map_err(|e| format!("{}: {e}", t.host))?;
+    let status: u16 = line.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or_else(|| format!("{} sent an unreadable answer", t.host))?;
+    let (mut length, mut chunked, mut location) = (None::<u64>, false, None::<String>);
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).await.map_err(|e| format!("{}: {e}", t.host))? == 0 || line.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let value = value.trim();
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-length" => length = value.parse().ok(),
+                "transfer-encoding" => chunked = value.to_ascii_lowercase().contains("chunked"),
+                "location" => location = Some(value.to_string()),
+                _ => {}
+            }
+        }
+    }
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+        return location.map(Outcome::Redirect).ok_or_else(|| format!("{} redirected without a location", t.host));
+    }
+    if status != 200 {
+        return Err(format!("{} answered HTTP {status}", t.host));
+    }
+    if length.is_some_and(|n| n > MAX_BYTES) {
+        return Err("the download is larger than allowed".into());
+    }
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    }
+    let part = dest.with_extension(format!("{}part", dest.extension().map(|e| format!("{}.", e.to_string_lossy())).unwrap_or_default()));
+    let result = copy_body(&mut reader, &part, length, chunked, progress).await;
+    match result {
+        Ok(n) => {
+            if let Some(expected) = length {
+                if n != expected {
+                    let _ = std::fs::remove_file(&part);
+                    return Err(format!("the download stopped at {n} of {expected} bytes"));
+                }
+            }
+            std::fs::rename(&part, dest).map_err(|e| format!("cannot save {}: {e}", dest.display()))?;
+            Ok(Outcome::Done(n))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            Err(e)
+        }
+    }
+}
+
+async fn copy_body<R: AsyncBufReadExt + AsyncRead + Unpin>(
+    reader: &mut R,
+    part: &Path,
+    length: Option<u64>,
+    chunked: bool,
+    progress: &mut (impl FnMut(u64, Option<u64>) + Send),
+) -> Result<u64, String> {
+    let mut file = tokio::fs::File::create(part).await.map_err(|e| format!("cannot write {}: {e}", part.display()))?;
+    let mut done = 0u64;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut write = |data: &[u8], done: &mut u64| -> Result<(), String> {
+        *done += data.len() as u64;
+        if *done > MAX_BYTES {
+            return Err("the download is larger than allowed".into());
+        }
+        Ok(())
+    };
+    if chunked {
+        let mut size_line = String::new();
+        loop {
+            size_line.clear();
+            reader.read_line(&mut size_line).await.map_err(|e| e.to_string())?;
+            let size = usize::from_str_radix(size_line.split(';').next().unwrap_or("").trim(), 16).map_err(|_| "bad chunked download".to_string())?;
+            if size == 0 {
+                break;
+            }
+            let mut left = size;
+            while left > 0 {
+                let want = left.min(buf.len());
+                let n = reader.read(&mut buf[..want]).await.map_err(|e| e.to_string())?;
+                if n == 0 {
+                    return Err("the download stopped early".into());
+                }
+                write(&buf[..n], &mut done)?;
+                file.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
+                left -= n;
+                progress(done, None);
+            }
+            let mut crlf = [0u8; 2];
+            reader.read_exact(&mut crlf).await.map_err(|e| e.to_string())?;
+        }
+    } else {
+        loop {
+            let n = match reader.read(&mut buf).await {
+                Ok(n) => n,
+                // TLS servers often close without close_notify once the body is complete.
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && length.is_none_or(|l| l == done) => 0,
+                Err(e) => return Err(e.to_string()),
+            };
+            if n == 0 {
+                break;
+            }
+            write(&buf[..n], &mut done)?;
+            file.write_all(&buf[..n]).await.map_err(|e| e.to_string())?;
+            progress(done, length);
+        }
+    }
+    file.flush().await.map_err(|e| e.to_string())?;
+    Ok(done)
+}
+

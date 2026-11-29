@@ -1162,6 +1162,7 @@ mod tests {
             name: id.to_uppercase(),
             model: "SM-S921B".into(),
             model_name: Some("Galaxy S24".into()),
+            platform: adboard_protocol::Platform::Android,
             android_version: "14".into(),
             serial: id.into(),
             connection: ConnectionType::Usb,

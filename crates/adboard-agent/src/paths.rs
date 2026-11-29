@@ -111,6 +111,25 @@ pub fn vendored_scrcpy() -> Option<PathBuf> {
     first_existing(&candidates)
 }
 
+/// Folder with the iPhone helper tools (ffmpeg, the pymobiledevice3 install, the WebDriverAgent
+/// `.ipa`): `ADBOARD_IOS_TOOLS`, else an existing `tools/ios` / `vendor/ios` next to the pack or repo,
+/// else `tools/ios` in the ADBoard data folder, which is writable when the pack sits in a read-only place.
+/// The folder may not exist yet: "Download tools" creates it.
+pub fn ios_tools_dir() -> PathBuf {
+    if let Some(dir) = crate::env::var("IOS_TOOLS").ok().filter(|v| !v.trim().is_empty()) {
+        return PathBuf::from(dir);
+    }
+    for root in project_roots() {
+        for sub in ["tools/ios", "dist/windows/vendor/ios", "vendor/ios"] {
+            let dir = root.join(sub);
+            if dir.is_dir() {
+                return dir;
+            }
+        }
+    }
+    crate::data_dir::path("tools/ios")
+}
+
 /// Folder with the OCR models (`text-detection.rten` + `text-recognition.rten`).
 pub fn vendored_ocr_models() -> Option<PathBuf> {
     let mut dirs = Vec::new();

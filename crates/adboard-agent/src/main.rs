@@ -14,6 +14,7 @@ mod events;
 mod logcat;
 mod gesture;
 mod host_files;
+mod ios;
 mod mesh;
 mod migrate;
 mod mesh_client;
