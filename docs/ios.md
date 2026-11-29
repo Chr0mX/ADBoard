@@ -73,6 +73,10 @@ A step that is still working (finding the phone, mounting the disk image, starti
 
 The disk image is mounted by `mounter auto-mount`, which downloads the image the first time. Its last output line is shown as progress. If it has not finished after 5 minutes ADBoard stops it and says to unlock the phone and check the internet connection; it is tried again after pressing Restart. Every command and the end of its output is written to `logs\ios\commands.log`, and the mount's full output to `logs\ios\ios-<udid>-mount.log`.
 
+## Reaching WebDriverAgent
+
+WebDriverAgent's HTTP server keeps a connection open after it answers, and so does the USB forward. ADBoard therefore reads each answer by its `Content-Length` (or its last chunk) and never waits for the connection to close; waiting for the close made the readiness check time out even though WebDriverAgent was running. If WebDriverAgent still does not answer within 90 s the message says which case it is: the forward cannot reach the phone's port 8100, the connection was accepted but nothing answered, or something that is not WebDriverAgent answered. Each readiness request may take up to 5 s.
+
 ## Not done yet
 
 - Checks on a real iPhone: the command output formats come from the reference project and `pymobiledevice3` 11.50+; the parsers are tested on sample text and the whole path on a fake `pymobiledevice3`, not on a phone.

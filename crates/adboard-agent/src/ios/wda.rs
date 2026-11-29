@@ -77,11 +77,23 @@ impl Wda {
                 .write_all(req.as_bytes())
                 .await
                 .map_err(|e| WdaError::transport(format!("{method} {path} -> {}", describe_io(&e))))?;
+            // Read until the answer is complete by its own length. WDA's server keeps the connection open after
+            // answering, so waiting for the socket to close would never end.
             let mut raw = Vec::new();
-            stream
-                .read_to_end(&mut raw)
-                .await
-                .map_err(|e| WdaError::transport(format!("{method} {path} -> {}", describe_io(&e))))?;
+            let mut chunk = [0u8; 8192];
+            loop {
+                let n = stream
+                    .read(&mut chunk)
+                    .await
+                    .map_err(|e| WdaError::transport(format!("{method} {path} -> {}", describe_io(&e))))?;
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&chunk[..n]);
+                if response_complete(&raw) {
+                    break;
+                }
+            }
             parse_response(method, path, &raw)
         };
         tokio::time::timeout(self.timeout, work)
@@ -267,6 +279,41 @@ fn describe_io(e: &std::io::Error) -> String {
         TimedOut => "timed out".into(),
         ConnectionReset | ConnectionAborted | BrokenPipe => "connection lost".into(),
         _ => e.to_string(),
+    }
+}
+
+/// True when `raw` holds a whole HTTP response: headers plus `Content-Length` bytes, or a chunked body up to its
+/// last chunk. A response with neither is complete only when the connection closes.
+fn response_complete(raw: &[u8]) -> bool {
+    let Some(split) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return false };
+    let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    let body = &raw[split + 4..];
+    let mut length = None;
+    let mut chunked = false;
+    for line in head.lines() {
+        if let Some(v) = line.strip_prefix("content-length:") {
+            length = v.trim().parse::<usize>().ok();
+        } else if line.starts_with("transfer-encoding:") && line.contains("chunked") {
+            chunked = true;
+        }
+    }
+    if chunked {
+        return body.ends_with(b"0\r\n\r\n");
+    }
+    length.is_some_and(|n| body.len() >= n)
+}
+
+/// Why the readiness check failed, in words the person can act on.
+pub fn why_not_answering(err: &WdaError) -> String {
+    let m = err.message.as_str();
+    if m.contains("connection refused") || m.contains("connection lost") || m.contains("closed without an answer") {
+        format!("The USB forward cannot reach WebDriverAgent on the phone ({m}). Reconnect the cable, then press Restart.")
+    } else if m.contains("timed out") {
+        "WebDriverAgent accepted the connection but did not answer in time. Keep the iPhone unlocked, then press Restart.".to_string()
+    } else if m.contains("not an HTTP answer") {
+        format!("Something answered on the WebDriverAgent port that is not WebDriverAgent ({m}).")
+    } else {
+        format!("WebDriverAgent could not be reached: {m}")
     }
 }
 
@@ -488,6 +535,76 @@ mod tests {
         let err = Wda::new("127.0.0.1", port).status().await.unwrap_err();
         assert_eq!(err.status, None);
         assert!(err.message.contains("connection refused"), "{}", err.message);
+    }
+
+    #[test]
+    fn a_response_is_complete_by_its_own_length() {
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab"));
+        assert!(response_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabcde"));
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n"));
+        assert!(response_complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\n"));
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n"));
+        assert!(!response_complete(b"HTTP/1.1 200 OK\r\n\r\nno length: only the close ends it"));
+    }
+
+    #[test]
+    fn failures_are_explained() {
+        let e = |m: &str| WdaError { message: m.into(), status: None, error: None };
+        assert!(why_not_answering(&e("GET /status -> connection refused")).contains("USB forward"));
+        assert!(why_not_answering(&e("GET /status -> timed out")).contains("did not answer in time"));
+        assert!(why_not_answering(&e("GET /status -> not an HTTP answer")).contains("not WebDriverAgent"));
+    }
+
+    /// WDA's server keeps the connection open after it answers (the pipe through the USB forward stays open
+    /// too): the client must stop at the end of the body, not wait for the socket to close.
+    async fn keep_open_server(chunked: bool) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = listener.accept().await else { return };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 2048];
+                    let _ = s.read(&mut buf).await;
+                    let body = r#"{"value":{"ready":true},"sessionId":"S9"}"#;
+                    let resp = if chunked {
+                        format!("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n", body.len())
+                    } else {
+                        format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+                    };
+                    let _ = s.write_all(resp.as_bytes()).await;
+                    // Never closes: hold the socket open like WDA does.
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn an_answer_on_a_connection_that_stays_open_is_read_at_once() {
+        for chunked in [false, true] {
+            let port = keep_open_server(chunked).await;
+            let started = std::time::Instant::now();
+            let value = Wda::new("127.0.0.1", port).with_timeout(Duration::from_secs(5)).status().await.expect("status answers");
+            assert_eq!(value["ready"], true, "chunked={chunked}");
+            assert!(started.elapsed() < Duration::from_secs(2), "did not wait for the close: {:?}", started.elapsed());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_server_that_accepts_and_stays_silent_times_out_with_a_clear_message() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((s, _)) = listener.accept().await {
+                held.push(s);
+            }
+        });
+        let err = Wda::new("127.0.0.1", port).with_timeout(Duration::from_millis(300)).status().await.unwrap_err();
+        assert!(err.message.contains("timed out"), "{}", err.message);
+        assert!(why_not_answering(&err).contains("did not answer in time"));
     }
 
     #[test]

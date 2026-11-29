@@ -470,6 +470,7 @@ mod ios_pictures {
             backoff_base: std::time::Duration::from_millis(20),
             backoff_max: std::time::Duration::from_millis(60),
             mount_limit: std::time::Duration::from_secs(5),
+            probe_timeout: std::time::Duration::from_millis(300),
         }
     }
 

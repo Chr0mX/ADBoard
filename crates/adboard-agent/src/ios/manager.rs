@@ -382,6 +382,7 @@ mod tests {
             backoff_base: Duration::from_millis(20),
             backoff_max: Duration::from_millis(60),
             mount_limit: Duration::from_secs(5),
+            probe_timeout: Duration::from_millis(300),
         }
     }
 

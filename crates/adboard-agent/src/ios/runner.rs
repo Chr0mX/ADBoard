@@ -81,6 +81,8 @@ pub struct Timing {
     pub backoff_base: Duration,
     pub backoff_max: Duration,
     pub mount_limit: Duration,
+    /// Time allowed for one readiness request to WebDriverAgent.
+    pub probe_timeout: Duration,
 }
 
 impl Timing {
@@ -93,6 +95,7 @@ impl Timing {
             backoff_base: Duration::from_secs(2),
             backoff_max: Duration::from_secs(30),
             mount_limit: Duration::from_secs(300),
+            probe_timeout: Duration::from_secs(5),
         }
     }
 }
@@ -247,9 +250,18 @@ async fn bring_up(cx: &Ctx, cancel: &mut watch::Receiver<bool>) -> Result<Up, Pr
 
     cx.set(Step::Waiting, "Waiting for WebDriverAgent to answer");
     let deadline = Instant::now() + cx.timing.ready_wait;
+    let mut last_error: Option<super::wda::WdaError> = None;
     loop {
-        let wda = Wda::new("127.0.0.1", wda_port).with_timeout(Duration::from_secs(2));
-        if wda.status().await.is_ok() {
+        // A first request through a fresh USB forward can be slow.
+        let wda = Wda::new("127.0.0.1", wda_port).with_timeout(cx.timing.probe_timeout);
+        let probe = wda.status().await;
+        if let Err(e) = &probe {
+            if last_error.as_ref().map(|l| &l.message) != Some(&e.message) {
+                tracing::info!(udid, error = %e.message, "WebDriverAgent does not answer yet");
+            }
+            last_error = Some(e.clone());
+        }
+        if probe.is_ok() {
             let mut client = Wda::new("127.0.0.1", wda_port);
             // A session lets us set the MJPEG options and read the screen size; neither is fatal.
             if client.new_session().await.is_ok() {
@@ -274,7 +286,9 @@ async fn bring_up(cx: &Ctx, cancel: &mut watch::Receiver<bool>) -> Result<Up, Pr
         if Instant::now() >= deadline {
             let tail = up.procs[0].tail();
             return Err(pmd3::explain(&tail).unwrap_or_else(|| {
-                Problem::Other(format!("WebDriverAgent did not answer within {} s. {}", cx.timing.ready_wait.as_secs(), tail.lines().last().unwrap_or("")).trim().to_string())
+                let why = last_error.as_ref().map(super::wda::why_not_answering).unwrap_or_default();
+                let last = pmd3::clean_line(&tail);
+                Problem::Other(format!("WebDriverAgent did not answer within {} s. {why} {}", cx.timing.ready_wait.as_secs(), if last.is_empty() { String::new() } else { format!("(runner: {last})") }).trim().to_string())
             }));
         }
         if nap(cx.timing.ready_poll, cancel).await {
@@ -468,6 +482,7 @@ pub(crate) mod tests {
             backoff_base: Duration::from_millis(20),
             backoff_max: Duration::from_millis(60),
             mount_limit: Duration::from_secs(5),
+            probe_timeout: Duration::from_millis(300),
         }
     }
 
