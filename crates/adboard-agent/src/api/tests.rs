@@ -1317,3 +1317,36 @@ async fn ios_tools_doctor_lists_every_prerequisite() {
     let unknown = json_request("POST", "/api/ios/tools/rm-rf/download", &token, serde_json::Value::Null);
     assert_eq!(app.clone().oneshot(unknown).await.unwrap().status(), StatusCode::BAD_REQUEST);
 }
+
+/// The iPhone list names every iPhone with its step; Home and Restart are token-protected and 404 for unknown phones.
+#[tokio::test]
+async fn ios_devices_list_and_actions() {
+    let state = AppState::new(Role::Controller, "ios-dev".into(), "ios-dev".into(), 0, None);
+    let token = state.api_token().to_string();
+    let mut phone = state.list_devices().await.remove(0);
+    phone.id = "iphone-api".into();
+    phone.serial = "IOS-API-UDID".into();
+    phone.platform = adboard_protocol::Platform::Ios;
+    phone.host_id = Some("ios-dev".into());
+    state.inner.devices.write().await.push(phone);
+    let app = router_with_auth(state, WebAuth::new(None, false));
+
+    let anonymous = Request::builder().method("GET").uri("/api/ios/devices").body(Body::empty()).unwrap();
+    assert_eq!(app.clone().oneshot(anonymous).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+
+    let listed = app.clone().oneshot(json_request("GET", "/api/ios/devices", &token, serde_json::Value::Null)).await.unwrap();
+    let listed: serde_json::Value = serde_json::from_str(&body_text(listed).await).unwrap();
+    let mine = listed["phones"].as_array().unwrap().iter().find(|p| p["id"] == "iphone-api").expect("the iPhone is listed");
+    assert_eq!((mine["step"].as_str(), mine["trusted"].as_bool()), (Some("ready"), Some(true)));
+    assert!(listed.get("idleReason").is_some());
+
+    for path in ["/api/ios/devices/iphone-api/home", "/api/ios/devices/IOS-API-UDID/restart"] {
+        let ok = app.clone().oneshot(json_request("POST", path, &token, serde_json::Value::Null)).await.unwrap();
+        assert_eq!(ok.status(), StatusCode::OK, "{path}");
+    }
+    let missing = app.clone().oneshot(json_request("POST", "/api/ios/devices/nope/home", &token, serde_json::Value::Null)).await.unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    // An Android phone is not an iPhone.
+    let android = app.clone().oneshot(json_request("POST", "/api/ios/devices/s24/home", &token, serde_json::Value::Null)).await.unwrap();
+    assert_eq!(android.status(), StatusCode::NOT_FOUND);
+}

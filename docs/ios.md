@@ -20,6 +20,10 @@ What exists on this branch, and what does not yet. Nothing here has been run on 
 | `GET /api/ios/tools`, `POST /api/ios/tools/{tool}/download` | `crates/adboard-agent/src/api/ios.rs` |
 | **Settings → iPhone tools** card with a Download button per tool | `src/components/adboard/desk/ios-tools-card.tsx` |
 | Android-only commands refuse an iPhone with a clear message | `crates/adboard-agent/src/device_manager/commands.rs` |
+| Finding iPhones on USB (every 3 s, only when Python, pymobiledevice3 and Apple's USB driver are present) | `ios/manager.rs`, `ios/pmd3.rs` |
+| Starting WebDriverAgent per phone and keeping it up (Developer Mode, Developer Disk Image, find the app, launch, USB forwards for 8100 and 9100, wait until it answers, check every 5 s, start again if it stops) | `ios/runner.rs` |
+| `GET /api/ios/devices`, `POST /api/ios/devices/{id}/restart`, `POST /api/ios/devices/{id}/home` | `api/ios.rs` |
+| **Manage → iPhone** tab: a checklist per phone with the fix for the step that is stuck, **Test Home** and **Restart** | `src/components/adboard/desk/ios-phones-card.tsx` |
 
 ## Tools and the web UI
 
@@ -34,9 +38,29 @@ The doctor lists four prerequisites. The agent downloads what it can; the person
 
 Downloads go to `tools/ios` in the ADBoard data folder, or to an existing `tools/ios`, `dist/windows/vendor/ios` or `vendor/ios` (`ADBOARD_IOS_TOOLS` overrides). Only https is allowed, from fixed addresses, one download at a time. The downloads follow the *latest* release, so they are not pinned to a checksum.
 
+## How an iPhone comes up
+
+`pymobiledevice3` (from `<tools>/py`, run with the Python on this computer) does the work; the agent runs it as child processes, as the reference project does (ideas only, no code copied).
+
+| Step | Command | If it fails |
+|---|---|---|
+| Find phones | `usbmux list --usb` | Phone not trusted: listed as *Unauthorized* with "Tap Trust" |
+| Developer Mode (iOS 16+) | `amfi developer-mode-status` | "Turn on Developer Mode" |
+| Developer Disk Image | `mounter auto-mount` (needs internet the first time) | message with the cause |
+| Find WebDriverAgent | `apps list --type User` | "Download it in Settings > iPhone tools, install it with Sideloadly" |
+| Start it | `developer dvt xcuitest <bundle>` (`--userspace` from iOS 17.4) | the runner's log, with a hint when the developer is not trusted or the 7-day signature ran out |
+| USB forwards | `usbmux forward <port> 8100` and `9100` | "reconnect the cable" |
+| Ready | WDA answers `/status` | after 90 s: the last log line |
+
+Things only the person can fix (Trust, Developer Mode, installing WebDriverAgent) are retried every 5 s, so the phone comes up by itself once fixed. Other failures retry with a growing delay. Unplugging the phone stops its children. iOS 17.0–17.3 needs an administrator tunnel and is refused with "update to 17.4 or later". Logs: `<logs>/ios/ios-<udid>-*.log`.
+
+The picture size of an iPhone starts as a placeholder (1170 × 2532) and becomes the WebDriverAgent screen size in points once known: only its shape matters until the video step.
+
+If the agent crashes (not a normal exit), the Python children can keep running until the phone is unplugged.
+
 ## Not done yet
 
-- Finding iPhones (usbmuxd), bringing WDA up, and the USB forwards.
+- Checks on a real iPhone: the command output formats come from the reference project and `pymobiledevice3` 11.50+; the parsers are tested on sample text and the whole path on a fake `pymobiledevice3`, not on a phone.
 - Sending real pointer, key and text input to WDA (the client exists; the input handlers still go to scrcpy).
 - Video: MJPEG → ffmpeg → the Annex-B hub, with periodic keyframes so the reset gate works.
 - Hiding the Android-only panels (Apps, Files, Shell, Developer) for iPhones in the UI.

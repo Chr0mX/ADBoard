@@ -1,0 +1,435 @@
+//! Finds iPhones on USB and keeps one WebDriverAgent bring-up running per phone.
+//!
+//! `IosManager` holds the phones that are plugged in. `reconcile` is the pure core (start a runner
+//! for a new phone, stop it for a phone that went); `spawn` is the polling loop around it.
+
+use super::pmd3::{self, Pmd3, Problem, RealPmd3, UsbPhone};
+use super::runner::{run_phone, PhoneHandle, PhoneState, Step, Timing};
+use adboard_protocol::{ConnectionType, Device, DeviceResolution, DeviceStatus, Platform};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::sync::watch;
+
+type OnChange = Arc<dyn Fn() + Send + Sync>;
+
+struct Entry {
+    phone: UsbPhone,
+    handle: Arc<PhoneHandle>,
+    cancel: watch::Sender<bool>,
+    /// None for a phone that has not trusted this computer (no runner can start yet).
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        let _ = self.cancel.send(true);
+    }
+}
+
+#[derive(Default)]
+pub struct IosManager {
+    phones: Mutex<HashMap<String, Entry>>,
+    /// Set by `spawn`: what restarts a phone's runner.
+    restarter: Mutex<Option<(Arc<dyn Pmd3>, Timing, OnChange)>>,
+    /// Why nothing is searched for (a tool is missing), for the iPhone card.
+    idle_reason: Mutex<Option<String>>,
+}
+
+/// The id ADBoard gives an iPhone: short and URL-safe.
+pub fn device_id(udid: &str) -> String {
+    format!("ios-{}", udid.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>().to_ascii_lowercase())
+}
+
+fn hue(udid: &str) -> u16 {
+    (udid.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360) as u16
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PhoneInfo {
+    pub id: String,
+    pub serial: String,
+    pub name: String,
+    pub ios_version: String,
+    pub trusted: bool,
+    #[serde(flatten)]
+    pub state: PhoneState,
+}
+
+impl IosManager {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+        self.phones.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn idle_reason(&self) -> Option<String> {
+        self.idle_reason.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn set_idle(&self, reason: Option<String>) {
+        *self.idle_reason.lock().unwrap_or_else(|e| e.into_inner()) = reason;
+    }
+
+    /// Match the running runners to the phones found. True when something changed.
+    pub fn reconcile(&self, found: Vec<UsbPhone>, pmd3: &Arc<dyn Pmd3>, timing: Timing, on_change: &OnChange) -> bool {
+        let mut phones = self.lock();
+        let mut changed = false;
+        let present: Vec<String> = found.iter().map(|p| p.udid.clone()).collect();
+        let gone: Vec<String> = phones.keys().filter(|k| !present.contains(k)).cloned().collect();
+        for udid in gone {
+            phones.remove(&udid); // Drop cancels the runner, which stops its children.
+            super::unregister_serial(&udid);
+            changed = true;
+        }
+        for phone in found {
+            let known = phones.get(&phone.udid).map(|e| (e.phone.trusted, e.phone.name.clone(), e.phone.version.clone()));
+            match known {
+                Some((trusted, name, version)) if trusted == phone.trusted && name == phone.name && version == phone.version => continue,
+                Some(_) => {
+                    phones.remove(&phone.udid);
+                }
+                None => {}
+            }
+            super::register_serial(&phone.udid);
+            let handle = PhoneHandle::new();
+            let (cancel, rx) = watch::channel(false);
+            let task = if phone.trusted {
+                Some(tokio::spawn(run_phone(pmd3.clone(), phone.clone(), handle.clone(), rx, timing, on_change.clone())))
+            } else {
+                let mut s = handle.state.lock().unwrap_or_else(|e| e.into_inner());
+                s.step = Step::Trust;
+                s.message = Problem::NotTrusted.message();
+                s.blocked = true;
+                None
+            };
+            phones.insert(phone.udid.clone(), Entry { phone, handle, cancel, task });
+            changed = true;
+        }
+        changed
+    }
+
+    /// Stop and start one phone's runner again (the Restart button).
+    pub fn restart(&self, serial: &str, pmd3: &Arc<dyn Pmd3>, timing: Timing, on_change: &OnChange) -> bool {
+        let phone = {
+            let mut phones = self.lock();
+            let Some(entry) = phones.remove(serial) else { return false };
+            entry.phone.clone()
+        };
+        self.reconcile(vec![phone], pmd3, timing, on_change);
+        true
+    }
+
+    pub fn handle(&self, serial: &str) -> Option<Arc<PhoneHandle>> {
+        self.lock().get(serial).map(|e| e.handle.clone())
+    }
+
+    pub fn infos(&self) -> Vec<PhoneInfo> {
+        let mut out: Vec<PhoneInfo> = self
+            .lock()
+            .values()
+            .map(|e| PhoneInfo {
+                id: device_id(&e.phone.udid),
+                serial: e.phone.udid.clone(),
+                name: e.phone.name.clone(),
+                ios_version: e.phone.version.clone(),
+                trusted: e.phone.trusted,
+                state: e.handle.snapshot(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    /// The phones as ADBoard devices.
+    pub fn devices(&self, host_id: &str, host_name: &str) -> Vec<Device> {
+        let mut out: Vec<Device> = self
+            .lock()
+            .values()
+            .map(|e| {
+                let (w, h) = e.handle.size.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or((1170.0, 2532.0));
+                Device {
+                    id: device_id(&e.phone.udid),
+                    name: e.phone.name.clone(),
+                    model: e.phone.product_type.clone(),
+                    model_name: None,
+                    platform: Platform::Ios,
+                    android_version: e.phone.version.clone(),
+                    serial: e.phone.udid.clone(),
+                    connection: ConnectionType::Usb,
+                    status: if e.phone.trusted { DeviceStatus::Online } else { DeviceStatus::Unauthorized },
+                    battery: None,
+                    temperature_c: None,
+                    cpu_percent: None,
+                    memory_percent: None,
+                    resolution: DeviceResolution { width: w as u32, height: h as u32 },
+                    fps: None,
+                    bitrate_mbps: None,
+                    latency_ms: None,
+                    host: host_name.into(),
+                    host_id: Some(host_id.into()),
+                    wallpaper_hue: hue(&e.phone.udid),
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        out
+    }
+
+    /// Press Home through WDA (the card's test button).
+    pub async fn home(&self, serial: &str) -> Result<(), String> {
+        let handle = self.handle(serial).ok_or_else(|| "this iPhone is not connected".to_string())?;
+        let mut guard = handle.wda.lock().await;
+        let wda = guard.as_mut().ok_or_else(|| "WebDriverAgent is not running on this iPhone yet".to_string())?;
+        wda.home().await.map_err(|e| e.to_string())
+    }
+}
+
+/// Start one iPhone's WebDriverAgent again (the Restart button). False before the loop has started.
+pub fn restart(state: &crate::device_manager::AppState, serial: &str) -> bool {
+    let manager = &state.inner.ios;
+    let setup = manager.restarter.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match setup {
+        Some((pmd3, timing, on_change)) => manager.restart(serial, &pmd3, timing, &on_change),
+        None => false,
+    }
+}
+
+/// Phones on USB. A phone that has not trusted this computer is listed too (`trusted: false`).
+pub async fn discover(pmd3: &Arc<dyn Pmd3>) -> Result<Vec<UsbPhone>, Problem> {
+    let limit = Duration::from_secs(30);
+    let out = pmd3.run(["usbmux", "list", "--usb"].map(String::from).into(), limit).await.map_err(Problem::Other)?;
+    if out.ok() {
+        return Ok(pmd3::parse_usbmux_list(&out.stdout));
+    }
+    // The details need a Trust. Is a phone there at all?
+    let simple = pmd3.run(["usbmux", "list", "--usb", "--simple"].map(String::from).into(), limit).await.map_err(Problem::Other)?;
+    let udids = if simple.ok() { pmd3::parse_simple_list(&simple.stdout) } else { Vec::new() };
+    if !udids.is_empty() {
+        return Ok(udids
+            .into_iter()
+            .map(|udid| UsbPhone { udid, name: "iPhone".into(), product_type: String::new(), version: String::new(), trusted: false })
+            .collect());
+    }
+    Err(pmd3::problem_from(&out.text(), "Could not list the iPhones on USB"))
+}
+
+/// Why iPhones cannot be searched for yet, or None when the tools are in place.
+fn missing_tools() -> Option<String> {
+    let tools = crate::paths::ios_tools_dir();
+    if super::tools::find_python().is_none() {
+        return Some("Python 3.11 or newer is not installed. See Settings > iPhone tools.".into());
+    }
+    if !super::tools::pmd3_installed(&tools) {
+        return Some("pymobiledevice3 is not downloaded. See Settings > iPhone tools.".into());
+    }
+    if !super::tools::usbmux_reachable() {
+        return Some(Problem::NoUsbDriver.message());
+    }
+    None
+}
+
+/// The polling loop. Does nothing in mock mode.
+pub fn spawn(state: crate::device_manager::AppState) {
+    if crate::env::truthy("FORCE_MOCK") {
+        return;
+    }
+    let manager = state.inner.ios.clone();
+    tokio::spawn(async move {
+        let pmd3: Arc<dyn Pmd3> = Arc::new(RealPmd3 { tools: crate::paths::ios_tools_dir(), logs: crate::data_dir::logs_dir().join("ios") });
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let n2 = notify.clone();
+        let on_change: OnChange = Arc::new(move || n2.notify_one());
+        let timing = Timing::real();
+        *manager.restarter.lock().unwrap_or_else(|e| e.into_inner()) = Some((pmd3.clone(), timing, on_change.clone()));
+        let (mut tools_checked, mut idle, mut last_error) = (None::<std::time::Instant>, None::<String>, None::<String>);
+        loop {
+            if tools_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+                idle = tokio::task::spawn_blocking(missing_tools).await.unwrap_or(None);
+                tools_checked = Some(std::time::Instant::now());
+                manager.set_idle(idle.clone());
+            }
+            let changed = if idle.is_some() {
+                manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
+            } else {
+                match discover(&pmd3).await {
+                    Ok(found) => {
+                        last_error = None;
+                        manager.reconcile(found, &pmd3, timing, &on_change)
+                    }
+                    Err(problem) => {
+                        let text = problem.message();
+                        if last_error.as_deref() != Some(text.as_str()) {
+                            tracing::warn!(%text, "cannot list iPhones on USB");
+                            last_error = Some(text.clone());
+                        }
+                        manager.set_idle(Some(text));
+                        manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
+                    }
+                }
+            };
+            if changed {
+                state.publish_fleet().await;
+            }
+            // A runner state change (Trust fixed, WDA ready) also updates the fleet.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+                _ = notify.notified() => { state.publish_fleet().await; tokio::time::sleep(Duration::from_millis(500)).await; }
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::runner::tests::{phone, FakePmd3};
+    use super::*;
+
+    fn fast() -> Timing {
+        Timing {
+            ready_wait: Duration::from_secs(3),
+            ready_poll: Duration::from_millis(20),
+            monitor: Duration::from_millis(30),
+            person_retry: Duration::from_millis(30),
+            backoff_base: Duration::from_millis(20),
+            backoff_max: Duration::from_millis(60),
+            mount_limit: Duration::from_secs(5),
+        }
+    }
+
+    /// A second phone, so tests running in parallel do not share a serial.
+    fn other(version: &str) -> UsbPhone {
+        UsbPhone { udid: "00008120-BBBB".into(), ..phone(version) }
+    }
+
+    fn quiet() -> OnChange {
+        Arc::new(|| {})
+    }
+
+    #[tokio::test]
+    async fn a_new_phone_starts_a_runner_and_an_unplugged_one_stops_it() {
+        let fake = FakePmd3::happy();
+        let pmd3: Arc<dyn Pmd3> = fake.clone();
+        let mgr = IosManager::new();
+        assert!(mgr.reconcile(vec![phone("17.5")], &pmd3, fast(), &quiet()));
+        assert!(!mgr.reconcile(vec![phone("17.5")], &pmd3, fast(), &quiet()), "the same phone changes nothing");
+        let serial = phone("17.5").udid;
+        let handle = mgr.handle(&serial).unwrap();
+        for _ in 0..200 {
+            if handle.snapshot().step == Step::Ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(handle.snapshot().step, Step::Ready);
+        let devices = mgr.devices("h", "H");
+        assert_eq!(devices.len(), 1);
+        assert_eq!((devices[0].platform, devices[0].status, devices[0].host_id.as_deref()), (Platform::Ios, DeviceStatus::Online, Some("h")));
+        assert!(devices[0].id.starts_with("ios-") && devices[0].android_version == "17.5");
+        assert!(crate::ios::is_ios_serial(&serial));
+        let alive: Vec<_> = fake.spawned.lock().unwrap().iter().map(|(_, _, a)| a.clone()).collect();
+        assert!(mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet()));
+        for _ in 0..100 {
+            if alive.iter().all(|a| !a.load(std::sync::atomic::Ordering::SeqCst)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert!(alive.iter().all(|a| !a.load(std::sync::atomic::Ordering::SeqCst)), "unplugging stops the children");
+        assert!(mgr.devices("h", "H").is_empty());
+        assert!(!crate::ios::is_ios_serial(&serial));
+    }
+
+    #[tokio::test]
+    async fn an_untrusted_phone_is_listed_as_unauthorized_without_starting_anything() {
+        let fake = FakePmd3::happy();
+        fake.answer("usbmux list", 1, "", "InvalidHostID: pairing required");
+        let pmd3: Arc<dyn Pmd3> = fake.clone();
+        let mgr = IosManager::new();
+        // The scripted fake answers `usbmux list` for both calls, so list a simple answer through discover's own parsing.
+        let found = vec![UsbPhone { udid: "U1".into(), name: "iPhone".into(), product_type: String::new(), version: String::new(), trusted: false }];
+        mgr.reconcile(found, &pmd3, fast(), &quiet());
+        let d = mgr.devices("h", "H");
+        assert_eq!(d[0].status, DeviceStatus::Unauthorized);
+        let info = &mgr.infos()[0];
+        assert_eq!(info.state.step, Step::Trust);
+        assert!(info.state.message.contains("Trust"));
+        assert!(fake.spawned.lock().unwrap().is_empty());
+        // Once trusted, the same phone gets a runner.
+        let trusted = UsbPhone { udid: "U1".into(), name: "Test".into(), product_type: "iPhone15,4".into(), version: "17.5".into(), trusted: true };
+        assert!(mgr.reconcile(vec![trusted], &pmd3, fast(), &quiet()));
+        for _ in 0..200 {
+            if mgr.infos()[0].state.step != Step::Trust {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_ne!(mgr.infos()[0].state.step, Step::Trust);
+        mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
+    }
+
+    /// `usbmux list` fails (needs Trust) but `--simple` lists the UDID: discover says "not trusted".
+    struct ListFake;
+    impl Pmd3 for ListFake {
+        fn run(&self, args: Vec<String>, _l: Duration) -> pmd3::BoxFuture<'_, Result<pmd3::Output, String>> {
+            let simple = args.contains(&"--simple".to_string());
+            Box::pin(async move {
+                Ok(if simple {
+                    pmd3::Output { code: 0, stdout: r#"["00008120-LOCKED"]"#.into(), stderr: String::new() }
+                } else {
+                    pmd3::Output { code: 1, stdout: String::new(), stderr: "PairingDialogResponsePending".into() }
+                })
+            })
+        }
+        fn spawn(&self, _n: &str, _a: Vec<String>) -> Result<Box<dyn pmd3::Proc>, String> {
+            Err("no".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn discover_finds_a_phone_that_needs_trust() {
+        let pmd3: Arc<dyn Pmd3> = Arc::new(ListFake);
+        let found = discover(&pmd3).await.unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!((found[0].udid.as_str(), found[0].trusted), ("00008120-LOCKED", false));
+    }
+
+    #[tokio::test]
+    async fn discover_lists_trusted_phones_from_the_json() {
+        let fake = FakePmd3::happy();
+        fake.answer("usbmux list", 0, r#"[{"Identifier":"U9","DeviceName":"Pat","ProductType":"iPhone14,2","ProductVersion":"16.7","ConnectionType":"USB"}]"#, "");
+        let pmd3: Arc<dyn Pmd3> = fake;
+        let found = discover(&pmd3).await.unwrap();
+        assert_eq!((found[0].name.as_str(), found[0].ios()), ("Pat", (16, 7)));
+        assert!(found[0].trusted);
+    }
+
+    #[tokio::test]
+    async fn home_needs_a_running_wda() {
+        let mgr = IosManager::new();
+        assert!(mgr.home("nope").await.unwrap_err().contains("not connected"));
+        let fake = FakePmd3::happy();
+        let pmd3: Arc<dyn Pmd3> = fake;
+        mgr.reconcile(vec![other("17.5")], &pmd3, fast(), &quiet());
+        let serial = other("17.5").udid;
+        for _ in 0..200 {
+            if mgr.handle(&serial).unwrap().snapshot().step == Step::Ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        // The fake WDA answers every request with 200, so Home works.
+        assert!(mgr.home(&serial).await.is_ok());
+        mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
+    }
+
+    #[test]
+    fn ids_are_short_and_stable() {
+        assert_eq!(device_id("00008120-001A2B3C4D5E6F01"), "ios-00008120001a");
+        assert_eq!(hue("a"), hue("a"));
+    }
+}

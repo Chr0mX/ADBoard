@@ -174,6 +174,7 @@ fn a52(host_id: &str, host_name: &str) -> Device {
 /// A mock iPhone (opt-in with `ADBOARD_MOCK_IOS=1`), so the UI and tests can show an iOS phone
 /// without hardware. Points are in iOS points, the picture is the test pattern like the others.
 fn iphone15(host_id: &str, host_name: &str) -> Device {
+    crate::ios::register_serial("00008120-001A2B3C4D5E6F01");
     tag(
         Device {
             id: "iphone15".into(),

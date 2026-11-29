@@ -11,7 +11,7 @@ mod ws;
 mod ws_close;
 mod video_diag;
 use auth::*;
-use ios::{ios_tool_download, ios_tools};
+use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 use monitoring::*;
 use ws::*;
@@ -252,6 +252,9 @@ pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
         .route("/api/notifications/test", post(notifications_test))
         .route("/api/quiet-cycle", get(quiet_cycle_get).put(quiet_cycle_put))
         .route("/api/quiet-cycle/stop", post(quiet_cycle_stop))
+        .route("/api/ios/devices", get(ios_devices))
+        .route("/api/ios/devices/{id}/restart", post(ios_restart))
+        .route("/api/ios/devices/{id}/home", post(ios_home))
         .route("/api/ios/tools", get(ios_tools))
         .route("/api/ios/tools/{tool}/download", post(ios_tool_download))
         .route("/api/ocr/status", get(ocr_status))

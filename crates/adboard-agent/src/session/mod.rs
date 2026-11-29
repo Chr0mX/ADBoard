@@ -399,6 +399,13 @@ impl SessionManager {
                 .await;
         }
 
+        // An iPhone has no scrcpy: its picture is a later step (docs/ios.md).
+        if crate::ios::is_ios_serial(serial) {
+            return self
+                .set_status(serial, StreamState::Idle, "iPhone picture is not available yet (control only)".into())
+                .await;
+        }
+
         // Forced scrcpy without hardware: optional fixture mock for CI.
         if !self.scrcpy_ready() {
             if crate::env::truthy("SCRCPY_FIXTURE") {

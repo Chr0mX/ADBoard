@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
 import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import { PhoneTweaksPanel } from "@/components/adboard/desk/phone-tweaks";
+import { IosPhonesCard } from "@/components/adboard/desk/ios-phones-card";
 import type { Device } from "@/lib/devices/types";
 import { downloadScreenshots } from "@/lib/desk/capture";
 import { useDesk } from "@/components/adboard/desk/desk-context";
@@ -29,7 +30,11 @@ const TABS = [
   { id: "info", label: "Information" },
   { id: "wireless", label: "Wireless" },
   { id: "tweaks", label: "Tweaks" },
+  { id: "iphone", label: "iPhone" },
 ] as const;
+
+/** The iPhone tab only exists once an iPhone is connected. */
+const ANDROID_TABS = TABS.filter((item) => item.id !== "iphone");
 
 export function ManagePanel() {
   const desk = useDesk();
@@ -73,7 +78,7 @@ export function ManagePanel() {
   return (
     <PanelFrame title="Device management" panel="manage" clean description="Actions for the phones you select.">
       <div className="flex flex-wrap gap-2">
-        {TABS.map((item) => (
+        {(desk.devices.some((d) => d.platform === "ios") ? TABS : ANDROID_TABS).map((item) => (
           <button
             key={item.id}
             type="button"
@@ -105,6 +110,7 @@ export function ManagePanel() {
           {tab === "info" && <InfoPanel device={targets[0] ?? desk.activeDevice} />}
           {tab === "wireless" && <WirelessAdb initialOpen />}
           {tab === "tweaks" && <PhoneTweaksPanel devices={targets} />}
+          {tab === "iphone" && <IosPhonesCard />}
           <ResultList rows={rows} />
           <RecoveryList />
         </div>

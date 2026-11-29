@@ -103,6 +103,8 @@ pub struct InnerState {
     pub api_token: String,
     /// Which phones are connected, their connection generations, and the poll wake-up.
     pub connections: connections::ConnectionHub,
+    /// iPhones found on USB and their WebDriverAgent bring-up.
+    pub ios: Arc<crate::ios::manager::IosManager>,
 }
 
 pub struct QrPairSlot {
@@ -199,6 +201,7 @@ impl AppState {
                 qr_pairs: Mutex::new(HashMap::new()),
                 api_token,
                 connections: connections::ConnectionHub::default(),
+                ios: crate::ios::manager::IosManager::new(),
             }),
         };
         let events = app.inner.events.clone();
@@ -277,6 +280,7 @@ impl AppState {
         let mut devices = self.inner.devices.read().await.clone();
         let virtual_devices = self.virtual_devices_of(&devices).await;
         devices.extend(virtual_devices);
+        devices.extend(self.inner.ios.devices(&self.inner.host_id, &self.inner.host_name));
         devices
     }
 

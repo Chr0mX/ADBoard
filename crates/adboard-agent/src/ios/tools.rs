@@ -49,16 +49,16 @@ pub fn wda_ipa_path(tools: &Path) -> PathBuf {
 }
 
 /// `<tools>/py`: where `pip install --target` puts pymobiledevice3.
-fn pmd3_dir(tools: &Path) -> PathBuf {
+pub(crate) fn pmd3_dir(tools: &Path) -> PathBuf {
     tools.join("py")
 }
 
-fn pmd3_installed(tools: &Path) -> bool {
+pub(crate) fn pmd3_installed(tools: &Path) -> bool {
     pmd3_dir(tools).join("pymobiledevice3").is_dir()
 }
 
 /// A Python 3.11+ on PATH (`python`, `python3`, `py`), by its command name.
-fn find_python() -> Option<String> {
+pub(crate) fn find_python() -> Option<String> {
     for name in ["python", "python3", "py"] {
         let Ok(out) = std::process::Command::new(name).arg("--version").output() else { continue };
         let text = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
@@ -74,7 +74,7 @@ fn find_python() -> Option<String> {
 }
 
 /// Where Apple's USB service (usbmuxd) listens: Apple Mobile Device Service on Windows, a socket elsewhere.
-fn usbmux_reachable() -> bool {
+pub(crate) fn usbmux_reachable() -> bool {
     if let Ok(addr) = crate::env::var("USBMUXD_ADDRESS") {
         if let Some(sock) = addr.strip_prefix("unix:") {
             return Path::new(sock).exists();
@@ -249,7 +249,7 @@ pub async fn run(tool: &str, tools: &Path, url_override: Option<&str>) -> Result
             let out = tokio::process::Command::new(&python)
                 .args(["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--target"])
                 .arg(&target)
-                .arg("pymobiledevice3")
+                .arg("pymobiledevice3>=11.50")
                 .stdin(std::process::Stdio::null())
                 .output()
                 .await

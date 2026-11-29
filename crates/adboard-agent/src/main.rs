@@ -98,6 +98,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let adb = adb_binary();
     let state = AppState::new(role, host_id.clone(), host_name.clone(), port, adb);
     state.spawn_adb_watcher();
+    ios::manager::spawn(state.clone());
     state.spawn_session_reaper();
     stream_watch::spawn(state.clone());
     api::spawn_video_history(state.clone());

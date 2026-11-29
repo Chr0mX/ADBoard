@@ -85,6 +85,7 @@ export function TargetChecks({
             }}
           />
           <span className="font-medium">{device.name}</span>
+          {device.platform === "ios" && <span className="text-meta text-[var(--pc-muted)]">iPhone</span>}
  <span className={`ml-auto text-meta ${device.status === "online" ? "text-[var(--pc-signal)]" : "text-[var(--pc-muted)]"}`}>
             {sentenceCase(device.status)}
           </span>
