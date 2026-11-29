@@ -30,6 +30,8 @@ impl Output {
 /// A long-running child (WebDriverAgent runner, a port forward).
 pub trait Proc: Send {
     fn alive(&mut self) -> bool;
+    /// The exit code once the process has ended (None while it runs, or when it was killed).
+    fn exit_code(&mut self) -> Option<i32>;
     fn stop(&mut self);
     /// The last lines of its log, for error messages.
     fn tail(&self) -> String;
@@ -46,6 +48,8 @@ pub enum Problem {
     NotTrusted,
     DevModeOff,
     NoImage,
+    /// Mounting did not finish in time.
+    MountSlow,
     NoWda,
     UntrustedDeveloper,
     NeedsTunnel,
@@ -61,6 +65,7 @@ impl Problem {
             Problem::NotTrusted => "The iPhone has not trusted this computer. Unlock it and tap Trust.".into(),
             Problem::DevModeOff => "Developer Mode is off. On the iPhone: Settings > Privacy & Security > Developer Mode, turn it on and restart.".into(),
             Problem::NoImage => "Could not mount the Developer Disk Image. This needs internet the first time (Apple servers), and the iPhone must be unlocked.".into(),
+            Problem::MountSlow => "Mounting the Developer Disk Image is taking too long. Unlock the iPhone and keep it awake, check the internet connection (the image is downloaded the first time), then press Restart.".into(),
             Problem::NoWda => "WebDriverAgent is not installed on the iPhone. Download it in Settings > iPhone tools, then install it with Sideloadly.".into(),
             Problem::UntrustedDeveloper => "The iPhone does not trust the WebDriverAgent developer. Settings > General > VPN & Device Management > your Apple ID > Trust. A free Apple ID signature lasts 7 days: install it again if it expired.".into(),
             Problem::NeedsTunnel => "This iOS version (17.0 to 17.3) needs administrator rights. Update the iPhone to iOS 17.4 or later.".into(),
@@ -72,7 +77,7 @@ impl Problem {
 
     /// Fixes that wait for the person: retry quietly, never give up.
     pub fn needs_person(&self) -> bool {
-        !matches!(self, Problem::Other(_) | Problem::NoImage)
+        !matches!(self, Problem::Other(_) | Problem::NoImage | Problem::MountSlow)
     }
 }
 
@@ -207,6 +212,19 @@ pub fn find_wda_bundle(stdout: &str) -> Option<String> {
     candidates.into_iter().next()
 }
 
+/// The last line of a tool's output as one short readable phrase for the status text: progress bars rewrite a
+/// line with `\r`, and log lines carry a time stamp, host and level that mean nothing to the person.
+pub fn clean_line(raw: &str) -> String {
+    let line = raw.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let line = line.rsplit('\r').find(|p| !p.trim().is_empty()).unwrap_or(line).trim();
+    let line = match line.find("] ") {
+        Some(i) if line[..i].contains('[') => &line[i + 2..],
+        _ => line,
+    };
+    let line = ["INFO ", "WARNING ", "ERROR ", "DEBUG "].iter().fold(line, |l, level| l.strip_prefix(level).unwrap_or(l));
+    line.chars().take(90).collect()
+}
+
 /// A free local TCP port.
 pub fn free_port() -> Option<u16> {
     std::net::TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port())
@@ -256,6 +274,12 @@ impl Proc for RealProc {
     fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
+    fn exit_code(&mut self) -> Option<i32> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => Some(status.code().unwrap_or(-1)),
+            _ => None,
+        }
+    }
     fn stop(&mut self) {
         let _ = self.child.start_kill();
     }
@@ -263,6 +287,23 @@ impl Proc for RealProc {
         let text = std::fs::read_to_string(&self.log).unwrap_or_default();
         let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         lines[lines.len().saturating_sub(6)..].join("\n")
+    }
+}
+
+impl RealPmd3 {
+    /// One line per command plus the end of its output, in `<logs>/commands.log`: the first place to look when
+    /// "it does not work".
+    fn log_command(&self, args: &[String], out: &Output) {
+        use std::io::Write;
+        if std::fs::create_dir_all(&self.logs).is_err() {
+            return;
+        }
+        let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(self.logs.join("commands.log")) else { return };
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let text = out.text();
+        let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        let tail = tail[tail.len().saturating_sub(6)..].join("\n  ");
+        let _ = writeln!(file, "[{at}] pymobiledevice3 {} -> exit {}\n  {tail}", args.join(" "), out.code);
     }
 }
 
@@ -275,11 +316,13 @@ impl Pmd3 for RealPmd3 {
                 .await
                 .map_err(|_| format!("pymobiledevice3 {} did not finish within {} s", args.first().map(String::as_str).unwrap_or(""), limit.as_secs()))?
                 .map_err(|e| format!("cannot run pymobiledevice3: {e}"))?;
-            Ok(Output {
+            let output = Output {
                 code: out.status.code().unwrap_or(-1),
                 stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
                 stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-            })
+            };
+            self.log_command(&args, &output);
+            Ok(output)
         })
     }
 
@@ -356,6 +399,16 @@ mod tests {
         assert_eq!(explain("ERROR Failed to connect to usbmuxd socket. Make sure it's running."), Some(Problem::NoUsbDriver));
         assert_eq!(explain("something else entirely"), None);
         assert!(matches!(problem_from("boom\nlast line", "Launch failed"), Problem::Other(t) if t.contains("Launch failed") && t.contains("last line")));
+    }
+
+    #[test]
+    fn progress_lines_are_cleaned_for_the_status_text() {
+        assert_eq!(clean_line("2026-11-29 06:57:27 vm __main__[1060] INFO Downloading image 45%"), "Downloading image 45%");
+        assert_eq!(clean_line("a\n\n  b  \n"), "b");
+        assert_eq!(clean_line(" 10%|##   |\r 20%|####  |\r 30%|######|"), "30%|######|");
+        assert_eq!(clean_line(""), "");
+        assert_eq!(clean_line(&"x".repeat(300)).len(), 90);
+        assert!(Problem::MountSlow.message().contains("Restart") && !Problem::MountSlow.needs_person());
     }
 
     #[test]

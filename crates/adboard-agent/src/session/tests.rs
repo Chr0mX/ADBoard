@@ -495,6 +495,38 @@ mod ios_pictures {
     }
 
     #[tokio::test]
+    async fn a_step_that_is_still_working_is_starting_not_an_error() {
+        use crate::ios::runner::{PhoneState, Step};
+        let mgr = SessionManager::new_with_source(None, None, VideoHub::new(), VideoSourceKind::Scrcpy);
+        let mut state = PhoneState::new();
+        state.step = Step::Mounting;
+        state.message = "Mounting the Developer Disk Image: Downloading 45%".into();
+        let first = mgr.note_ios_progress("IOS-SESSION-WORKING", &state).await.expect("first note");
+        assert_eq!(first.stream, StreamState::Starting);
+        assert!(first.note.starts_with("Starting the iPhone: Mounting") && first.note.contains("45%"), "{}", first.note);
+        assert!(mgr.pending_start_failures().await.is_empty(), "nothing to retry while it works");
+        assert!(mgr.note_ios_progress("IOS-SESSION-WORKING", &state).await.is_none(), "same text: no new event");
+        state.message = "Mounting the Developer Disk Image: Downloading 80%".into();
+        assert!(mgr.note_ios_progress("IOS-SESSION-WORKING", &state).await.is_some(), "new text: updated");
+        // The same tile turns into an error with its fix once the step is stuck.
+        state.step = Step::DeveloperMode;
+        state.blocked = true;
+        state.message = "Developer Mode is off.".into();
+        let stuck = mgr.note_ios_progress("IOS-SESSION-WORKING", &state).await.unwrap();
+        assert_eq!((stuck.stream, stuck.note.as_str()), (StreamState::Error, "Developer Mode is off."));
+        assert_eq!(mgr.pending_start_failures().await.len(), 1);
+        // A phone that waits for WebDriverAgent is started again when a page asks (not stuck in "starting").
+        crate::ios::register_serial("IOS-SESSION-WORKING");
+        state.blocked = false;
+        state.step = Step::Launching;
+        mgr.note_ios_progress("IOS-SESSION-WORKING", &state).await;
+        mgr.set_ios(crate::ios::manager::IosManager::new());
+        let again = mgr.ensure_streaming("IOS-SESSION-WORKING").await;
+        crate::ios::unregister_serial("IOS-SESSION-WORKING");
+        assert_eq!(again.stream, StreamState::Error, "start ran again: this iPhone is not connected: {}", again.note);
+    }
+
+    #[tokio::test]
     async fn an_iphone_whose_webdriveragent_is_not_ready_shows_its_own_message() {
         let fake = FakePmd3::happy();
         fake.answer("amfi developer-mode-status", 0, "false\n", "");

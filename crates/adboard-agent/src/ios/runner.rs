@@ -92,7 +92,7 @@ impl Timing {
             person_retry: Duration::from_secs(5),
             backoff_base: Duration::from_secs(2),
             backoff_max: Duration::from_secs(30),
-            mount_limit: Duration::from_secs(600),
+            mount_limit: Duration::from_secs(300),
         }
     }
 }
@@ -143,11 +143,17 @@ impl Ctx {
         (self.on_change)();
     }
 
+    /// Change the text of the current step without announcing it to every page (progress lines change every second;
+    /// the manager's loop picks the text up).
+    fn set_message(&self, message: String) {
+        self.handle.state.lock().unwrap_or_else(|e| e.into_inner()).message = message;
+    }
+
     fn fail(&self, problem: &Problem) {
         let step = match problem {
             Problem::NotTrusted => Step::Trust,
             Problem::DevModeOff => Step::DeveloperMode,
-            Problem::NoImage => Step::Mounting,
+            Problem::NoImage | Problem::MountSlow => Step::Mounting,
             Problem::NoWda => Step::FindingWda,
             _ => Step::Failed,
         };
@@ -192,10 +198,31 @@ async fn bring_up(cx: &Ctx, cancel: &mut watch::Receiver<bool>) -> Result<Up, Pr
         return Err(Problem::NeedsTunnel);
     }
 
-    cx.set(Step::Mounting, "Mounting the Developer Disk Image (downloaded the first time, can take a minute)");
-    let out = cx.run(&["mounter", "auto-mount", "--udid", udid], cx.timing.mount_limit).await?;
-    if !out.ok() {
-        return Err(pmd3::explain(&out.text()).unwrap_or(Problem::NoImage));
+    const MOUNTING: &str = "Mounting the Developer Disk Image (downloaded the first time, can take a minute)";
+    cx.set(Step::Mounting, MOUNTING);
+    let tag = udid.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect::<String>();
+    let mut mount = cx
+        .pmd3
+        .spawn(&format!("ios-{tag}-mount"), ["mounter", "auto-mount", "--udid", udid].map(String::from).into())
+        .map_err(Problem::Other)?;
+    let started = Instant::now();
+    loop {
+        if let Some(code) = mount.exit_code() {
+            if code == 0 {
+                break;
+            }
+            return Err(pmd3::explain(&mount.tail()).unwrap_or_else(|| pmd3::problem_from(&mount.tail(), "Mounting the Developer Disk Image failed")));
+        }
+        if started.elapsed() >= cx.timing.mount_limit {
+            mount.stop();
+            return Err(Problem::MountSlow);
+        }
+        let progress = pmd3::clean_line(&mount.tail());
+        cx.set_message(if progress.is_empty() { MOUNTING.to_string() } else { format!("{MOUNTING}: {progress}") });
+        if nap(cx.timing.ready_poll, cancel).await {
+            mount.stop();
+            return Err(Problem::Other("stopped".into()));
+        }
     }
 
     cx.set(Step::FindingWda, "Looking for WebDriverAgent on the iPhone");
@@ -209,7 +236,6 @@ async fn bring_up(cx: &Ctx, cancel: &mut watch::Receiver<bool>) -> Result<Up, Pr
     let (Some(wda_port), Some(mjpeg_port)) = (pmd3::free_port(), pmd3::free_port()) else {
         return Err(Problem::Other("No free local port for the USB forward".into()));
     };
-    let tag = udid.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect::<String>();
     let mut up = Up { procs: Vec::new() };
     let spawn = |up: &mut Up, name: &str, args: Vec<String>| -> Result<(), Problem> {
         up.procs.push(cx.pmd3.spawn(&format!("ios-{tag}-{name}"), args).map_err(Problem::Other)?);
@@ -341,10 +367,14 @@ pub(crate) mod tests {
     pub struct FakeProc {
         alive: Arc<AtomicBool>,
         log: String,
+        code: Option<i32>,
     }
     impl Proc for FakeProc {
         fn alive(&mut self) -> bool {
             self.alive.load(Ordering::SeqCst)
+        }
+        fn exit_code(&mut self) -> Option<i32> {
+            if self.alive.load(Ordering::SeqCst) { None } else { self.code }
         }
         fn stop(&mut self) {
             self.alive.store(false, Ordering::SeqCst);
@@ -362,6 +392,10 @@ pub(crate) mod tests {
         pub spawned: Mutex<Vec<(String, Vec<String>, Arc<AtomicBool>)>>,
         pub runner_log: Mutex<String>,
         pub runner_dies_at_once: AtomicBool,
+        /// How the mount process behaves: exits with `mount_code` after printing `mount_log`, or never ends.
+        pub mount_code: Mutex<i32>,
+        pub mount_log: Mutex<String>,
+        pub mount_hangs: AtomicBool,
         pub serve_wda: AtomicBool,
     }
 
@@ -370,7 +404,6 @@ pub(crate) mod tests {
             let f = Arc::new(Self::default());
             f.serve_wda.store(true, Ordering::SeqCst);
             f.answer("amfi developer-mode-status", 0, "true\n", "");
-            f.answer("mounter auto-mount", 0, "", "");
             f.answer("apps list", 0, r#"{"com.facebook.WebDriverAgentRunner.xctrunner":{}}"#, "");
             f
         }
@@ -389,6 +422,14 @@ pub(crate) mod tests {
             Box::pin(async move { out.ok_or_else(|| format!("no fake answer for {key}")) })
         }
         fn spawn(&self, name: &str, args: Vec<String>) -> Result<Box<dyn Proc>, String> {
+            if name.ends_with("-mount") {
+                let hangs = self.mount_hangs.load(Ordering::SeqCst);
+                let alive = Arc::new(AtomicBool::new(hangs));
+                let log = self.mount_log.lock().unwrap().clone();
+                let code = Some(*self.mount_code.lock().unwrap());
+                self.spawned.lock().unwrap().push((name.to_string(), args, alive.clone()));
+                return Ok(Box::new(FakeProc { alive, log, code }));
+            }
             let alive = Arc::new(AtomicBool::new(!(is_runner(name) && self.runner_dies_at_once.load(Ordering::SeqCst))));
             if name.ends_with("-forward-wda") && self.serve_wda.load(Ordering::SeqCst) {
                 let port: u16 = args[2].parse().unwrap();
@@ -406,7 +447,7 @@ pub(crate) mod tests {
             }
             let log = if is_runner(name) { self.runner_log.lock().unwrap().clone() } else { String::new() };
             self.spawned.lock().unwrap().push((name.to_string(), args, alive.clone()));
-            Ok(Box::new(FakeProc { alive, log }))
+            Ok(Box::new(FakeProc { alive, log, code: Some(0) }))
         }
     }
 
@@ -469,7 +510,8 @@ pub(crate) mod tests {
         assert!(s.wda_port.is_some() && s.mjpeg_port.is_some() && s.wda_port != s.mjpeg_port);
         {
             let spawned = fake.spawned.lock().unwrap();
-            assert_eq!(spawned.len(), 3);
+            assert_eq!(spawned.iter().filter(|(n, _, _)| !n.ends_with("-mount")).count(), 3);
+            assert!(spawned.iter().any(|(n, a, _)| n.ends_with("-mount") && a[0] == "mounter"), "the mount ran as its own process");
             let runner = &spawned.iter().find(|(n, _, _)| is_runner(n)).unwrap().1;
             assert!(runner.contains(&"com.facebook.WebDriverAgentRunner.xctrunner".to_string()) && runner.contains(&"--userspace".to_string()));
             let fwd: Vec<&Vec<String>> = spawned.iter().filter(|(n, _, _)| n.contains("forward")).map(|(_, a, _)| a).collect();
@@ -479,6 +521,41 @@ pub(crate) mod tests {
         let procs: Vec<Arc<AtomicBool>> = fake.spawned.lock().unwrap().iter().map(|(_, _, a)| a.clone()).collect();
         r.stop().await;
         assert!(procs.iter().all(|a| !a.load(Ordering::SeqCst)), "every child is stopped when the phone goes");
+    }
+
+    #[tokio::test]
+    async fn a_failed_mount_explains_itself_and_a_hung_one_gives_up_with_advice() {
+        let fake = FakePmd3::happy();
+        *fake.mount_code.lock().unwrap() = 1;
+        *fake.mount_log.lock().unwrap() = "ERROR Failed to mount DeveloperDiskImage: no network".into();
+        let r = start(fake.clone(), "17.5");
+        let s = until(&r.handle, "mount failed", |s| s.step == Step::Mounting && s.blocked).await;
+        assert!(s.message.contains("Developer Disk Image") && s.message.contains("internet"), "{}", s.message);
+        assert!(!fake.spawned.lock().unwrap().iter().any(|(n, _, _)| is_runner(n)), "no runner without the image");
+        r.stop().await;
+
+        let slow = FakePmd3::happy();
+        slow.mount_hangs.store(true, Ordering::SeqCst);
+        let handle = PhoneHandle::new();
+        let (cancel, rx) = watch::channel(false);
+        let timing = Timing { mount_limit: Duration::from_millis(150), ..fast() };
+        let task = tokio::spawn(run_phone(slow.clone(), phone("17.5"), handle.clone(), rx, timing, Arc::new(|| {})));
+        let s = until(&handle, "gave up", |s| s.blocked && s.message.contains("taking too long")).await;
+        assert_eq!(s.step, Step::Mounting);
+        cancel.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), task).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_mount_shows_what_the_tool_prints_and_is_not_an_error() {
+        let fake = FakePmd3::happy();
+        fake.mount_hangs.store(true, Ordering::SeqCst);
+        *fake.mount_log.lock().unwrap() = "2026-11-29 06:57:27 vm __main__[1060] INFO Downloading image 45%".into();
+        let r = start(fake.clone(), "17.5");
+        let s = until(&r.handle, "progress", |s| s.message.contains("Downloading image 45%")).await;
+        assert_eq!(s.step, Step::Mounting);
+        assert!(!s.blocked, "a mount in progress is not a problem");
+        r.stop().await;
     }
 
     #[tokio::test]

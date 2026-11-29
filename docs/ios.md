@@ -67,6 +67,12 @@ If the agent crashes (not a normal exit), the Python children can keep running u
 - WebDriverAgent gets a new port each time it starts, so the stream starts again when it does. When the phone turns between portrait and landscape the stream starts again too (the encoder's size is fixed).
 - No audio. Protected (DRM) video may show black.
 
+## While it starts
+
+A step that is still working (finding the phone, mounting the disk image, starting WebDriverAgent) shows on the phone's tile as "Starting the iPhone: ..." and is not an error; the text follows the steps live and the picture starts by itself when WebDriverAgent is ready. Only a stuck step (Trust, Developer Mode, WebDriverAgent missing, expired signature) is shown as an error, with what to do.
+
+The disk image is mounted by `mounter auto-mount`, which downloads the image the first time. Its last output line is shown as progress. If it has not finished after 5 minutes ADBoard stops it and says to unlock the phone and check the internet connection; it is tried again after pressing Restart. Every command and the end of its output is written to `logs\ios\commands.log`, and the mount's full output to `logs\ios\ios-<udid>-mount.log`.
+
 ## Not done yet
 
 - Checks on a real iPhone: the command output formats come from the reference project and `pymobiledevice3` 11.50+; the parsers are tested on sample text and the whole path on a fake `pymobiledevice3`, not on a phone.

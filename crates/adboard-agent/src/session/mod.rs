@@ -317,11 +317,16 @@ impl SessionManager {
     pub async fn ensure_streaming(&self, serial: &str) -> SessionStatus {
         let _ = self.ensure_session(serial).await;
         if let Some(s) = self.get_session(serial).await {
-            if s.stream == StreamState::Streaming || s.stream == StreamState::Starting {
+            let waiting_iphone = s.stream == StreamState::Starting && crate::ios::is_ios_serial(serial) && !self.has_video(serial).await;
+            if s.stream == StreamState::Streaming || (s.stream == StreamState::Starting && !waiting_iphone) {
                 return s;
             }
         }
         self.start(serial).await
+    }
+
+    async fn has_video(&self, serial: &str) -> bool {
+        self.sessions.read().await.get(serial).is_some_and(|live| live.video.is_some())
     }
 
     /// Phones whose last start failed and has not succeeded since, with their stream state: `Error` means
@@ -437,6 +442,49 @@ impl SessionManager {
         self.set_status(serial, StreamState::Error, why).await
     }
 
+    /// The stream state and note an iPhone that is not ready shows: a step that is still working is "starting",
+    /// not an error; only a step that is stuck (Trust, Developer Mode, no WebDriverAgent...) is an error.
+    fn ios_wait_state(state: &crate::ios::runner::PhoneState) -> (StreamState, String) {
+        if state.blocked || state.step == crate::ios::runner::Step::Failed {
+            (StreamState::Error, state.message.clone())
+        } else {
+            (StreamState::Starting, format!("Starting the iPhone: {}", state.message))
+        }
+    }
+
+    async fn ios_not_ready(&self, serial: &str, state: &crate::ios::runner::PhoneState) -> SessionStatus {
+        let (stream, note) = Self::ios_wait_state(state);
+        if stream == StreamState::Error {
+            return self.ios_start_failed(serial, note).await;
+        }
+        // Nothing to retry: the picture starts when WebDriverAgent becomes ready (see `ios::manager::Pictures`).
+        if let Ok(mut failed) = self.start_failed.lock() {
+            failed.remove(serial);
+        }
+        self.set_status(serial, stream, note).await
+    }
+
+    /// Keep a not-yet-ready iPhone's tile text in step with its bring-up. Returns the new status when it changed.
+    pub async fn note_ios_progress(&self, serial: &str, state: &crate::ios::runner::PhoneState) -> Option<SessionStatus> {
+        let (stream, note) = Self::ios_wait_state(state);
+        {
+            let guard = self.sessions.read().await;
+            if let Some(live) = guard.get(serial) {
+                if live.video.is_some() || (live.info.stream == stream && live.info.note == note) {
+                    return None;
+                }
+            }
+        }
+        if stream == StreamState::Error {
+            if let Ok(mut failed) = self.start_failed.lock() {
+                failed.insert(serial.to_string());
+            }
+        } else if let Ok(mut failed) = self.start_failed.lock() {
+            failed.remove(serial);
+        }
+        Some(self.set_status(serial, stream, note).await)
+    }
+
     async fn start_ios(&self, serial: &str) -> SessionStatus {
         use crate::ios::runner::Step;
         let Some(ios) = self.ios.get() else {
@@ -448,7 +496,7 @@ impl SessionManager {
         let state = handle.snapshot();
         let port = match (state.step, state.mjpeg_port) {
             (Step::Ready, Some(port)) => port,
-            _ => return self.ios_start_failed(serial, state.message).await,
+            _ => return self.ios_not_ready(serial, &state).await,
         };
         let Some(ffmpeg) = crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir()) else {
             return self
@@ -1282,7 +1330,11 @@ impl SessionManager {
 
     async fn set_status(&self, serial: &str, stream: StreamState, note: String) -> SessionStatus {
         let mut guard = self.sessions.write().await;
-        let backend: String = self.backend_label().into();
+        let backend: String = if crate::ios::is_ios_serial(serial) && self.ios.get().is_some_and(|m| m.handle(serial).is_some()) {
+            "ios-mjpeg".into()
+        } else {
+            self.backend_label().into()
+        };
         let entry = guard
             .entry(serial.to_string())
             .or_insert_with(|| LiveSession {

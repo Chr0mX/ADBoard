@@ -43,6 +43,42 @@ pub fn device_id(udid: &str) -> String {
     format!("ios-{}", udid.chars().filter(|c| c.is_ascii_alphanumeric()).take(12).collect::<String>().to_ascii_lowercase())
 }
 
+/// "iPhone15,4" -> "iPhone 15". None for a model this list does not know (the raw model is shown instead).
+pub fn marketing_name(product_type: &str) -> Option<&'static str> {
+    Some(match product_type {
+        "iPhone11,2" => "iPhone XS",
+        "iPhone11,4" | "iPhone11,6" => "iPhone XS Max",
+        "iPhone11,8" => "iPhone XR",
+        "iPhone12,1" => "iPhone 11",
+        "iPhone12,3" => "iPhone 11 Pro",
+        "iPhone12,5" => "iPhone 11 Pro Max",
+        "iPhone12,8" => "iPhone SE (2nd generation)",
+        "iPhone13,1" => "iPhone 12 mini",
+        "iPhone13,2" => "iPhone 12",
+        "iPhone13,3" => "iPhone 12 Pro",
+        "iPhone13,4" => "iPhone 12 Pro Max",
+        "iPhone14,2" => "iPhone 13 Pro",
+        "iPhone14,3" => "iPhone 13 Pro Max",
+        "iPhone14,4" => "iPhone 13 mini",
+        "iPhone14,5" => "iPhone 13",
+        "iPhone14,6" => "iPhone SE (3rd generation)",
+        "iPhone14,7" => "iPhone 14",
+        "iPhone14,8" => "iPhone 14 Plus",
+        "iPhone15,2" => "iPhone 14 Pro",
+        "iPhone15,3" => "iPhone 14 Pro Max",
+        "iPhone15,4" => "iPhone 15",
+        "iPhone15,5" => "iPhone 15 Plus",
+        "iPhone16,1" => "iPhone 15 Pro",
+        "iPhone16,2" => "iPhone 15 Pro Max",
+        "iPhone17,1" => "iPhone 16 Pro",
+        "iPhone17,2" => "iPhone 16 Pro Max",
+        "iPhone17,3" => "iPhone 16",
+        "iPhone17,4" => "iPhone 16 Plus",
+        "iPhone17,5" => "iPhone 16e",
+        _ => return None,
+    })
+}
+
 fn hue(udid: &str) -> u16 {
     (udid.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 360) as u16
 }
@@ -157,7 +193,7 @@ impl IosManager {
                     id: device_id(&e.phone.udid),
                     name: e.phone.name.clone(),
                     model: e.phone.product_type.clone(),
-                    model_name: None,
+                    model_name: marketing_name(&e.phone.product_type).map(str::to_owned),
                     platform: Platform::Ios,
                     android_version: e.phone.version.clone(),
                     serial: e.phone.udid.clone(),
@@ -247,7 +283,15 @@ impl Pictures {
         let infos = manager.infos();
         self.seen.retain(|serial, _| infos.iter().any(|i| &i.serial == serial));
         for info in infos {
-            if info.state.step != Step::Ready || hub.subscriber_count(&info.serial).await == 0 {
+            if hub.subscriber_count(&info.serial).await == 0 {
+                continue;
+            }
+            if info.state.step != Step::Ready {
+                // Keep the tile's text current: "Mounting..." becomes "Looking for WebDriverAgent" or its fix.
+                if let Some(session) = state.inner.sessions.note_ios_progress(&info.serial, &info.state).await {
+                    state.publish(adboard_protocol::ServerEvent::SessionUpdated { session });
+                }
+                self.seen.remove(&info.serial);
                 continue;
             }
             let turns = manager.handle(&info.serial).map_or(0, |h| h.turns.load(std::sync::atomic::Ordering::SeqCst));
@@ -257,7 +301,7 @@ impl Pictures {
                 continue;
             }
             // A new bring-up has a new port and a turn changes the picture's shape: start the stream again.
-            let session = if before.is_some() { state.inner.sessions.restart(&info.serial).await } else { state.inner.sessions.ensure_streaming(&info.serial).await };
+            let session = if before.is_some() { state.inner.sessions.restart(&info.serial).await } else { state.inner.sessions.start(&info.serial).await };
             state.publish(adboard_protocol::ServerEvent::SessionUpdated { session });
         }
     }
@@ -465,6 +509,12 @@ mod tests {
         // The fake WDA answers every request with 200, so Home works.
         assert!(mgr.home(&serial).await.is_ok());
         mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
+    }
+
+    #[test]
+    fn known_models_get_their_marketing_name() {
+        assert_eq!(marketing_name("iPhone15,4"), Some("iPhone 15"));
+        assert_eq!(marketing_name("iPhone99,9"), None);
     }
 
     #[test]
