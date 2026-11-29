@@ -43,6 +43,7 @@ import { useMacroAutomation } from "@/lib/macro/automation-store";
 import { useConnectionAlerts } from "@/components/adboard/connection-alert";
 import { useMobileTitle } from "@/components/adboard-m/use-mobile-title";
 import { parseMobileStatsMode, type MobileStatsMode } from "@/lib/ui/mobile-stats-mode";
+import { BrandMark } from "@/components/brand/brand-logo";
 
 /** Layout state of the mobile app. Own keys: the desktop app never sees them. */
 export const MOBILE_KEYS = {
@@ -193,7 +194,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     <DeskProvider
       value={{ section, focusTool, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
-      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v44">
+      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v45">
         <div className="pc-atmosphere" aria-hidden />
         <div data-m-top-cap aria-hidden />
         {showHeader && (
@@ -209,6 +210,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
                 <ChevronLeft className="size-5" aria-hidden />
               </button>
             )}
+            {route.view !== "section" && <BrandMark className="mr-1.5 size-7 shrink-0" />}
             <h1 className="min-w-0 flex-1 truncate py-2.5 t-heading text-[var(--pc-ink)]" data-m-title>
               {title}
             </h1>

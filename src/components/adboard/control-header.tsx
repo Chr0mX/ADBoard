@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef } from "react";
 import { DESK_SECTIONS, type DeskSection } from "@/components/adboard/desk/desk-context";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { useEventAlerts } from "@/lib/events/client";
+import { BrandLogo } from "@/components/brand/brand-logo";
 
 /** The first system page: everything before it is a work area. */
 const SYSTEM_FROM: DeskSection = "hosts";
@@ -31,8 +32,8 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
   }, [section]);
   return (
     <header className="relative z-10 flex shrink-0 flex-nowrap items-center gap-2 border-b border-[var(--pc-line)] px-3 py-1 sm:px-4">
-      <h1 className="shrink-0 font-display text-base font-semibold text-[var(--pc-ink)]">
-        ADBoard
+      <h1 className="shrink-0 text-[var(--pc-ink)]" data-brand>
+        <BrandLogo className="block h-6 w-auto" />
       </h1>
 
       {/* ~390px: native select — no horizontal scroll for seven sections */}

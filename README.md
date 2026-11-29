@@ -1,8 +1,9 @@
-<p align="center">
-  <img src="site/assets/logo.svg" alt="" width="96" height="96">
-</p>
-
-<h1 align="center">ADBoard</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo-light.svg" alt="ADBoard" height="72">
+  </picture>
+</h1>
 
 <p align="center"><b>ANDROID DEVICE CONTROL</b></p>
 

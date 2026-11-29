@@ -39,6 +39,7 @@ The phone app overrides the tokens on `[data-m-app]` and on `[data-m-sheet]` (sh
 - **Base rules** (`@layer base`): `h1`/`h2` and `h3`/`h4` are Geist; `button`, `summary` and fields inherit Figtree and take the control/field size. Nothing forces mono on controls.
 - **Semantic classes** (`@layer components`): `.t-title .t-subtitle .t-heading .t-device .t-body .t-control .t-label .t-secondary .t-meta .t-tech`, and `.tabular`.
 - **Mono** is opt-in: `font-mono` or `.t-tech` on the element that shows the technical value, `data-mono-field` on a field that holds one. `font-variant-numeric: tabular-nums` is on all of them.
+- **The logo** in the desktop header is not text: `BrandLogo` (`src/components/brand/brand-logo.tsx`) draws the name in Space Grotesk as SVG paths, so no extra font is loaded. Space Grotesk is only for the logo ([brand/README.md](./brand/README.md)), never for interface text.
 - **`cn`** (`src/lib/utils.ts`) knows `text-meta` is a size, so it is not dropped next to a text colour.
 
 ## Tabs and navigation
