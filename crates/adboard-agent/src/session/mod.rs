@@ -130,6 +130,8 @@ pub struct SessionManager {
     reset_gate: Arc<std::sync::Mutex<reset_gate::ResetGate>>,
     /// Settings of each virtual display, by `<serial>#vd<N>` key.
     virtual_specs: RwLock<HashMap<String, VirtualDisplaySpec>>,
+    /// The iPhones on this computer (set once by `AppState::new`), for the iPhone picture.
+    ios: std::sync::OnceLock<Arc<crate::ios::manager::IosManager>>,
 }
 
 impl SessionManager {
@@ -185,7 +187,12 @@ impl SessionManager {
                 reset_gate::deadline_from(crate::env::var("RESET_DEADLINE_MS").ok().as_deref()),
             ))),
             virtual_specs: RwLock::new(HashMap::new()),
+            ios: std::sync::OnceLock::new(),
         })
+    }
+
+    pub fn set_ios(&self, ios: Arc<crate::ios::manager::IosManager>) {
+        let _ = self.ios.set(ios);
     }
 
     pub fn video_hub(&self) -> Arc<VideoHub> {
@@ -389,6 +396,15 @@ impl SessionManager {
 
         let use_pattern = should_use_testpattern(self.video_source, self.scrcpy_ready());
 
+        // An iPhone has no scrcpy: its picture is WebDriverAgent's MJPEG stream through ffmpeg. A real iPhone
+        // (one with a bring-up) always takes this path; the mock iPhone keeps the test pattern.
+        if crate::ios::is_ios_serial(serial) {
+            let real = self.ios.get().is_some_and(|m| m.handle(serial).is_some());
+            if real || !use_pattern {
+                return self.start_ios(serial).await;
+            }
+        }
+
         if use_pattern {
             return self.start_testpattern(serial).await;
         }
@@ -396,13 +412,6 @@ impl SessionManager {
         if self.video_source == VideoSourceKind::Off {
             return self
                 .set_status(serial, StreamState::Idle, self.stub_note())
-                .await;
-        }
-
-        // An iPhone has no scrcpy: its picture is a later step (docs/ios.md).
-        if crate::ios::is_ios_serial(serial) {
-            return self
-                .set_status(serial, StreamState::Idle, "iPhone picture is not available yet (control only)".into())
                 .await;
         }
 
@@ -417,6 +426,66 @@ impl SessionManager {
         }
 
         self.start_scrcpy(serial).await
+    }
+
+    /// An iPhone could not start: say why, and let the reaper retry while a page is watching.
+    async fn ios_start_failed(&self, serial: &str, why: String) -> SessionStatus {
+        warn!(serial, %why, "iPhone picture did not start");
+        if let Ok(mut failed) = self.start_failed.lock() {
+            failed.insert(serial.to_string());
+        }
+        self.set_status(serial, StreamState::Error, why).await
+    }
+
+    async fn start_ios(&self, serial: &str) -> SessionStatus {
+        use crate::ios::runner::Step;
+        let Some(ios) = self.ios.get() else {
+            return self.ios_start_failed(serial, "iPhone support is not available".into()).await;
+        };
+        let Some(handle) = ios.handle(serial) else {
+            return self.ios_start_failed(serial, "this iPhone is not connected".into()).await;
+        };
+        let state = handle.snapshot();
+        let port = match (state.step, state.mjpeg_port) {
+            (Step::Ready, Some(port)) => port,
+            _ => return self.ios_start_failed(serial, state.message).await,
+        };
+        let Some(ffmpeg) = crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir()) else {
+            return self
+                .ios_start_failed(serial, "ffmpeg was not found. Settings > iPhone tools > Download ffmpeg".into())
+                .await;
+        };
+        self.set_status(serial, StreamState::Starting, "starting the iPhone picture".into()).await;
+        let fps = crate::ios::video::MjpegSettings::from_env().fps;
+        match crate::ios::video::start_ios_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, port, fps).await {
+            Ok(pump) => {
+                if let Ok(mut failed) = self.start_failed.lock() {
+                    failed.remove(serial);
+                }
+                let info = {
+                    let mut guard = self.sessions.write().await;
+                    let live = guard.entry(serial.to_string()).or_insert_with(|| LiveSession {
+                        info: SessionStatus { serial: serial.to_string(), stream: StreamState::Idle, note: String::new(), backend: "ios-mjpeg".into() },
+                        child: None,
+                        video: None,
+                        forward_port: None,
+                        server_log: None,
+                        control: None,
+                        audio_child: None,
+                        audio_port: None,
+                    });
+                    live.video = Some(pump);
+                    live.info.stream = StreamState::Streaming;
+                    live.info.note = "iPhone MJPEG → ffmpeg H264 → WS annex-B".into();
+                    live.info.backend = "ios-mjpeg".into();
+                    live.info.clone()
+                };
+                info!(serial, "iPhone session streaming");
+                self.publish_video_status(&info).await;
+                info
+            }
+            Err(e) => self.ios_start_failed(serial, format!("iPhone picture failed: {e}")).await,
+        }
     }
 
     async fn start_scrcpy(&self, serial: &str) -> SessionStatus {

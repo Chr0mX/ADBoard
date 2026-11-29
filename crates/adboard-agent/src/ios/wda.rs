@@ -162,6 +162,11 @@ impl Wda {
         unreachable!("the loop returns on its second pass")
     }
 
+    /// `POST appium/settings` (e.g. the MJPEG frame rate, scale and quality).
+    pub async fn set_settings(&mut self, body: Value) -> Result<(), WdaError> {
+        self.session_call("POST", "/appium/settings", Some(body)).await.map(|_| ())
+    }
+
     /// Screen size in points for the current orientation (cached; `refresh` re-reads it).
     pub async fn window_size(&mut self, refresh: bool) -> Result<(f64, f64), WdaError> {
         if let (Some(size), false) = (self.size, refresh) {

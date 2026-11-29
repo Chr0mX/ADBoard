@@ -162,7 +162,7 @@ async fn copy_body<R: AsyncBufReadExt + AsyncRead + Unpin>(
     let mut file = tokio::fs::File::create(part).await.map_err(|e| format!("cannot write {}: {e}", part.display()))?;
     let mut done = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
-    let mut write = |data: &[u8], done: &mut u64| -> Result<(), String> {
+    let write = |data: &[u8], done: &mut u64| -> Result<(), String> {
         *done += data.len() as u64;
         if *done > MAX_BYTES {
             return Err("the download is larger than allowed".into());

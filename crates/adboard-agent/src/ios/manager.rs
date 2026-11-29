@@ -19,6 +19,7 @@ struct Entry {
     handle: Arc<PhoneHandle>,
     cancel: watch::Sender<bool>,
     /// None for a phone that has not trusted this computer (no runner can start yet).
+    #[allow(dead_code)]
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -232,6 +233,36 @@ fn missing_tools() -> Option<String> {
     None
 }
 
+/// Keeps each watched iPhone's picture in step with its WebDriverAgent: start it as soon as WDA is ready (its
+/// port changes whenever WDA restarts) and start it again when the phone turns.
+#[derive(Default)]
+struct Pictures {
+    /// Per phone: bring-up count and turn count already acted on.
+    seen: HashMap<String, (u32, u64)>,
+}
+
+impl Pictures {
+    async fn follow(&mut self, state: &crate::device_manager::AppState, manager: &IosManager) {
+        let hub = state.inner.sessions.video_hub();
+        let infos = manager.infos();
+        self.seen.retain(|serial, _| infos.iter().any(|i| &i.serial == serial));
+        for info in infos {
+            if info.state.step != Step::Ready || hub.subscriber_count(&info.serial).await == 0 {
+                continue;
+            }
+            let turns = manager.handle(&info.serial).map_or(0, |h| h.turns.load(std::sync::atomic::Ordering::SeqCst));
+            let now = (info.state.attempts, turns);
+            let before = self.seen.insert(info.serial.clone(), now);
+            if before == Some(now) {
+                continue;
+            }
+            // A new bring-up has a new port and a turn changes the picture's shape: start the stream again.
+            let session = if before.is_some() { state.inner.sessions.restart(&info.serial).await } else { state.inner.sessions.ensure_streaming(&info.serial).await };
+            state.publish(adboard_protocol::ServerEvent::SessionUpdated { session });
+        }
+    }
+}
+
 /// The polling loop. Does nothing in mock mode.
 pub fn spawn(state: crate::device_manager::AppState) {
     if crate::env::truthy("FORCE_MOCK") {
@@ -249,6 +280,7 @@ pub fn spawn(state: crate::device_manager::AppState) {
         // A failing helper is retried with a growing delay (3 s up to 30 s), not every 3 s.
         let mut retry = crate::backoff::Backoff::new(Duration::from_secs(3), Duration::from_secs(30));
         let mut wait = Duration::from_secs(3);
+        let mut pictures = Pictures::default();
         loop {
             if tools_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 idle = tokio::task::spawn_blocking(missing_tools).await.unwrap_or(None);
@@ -282,6 +314,7 @@ pub fn spawn(state: crate::device_manager::AppState) {
             if changed {
                 state.publish_fleet().await;
             }
+            pictures.follow(&state, &manager).await;
             // A runner state change (Trust fixed, WDA ready) also updates the fleet.
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}

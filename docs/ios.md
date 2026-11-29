@@ -58,11 +58,19 @@ The picture size of an iPhone starts as a placeholder (1170 × 2532) and becomes
 
 If the agent crashes (not a normal exit), the Python children can keep running until the phone is unplugged.
 
+## The picture
+
+`WebDriverAgent :9100 (USB forward) -> ffmpeg -> ADBoard's H.264 path -> browser`. ffmpeg reads WebDriverAgent's MJPEG stream and encodes H.264 with a keyframe every second (`ios/video.rs`), so a viewer that joins late waits at most a second and no frontend change was needed. The `fps` filter repeats the last picture, so a still screen still produces frames. Encoding uses one thread because `zerolatency` otherwise splits each picture into several slices, which the browser's decoder rejects (it showed as a green picture in the first test; a test now checks one slice per picture).
+
+- WebDriverAgent is asked for 30 fps, 70 % size and JPEG quality 60. Change with `ADBOARD_IOS_FPS`, `ADBOARD_IOS_SCALE`, `ADBOARD_IOS_QUALITY`. These are first guesses: the real rate depends on the phone.
+- The stream starts when a page watches the phone and WebDriverAgent is ready. If it is not ready, or ffmpeg is missing, the phone's status says so (for ffmpeg: Settings > iPhone tools > Download) and ADBoard tries again while a page watches.
+- WebDriverAgent gets a new port each time it starts, so the stream starts again when it does. When the phone turns between portrait and landscape the stream starts again too (the encoder's size is fixed).
+- No audio. Protected (DRM) video may show black.
+
 ## Not done yet
 
 - Checks on a real iPhone: the command output formats come from the reference project and `pymobiledevice3` 11.50+; the parsers are tested on sample text and the whole path on a fake `pymobiledevice3`, not on a phone.
 - Sending real pointer, key and text input to WDA (the client exists; the input handlers still go to scrcpy).
-- Video: MJPEG → ffmpeg → the Annex-B hub, with periodic keyframes so the reset gate works.
 - Hiding the Android-only panels (Apps, Files, Shell, Developer) for iPhones in the UI.
 - Real-device checks: fps, latency, several phones, a 7-day signature.
 

@@ -55,11 +55,13 @@ pub struct PhoneHandle {
     pub wda: tokio::sync::Mutex<Option<Wda>>,
     /// Screen size in points once WDA answered.
     pub size: Mutex<Option<(f64, f64)>>,
+    /// Counts each time the phone turns between portrait and landscape (the picture must start again).
+    pub turns: std::sync::atomic::AtomicU64,
 }
 
 impl PhoneHandle {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(PhoneState::new()), wda: tokio::sync::Mutex::new(None), size: Mutex::new(None) })
+        Arc::new(Self { state: Mutex::new(PhoneState::new()), wda: tokio::sync::Mutex::new(None), size: Mutex::new(None), turns: std::sync::atomic::AtomicU64::new(0) })
     }
 
     pub fn snapshot(&self) -> PhoneState {
@@ -86,7 +88,7 @@ impl Timing {
         Self {
             ready_wait: Duration::from_secs(90),
             ready_poll: Duration::from_secs(1),
-            monitor: Duration::from_secs(5),
+            monitor: Duration::from_secs(2),
             person_retry: Duration::from_secs(5),
             backoff_base: Duration::from_secs(2),
             backoff_max: Duration::from_secs(30),
@@ -222,7 +224,15 @@ async fn bring_up(cx: &Ctx, cancel: &mut watch::Receiver<bool>) -> Result<Up, Pr
     loop {
         let wda = Wda::new("127.0.0.1", wda_port).with_timeout(Duration::from_secs(2));
         if wda.status().await.is_ok() {
-            *cx.handle.wda.lock().await = Some(Wda::new("127.0.0.1", wda_port));
+            let mut client = Wda::new("127.0.0.1", wda_port);
+            // A session lets us set the MJPEG options and read the screen size; neither is fatal.
+            if client.new_session().await.is_ok() {
+                let _ = client.set_settings(super::video::MjpegSettings::from_env().wda_settings()).await;
+                if let Ok(size) = client.window_size(true).await {
+                    *cx.handle.size.lock().unwrap_or_else(|e| e.into_inner()) = Some(size);
+                }
+            }
+            *cx.handle.wda.lock().await = Some(client);
             let mut s = cx.handle.state.lock().unwrap_or_else(|e| e.into_inner());
             s.wda_port = Some(wda_port);
             s.mjpeg_port = Some(mjpeg_port);
@@ -244,6 +254,23 @@ async fn bring_up(cx: &Ctx, cancel: &mut watch::Receiver<bool>) -> Result<Up, Pr
         if nap(cx.timing.ready_poll, cancel).await {
             return Err(Problem::Other("stopped".into()));
         }
+    }
+}
+
+/// Read the screen size; when the phone turned, remember the new size and count the turn.
+async fn watch_turn(handle: &PhoneHandle, on_change: &OnChange) {
+    let size = {
+        let mut guard = handle.wda.lock().await;
+        let Some(wda) = guard.as_mut() else { return };
+        match tokio::time::timeout(Duration::from_secs(2), wda.window_size(true)).await {
+            Ok(Ok(size)) => size,
+            _ => return,
+        }
+    };
+    let before = handle.size.lock().unwrap_or_else(|e| e.into_inner()).replace(size);
+    if super::video::turned(before, size) {
+        handle.turns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        on_change();
     }
 }
 
@@ -277,6 +304,7 @@ pub async fn run_phone(pmd3: Arc<dyn Pmd3>, phone: UsbPhone, handle: Arc<PhoneHa
                     if !answering || !up.all_alive() {
                         break;
                     }
+                    watch_turn(&handle, &cx.on_change).await;
                 }
                 up.stop();
                 *handle.wda.lock().await = None;

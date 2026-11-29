@@ -99,9 +99,6 @@ pub(crate) fn pmd3_state(tools: &Path) -> Pmd3State {
     }
 }
 
-pub(crate) fn pmd3_installed(tools: &Path) -> bool {
-    pmd3_state(tools) == Pmd3State::Working
-}
 
 /// A Python 3.11+ on PATH (`python`, `python3`, `py`), by its command name.
 pub(crate) fn find_python() -> Option<String> {

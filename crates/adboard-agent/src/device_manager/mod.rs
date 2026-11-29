@@ -183,6 +183,8 @@ impl AppState {
         };
         let video_hub = VideoHub::new();
         let sessions = SessionManager::new(adb_path.clone(), scrcpy, video_hub);
+        let ios = crate::ios::manager::IosManager::new();
+        sessions.set_ios(ios.clone());
         let mesh = MeshRegistry::new(host_id.clone(), host_name.clone());
         let api_token = resolve_api_token();
         let app = Self {
@@ -201,7 +203,7 @@ impl AppState {
                 qr_pairs: Mutex::new(HashMap::new()),
                 api_token,
                 connections: connections::ConnectionHub::default(),
-                ios: crate::ios::manager::IosManager::new(),
+                ios,
             }),
         };
         let events = app.inner.events.clone();

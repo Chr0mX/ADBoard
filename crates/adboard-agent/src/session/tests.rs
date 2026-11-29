@@ -453,3 +453,63 @@ async fn manual_refresh_still_resets_once_the_previous_reset_was_answered() {
     mgr.reset_video_for("MAN", "manual").await.unwrap();
     assert_eq!(resets_within(&mut phone, 400).await, 2, "the connect reset and the manual one");
 }
+
+mod ios_pictures {
+    use super::*;
+    use crate::ios::manager::IosManager;
+    use crate::ios::pmd3::Pmd3;
+    use crate::ios::runner::tests::{phone, FakePmd3};
+    use crate::ios::runner::Timing;
+
+    fn timing() -> Timing {
+        Timing {
+            ready_wait: std::time::Duration::from_secs(3),
+            ready_poll: std::time::Duration::from_millis(20),
+            monitor: std::time::Duration::from_millis(30),
+            person_retry: std::time::Duration::from_millis(30),
+            backoff_base: std::time::Duration::from_millis(20),
+            backoff_max: std::time::Duration::from_millis(60),
+            mount_limit: std::time::Duration::from_secs(5),
+        }
+    }
+
+    fn manager_with(serial_phone: crate::ios::pmd3::UsbPhone, fake: Arc<FakePmd3>) -> (Arc<SessionManager>, Arc<IosManager>) {
+        let mgr = SessionManager::new_with_source(None, None, VideoHub::new(), VideoSourceKind::Scrcpy);
+        let ios = IosManager::new();
+        mgr.set_ios(ios.clone());
+        let pmd3: Arc<dyn Pmd3> = fake;
+        ios.reconcile(vec![serial_phone], &pmd3, timing(), &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+        (mgr, ios)
+    }
+
+    #[tokio::test]
+    async fn an_iphone_that_is_not_connected_says_so_and_is_retried_later() {
+        let mgr = SessionManager::new_with_source(None, None, VideoHub::new(), VideoSourceKind::Scrcpy);
+        mgr.set_ios(IosManager::new());
+        crate::ios::register_serial("IOS-SESSION-GONE");
+        let session = mgr.start("IOS-SESSION-GONE").await;
+        crate::ios::unregister_serial("IOS-SESSION-GONE");
+        assert_eq!(session.stream, StreamState::Error);
+        assert!(session.note.contains("not connected"), "{}", session.note);
+        assert!(mgr.pending_start_failures().await.iter().any(|(s, _)| s == "IOS-SESSION-GONE"), "the reaper retries it");
+    }
+
+    #[tokio::test]
+    async fn an_iphone_whose_webdriveragent_is_not_ready_shows_its_own_message() {
+        let fake = FakePmd3::happy();
+        fake.answer("amfi developer-mode-status", 0, "false\n", "");
+        let p = crate::ios::pmd3::UsbPhone { udid: "IOS-SESSION-DEVMODE".into(), ..phone("17.5") };
+        let (mgr, ios) = manager_with(p, fake);
+        let handle = ios.handle("IOS-SESSION-DEVMODE").unwrap();
+        for _ in 0..200 {
+            if handle.snapshot().step == crate::ios::runner::Step::DeveloperMode {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let session = mgr.start("IOS-SESSION-DEVMODE").await;
+        assert_eq!(session.stream, StreamState::Error);
+        assert!(session.note.contains("Developer Mode"), "{}", session.note);
+        ios.reconcile(Vec::new(), &(FakePmd3::happy() as Arc<dyn Pmd3>), timing(), &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    }
+}

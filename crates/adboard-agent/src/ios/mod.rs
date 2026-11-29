@@ -3,11 +3,15 @@
 //!
 //! `wda` is the HTTP client; nothing here needs a real phone to test.
 
+// Parts of the WDA client (typing, volume, lock...) are used once input is routed to iPhones.
+#![allow(dead_code)]
+
 pub mod fetch;
 pub mod manager;
 pub mod pmd3;
 pub mod runner;
 pub mod tools;
+pub mod video;
 pub mod wda;
 
 use std::collections::HashSet;
