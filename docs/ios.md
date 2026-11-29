@@ -33,14 +33,14 @@ The doctor lists four prerequisites. The agent downloads what it can; the person
 |---|---|---|
 | Apple USB driver (usbmuxd) | No | Install iTunes from apple.com (not the Store version) or the Apple Devices app |
 | ffmpeg | Windows only (BtbN build) | Install it with your package manager |
-| pymobiledevice3 | Yes, with `pip install --target` when Python 3.11+ is on PATH | Install Python from python.org first |
+| pymobiledevice3 | Yes: creates `tools/ios/venv` and `pip install`s into it when Python 3.11+ (with `venv`) is on PATH. The doctor checks that `import pymobiledevice3` works | Install Python from python.org first |
 | WebDriverAgent `.ipa` | Yes (Appium's release, repackaged with a `Payload/` folder) | none |
 
 Downloads go to `tools/ios` in the ADBoard data folder, or to an existing `tools/ios`, `dist/windows/vendor/ios` or `vendor/ios` (`ADBOARD_IOS_TOOLS` overrides). Only https is allowed, from fixed addresses, one download at a time. The downloads follow the *latest* release, so they are not pinned to a checksum.
 
 ## How an iPhone comes up
 
-`pymobiledevice3` (from `<tools>/py`, run with the Python on this computer) does the work; the agent runs it as child processes, as the reference project does (ideas only, no code copied).
+`pymobiledevice3` (from the virtual environment `<tools>/venv`) does the work; the agent runs it as child processes, as the reference project does (ideas only, no code copied).
 
 | Step | Command | If it fails |
 |---|---|---|
@@ -65,3 +65,9 @@ If the agent crashes (not a normal exit), the Python children can keep running u
 - Video: MJPEG → ffmpeg → the Annex-B hub, with periodic keyframes so the reset gate works.
 - Hiding the Android-only panels (Apps, Files, Shell, Developer) for iPhones in the UI.
 - Real-device checks: fps, latency, several phones, a 7-day signature.
+
+## Why a virtual environment
+
+pymobiledevice3 needs pywin32 on Windows, and pywin32 only becomes importable through a `.pth` file. Python ignores `.pth` files in a `pip install --target` folder, so the first version of "Download tools" produced `No module named 'win32security'`. It now installs into `<tools>/venv`, and the doctor runs `import pymobiledevice3` to be sure. To use a Python you set up yourself, set `ADBOARD_IOS_PYTHON` to its `python` (pymobiledevice3 must be installed in it).
+
+If the helper is broken, **Settings > iPhone tools** and **Manage > iPhone** say "Download it again" instead of showing a traceback, and the agent retries listing phones with a delay that grows from 3 s to 30 s instead of every 3 s.

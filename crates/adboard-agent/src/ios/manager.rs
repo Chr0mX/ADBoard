@@ -221,11 +221,10 @@ pub async fn discover(pmd3: &Arc<dyn Pmd3>) -> Result<Vec<UsbPhone>, Problem> {
 /// Why iPhones cannot be searched for yet, or None when the tools are in place.
 fn missing_tools() -> Option<String> {
     let tools = crate::paths::ios_tools_dir();
-    if super::tools::find_python().is_none() {
-        return Some("Python 3.11 or newer is not installed. See Settings > iPhone tools.".into());
-    }
-    if !super::tools::pmd3_installed(&tools) {
-        return Some("pymobiledevice3 is not downloaded. See Settings > iPhone tools.".into());
+    match super::tools::pmd3_state(&tools) {
+        super::tools::Pmd3State::Working => {}
+        super::tools::Pmd3State::Broken => return Some(Problem::BrokenInstall.message()),
+        super::tools::Pmd3State::Missing => return Some("pymobiledevice3 is not downloaded. See Settings > iPhone tools.".into()),
     }
     if !super::tools::usbmux_reachable() {
         return Some(Problem::NoUsbDriver.message());
@@ -247,6 +246,9 @@ pub fn spawn(state: crate::device_manager::AppState) {
         let timing = Timing::real();
         *manager.restarter.lock().unwrap_or_else(|e| e.into_inner()) = Some((pmd3.clone(), timing, on_change.clone()));
         let (mut tools_checked, mut idle, mut last_error) = (None::<std::time::Instant>, None::<String>, None::<String>);
+        // A failing helper is retried with a growing delay (3 s up to 30 s), not every 3 s.
+        let mut retry = crate::backoff::Backoff::new(Duration::from_secs(3), Duration::from_secs(30));
+        let mut wait = Duration::from_secs(3);
         loop {
             if tools_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 idle = tokio::task::spawn_blocking(missing_tools).await.unwrap_or(None);
@@ -259,6 +261,8 @@ pub fn spawn(state: crate::device_manager::AppState) {
                 match discover(&pmd3).await {
                     Ok(found) => {
                         last_error = None;
+                        retry.reset();
+                        wait = Duration::from_secs(3);
                         manager.reconcile(found, &pmd3, timing, &on_change)
                     }
                     Err(problem) => {
@@ -268,6 +272,9 @@ pub fn spawn(state: crate::device_manager::AppState) {
                             last_error = Some(text.clone());
                         }
                         manager.set_idle(Some(text));
+                        // Look at the tools again soon: the person may have fixed the install.
+                        tools_checked = None;
+                        wait = retry.next_delay().max(Duration::from_secs(3));
                         manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
                     }
                 }
@@ -277,7 +284,7 @@ pub fn spawn(state: crate::device_manager::AppState) {
             }
             // A runner state change (Trust fixed, WDA ready) also updates the fleet.
             tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+                _ = tokio::time::sleep(wait) => {}
                 _ = notify.notified() => { state.publish_fleet().await; tokio::time::sleep(Duration::from_millis(500)).await; }
             }
         }

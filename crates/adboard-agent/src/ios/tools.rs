@@ -48,13 +48,59 @@ pub fn wda_ipa_path(tools: &Path) -> PathBuf {
     tools.join("WebDriverAgentRunner.ipa")
 }
 
-/// `<tools>/py`: where `pip install --target` puts pymobiledevice3.
-pub(crate) fn pmd3_dir(tools: &Path) -> PathBuf {
-    tools.join("py")
+/// `<tools>/venv`: the virtual environment pymobiledevice3 is installed into. A venv (not
+/// `pip install --target`) because pywin32, which pymobiledevice3 needs on Windows, is only importable
+/// through a `.pth` file, and Python ignores `.pth` files outside a real site folder.
+pub(crate) fn venv_dir(tools: &Path) -> PathBuf {
+    tools.join("venv")
+}
+
+pub(crate) fn venv_python(tools: &Path) -> PathBuf {
+    if cfg!(windows) { venv_dir(tools).join("Scripts").join("python.exe") } else { venv_dir(tools).join("bin").join("python") }
+}
+
+/// The Python that runs pymobiledevice3: `ADBOARD_IOS_PYTHON` (one the person set up) or the venv's.
+pub(crate) fn helper_python(tools: &Path) -> Option<PathBuf> {
+    if let Some(own) = crate::env::var("IOS_PYTHON").ok().map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(own);
+    }
+    Some(venv_python(tools)).filter(|p| p.is_file())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pmd3State {
+    Missing,
+    /// The Python is there but `import pymobiledevice3` fails.
+    Broken,
+    Working,
+}
+
+/// Can the helper Python import pymobiledevice3? (A short blocking run: call from `spawn_blocking`.)
+pub(crate) fn pmd3_state(tools: &Path) -> Pmd3State {
+    let Some(python) = helper_python(tools) else { return Pmd3State::Missing };
+    let mut cmd = std::process::Command::new(python);
+    cmd.args(["-c", "import pymobiledevice3"]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let Ok(mut child) = cmd.spawn() else { return Pmd3State::Broken };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return if status.success() { Pmd3State::Working } else { Pmd3State::Broken },
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(25)),
+            _ => {
+                let _ = child.kill();
+                return Pmd3State::Broken;
+            }
+        }
+    }
 }
 
 pub(crate) fn pmd3_installed(tools: &Path) -> bool {
-    pmd3_dir(tools).join("pymobiledevice3").is_dir()
+    pmd3_state(tools) == Pmd3State::Working
 }
 
 /// A Python 3.11+ on PATH (`python`, `python3`, `py`), by its command name.
@@ -126,13 +172,16 @@ pub fn checks_in(tools: &Path, usbmux: bool, python: bool) -> Vec<Check> {
             (None, false) => Action::Manual,
         },
     });
-    let pmd3 = pmd3_installed(tools);
+    let state = pmd3_state(tools);
+    let pmd3 = state == Pmd3State::Working;
     rows.push(Check {
         id: "pymobiledevice3",
         label: "pymobiledevice3 (starts WebDriverAgent over USB)",
         ok: pmd3,
         detail: if pmd3 {
-            format!("Installed in {}", pmd3_dir(tools).display())
+            format!("Installed in {}", venv_dir(tools).display())
+        } else if state == Pmd3State::Broken && python {
+            "Installed but not working (a module is missing). Download it again here".into()
         } else if python {
             "Not installed. Download it here (uses the Python on this computer)".into()
         } else {
@@ -242,27 +291,45 @@ pub async fn run(tool: &str, tools: &Path, url_override: Option<&str>) -> Result
             Ok(format!("Saved {}", path.display()))
         }
         "pymobiledevice3" => {
+            if crate::env::var("IOS_PYTHON").is_ok_and(|p| std::path::Path::new(&p).is_file()) {
+                return Err("ADBOARD_IOS_PYTHON is set: ADBoard uses that Python. Install pymobiledevice3 into it yourself".into());
+            }
             let python = tokio::task::spawn_blocking(find_python).await.map_err(|e| e.to_string())?;
             let python = python.ok_or_else(|| "Python 3.11 or newer was not found. Install it from python.org first".to_string())?;
-            set_job(|j| j.message = "Installing with pip (this takes a minute)".into());
-            let target = pmd3_dir(tools);
-            let out = tokio::process::Command::new(&python)
-                .args(["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "--target"])
-                .arg(&target)
-                .arg("pymobiledevice3>=11.50")
-                .stdin(std::process::Stdio::null())
-                .output()
-                .await
-                .map_err(|e| format!("cannot run {python}: {e}"))?;
-            if !out.status.success() {
-                let text = String::from_utf8_lossy(&out.stderr);
-                let tail: Vec<&str> = text.trim().lines().rev().take(4).collect();
-                return Err(format!("pip failed: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" ")));
+            let venv = venv_dir(tools);
+            set_job(|j| j.message = "Creating a Python environment".into());
+            let mut make = tokio::process::Command::new(&python);
+            make.args(["-m", "venv", "--clear"]).arg(&venv).stdin(std::process::Stdio::null());
+            run_tool(make, "cannot create the Python environment").await?;
+            let venv_py = venv_python(tools);
+            set_job(|j| j.message = "Installing pymobiledevice3 with pip (this takes a minute)".into());
+            let mut pip = tokio::process::Command::new(&venv_py);
+            pip.args(["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "pymobiledevice3>=11.50"]).stdin(std::process::Stdio::null());
+            run_tool(pip, "pip failed").await?;
+            let tools2 = tools.to_path_buf();
+            let state = tokio::task::spawn_blocking(move || pmd3_state(&tools2)).await.map_err(|e| e.to_string())?;
+            if state != Pmd3State::Working {
+                return Err("pymobiledevice3 was installed but cannot be imported. See the ADBoard log".into());
             }
-            Ok(format!("Installed in {}", target.display()))
+            // The first version installed into <tools>/py, which cannot work on Windows.
+            let _ = std::fs::remove_dir_all(tools.join("py"));
+            Ok(format!("Installed in {}", venv.display()))
         }
         _ => Err("unknown tool".into()),
     }
+}
+
+/// Run a command to the end; on failure return `what` plus the last lines of its error output.
+async fn run_tool(mut cmd: tokio::process::Command, what: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
+    let out = cmd.output().await.map_err(|e| format!("{what}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr);
+    let tail: Vec<&str> = text.trim().lines().rev().take(4).collect();
+    Err(format!("{what}: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" ")))
 }
 
 async fn fetch_with_progress(url: &str, dest: &Path, allow_http: bool) -> Result<(), String> {
@@ -407,6 +474,24 @@ mod tests {
         port
     }
 
+    /// A stand-in for the venv's Python: a script that exits with `code` whatever it is asked.
+    #[cfg(unix)]
+    fn fake_venv_python(tools: &Path, code: i32) {
+        use std::os::unix::fs::PermissionsExt;
+        let py = venv_python(tools);
+        std::fs::create_dir_all(py.parent().unwrap()).unwrap();
+        std::fs::write(&py, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn the_venv_layout_is_per_os() {
+        let tools = Path::new("T");
+        let py = venv_python(tools);
+        assert!(py.starts_with("T/venv") || py.starts_with("T\\venv"));
+        assert!(if cfg!(windows) { py.ends_with("Scripts/python.exe") } else { py.ends_with("bin/python") }, "{py:?}");
+    }
+
     #[test]
     fn the_doctor_says_what_to_do_for_each_missing_tool() {
         let tools = temp("doctor");
@@ -417,9 +502,24 @@ mod tests {
         assert!(!by("pymobiledevice3").ok && by("pymobiledevice3").action == Action::Manual, "no python: manual");
         assert_eq!(checks_in(&tools, true, true).iter().find(|r| r.id == "pymobiledevice3").unwrap().action, Action::Download);
         std::fs::write(wda_ipa_path(&tools), b"x").unwrap();
-        std::fs::create_dir_all(pmd3_dir(&tools).join("pymobiledevice3")).unwrap();
-        let rows = checks_in(&tools, true, true);
-        assert!(rows.iter().filter(|r| r.id == "wda" || r.id == "pymobiledevice3").all(|r| r.ok && r.action == Action::None));
+        // The old --target install is not an install any more.
+        std::fs::create_dir_all(tools.join("py").join("pymobiledevice3")).unwrap();
+        assert!(!checks_in(&tools, true, true).iter().find(|r| r.id == "pymobiledevice3").unwrap().ok);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_python_that_cannot_import_the_helper_is_broken_not_installed() {
+        let tools = temp("broken");
+        fake_venv_python(&tools, 1);
+        assert_eq!(pmd3_state(&tools), Pmd3State::Broken);
+        let row = checks_in(&tools, true, true).into_iter().find(|r| r.id == "pymobiledevice3").unwrap();
+        assert!(!row.ok && row.action == Action::Download && row.detail.contains("not working"), "{row:?}");
+        fake_venv_python(&tools, 0);
+        assert_eq!(pmd3_state(&tools), Pmd3State::Working);
+        let row = checks_in(&tools, true, true).into_iter().find(|r| r.id == "pymobiledevice3").unwrap();
+        assert!(row.ok && row.action == Action::None);
+        assert_eq!(pmd3_state(&temp("none")), Pmd3State::Missing);
     }
 
     #[tokio::test]

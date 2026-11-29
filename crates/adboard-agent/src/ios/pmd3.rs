@@ -50,6 +50,8 @@ pub enum Problem {
     UntrustedDeveloper,
     NeedsTunnel,
     NoUsbDriver,
+    /// pymobiledevice3 cannot be imported (a module such as pywin32 is missing).
+    BrokenInstall,
     Other(String),
 }
 
@@ -63,6 +65,7 @@ impl Problem {
             Problem::UntrustedDeveloper => "The iPhone does not trust the WebDriverAgent developer. Settings > General > VPN & Device Management > your Apple ID > Trust. A free Apple ID signature lasts 7 days: install it again if it expired.".into(),
             Problem::NeedsTunnel => "This iOS version (17.0 to 17.3) needs administrator rights. Update the iPhone to iOS 17.4 or later.".into(),
             Problem::NoUsbDriver => "Apple's USB driver is not running. Install iTunes from apple.com or the Apple Devices app, then reconnect the iPhone.".into(),
+            Problem::BrokenInstall => "The iPhone helper (pymobiledevice3) is not installed correctly. Download it again in Settings > iPhone tools.".into(),
             Problem::Other(text) => text.clone(),
         }
     }
@@ -77,6 +80,9 @@ impl Problem {
 pub fn explain(text: &str) -> Option<Problem> {
     let t = text.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| t.contains(n));
+    if has(&["modulenotfounderror", "no module named", "importerror"]) {
+        return Some(Problem::BrokenInstall);
+    }
     if has(&["pairingdialogresponsepending", "passwordprotected", "invalidhostid", "not trusted", "trust dialog", "pair"]) && has(&["pairing", "trust", "passwordprotected", "invalidhostid"]) {
         return Some(Problem::NotTrusted);
     }
@@ -92,7 +98,7 @@ pub fn explain(text: &str) -> Option<Problem> {
     if has(&["developerdiskimage", "developer disk image", "personalized image", "ddi"]) {
         return Some(Problem::NoImage);
     }
-    if has(&["usbmuxd is not running", "could not connect to usbmux", "connectionrefused"]) && has(&["usbmux"]) {
+    if has(&["failed to connect to usbmuxd", "usbmuxd is not running", "could not connect to usbmux"]) {
         return Some(Problem::NoUsbDriver);
     }
     None
@@ -228,22 +234,12 @@ pub struct RealPmd3 {
     pub logs: PathBuf,
 }
 
-fn python() -> Option<&'static str> {
-    static PY: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    PY.get_or_init(super::tools::find_python).as_deref()
-}
-
 impl RealPmd3 {
     fn command(&self, args: &[String]) -> Result<tokio::process::Command, String> {
-        let python = python().ok_or_else(|| "Python 3.11 or newer was not found".to_string())?;
+        let python = super::tools::helper_python(&self.tools).ok_or_else(|| Problem::BrokenInstall.message())?;
         let mut cmd = tokio::process::Command::new(python);
         cmd.args(["-m", "pymobiledevice3"]).args(args);
-        let py = super::tools::pmd3_dir(&self.tools);
-        let path = match std::env::var_os("PYTHONPATH") {
-            Some(old) => std::env::join_paths(std::iter::once(py).chain(std::env::split_paths(&old))).map_err(|e| e.to_string())?,
-            None => py.into_os_string(),
-        };
-        cmd.env("PYTHONPATH", path).env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1").env("PYTHONUNBUFFERED", "1");
+        cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1").env("PYTHONUNBUFFERED", "1");
         cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
         #[cfg(windows)]
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
@@ -352,6 +348,12 @@ mod tests {
         assert_eq!(explain("Error: could not start tunneld, run as admin"), Some(Problem::NeedsTunnel));
         assert_eq!(explain("The application's profile has not been explicitly trusted by the user"), Some(Problem::UntrustedDeveloper));
         assert_eq!(explain("Failed to mount DeveloperDiskImage"), Some(Problem::NoImage));
+        // The log line from a Windows machine whose pywin32 could not be imported.
+        let log = "Could not list the iPhones on USB:     import win32security  # pyright: ignore\n    ^^^^\nModuleNotFoundError: No module named 'win32security'";
+        assert_eq!(explain(log), Some(Problem::BrokenInstall));
+        assert!(Problem::BrokenInstall.message().contains("Download it again"));
+        // The real text pymobiledevice3 prints when Apple's USB service is not running.
+        assert_eq!(explain("ERROR Failed to connect to usbmuxd socket. Make sure it's running."), Some(Problem::NoUsbDriver));
         assert_eq!(explain("something else entirely"), None);
         assert!(matches!(problem_from("boom\nlast line", "Launch failed"), Problem::Other(t) if t.contains("Launch failed") && t.contains("last line")));
     }
