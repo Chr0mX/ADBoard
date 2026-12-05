@@ -15,10 +15,6 @@
  *   onAccent   text on accentFill         signal     success / online
  *   warn       warning                    danger     errors, destructive
  *   frame      the dark backdrop behind a phone's picture (and the status-bar cap on light themes)
- *
- * A theme may also carry `sky`: three colours for the page's atmosphere gradient
- * (top, middle, bottom). The sky_hours themes use it; each colour is that sky's
- * stop pulled toward `paper` just far enough that `ink` stays readable on it.
  */
 
 export type ThemeMode = "dark" | "light";
@@ -44,8 +40,6 @@ export interface ThemeMeta {
   name: string;
   mode: ThemeMode;
   palette: Palette;
-  /** Atmosphere gradient (top, middle, bottom); without it the atmosphere is built from paper and panel. */
-  sky?: readonly [string, string, string];
 }
 
 export const DEFAULT_DARK_THEME = "adboard";
@@ -124,43 +118,43 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   },
   // ---- Sky (sky_hours, "one day, ten skies"): one theme per sky, in the order of the day ----
   {
-    id: "sky-0458", name: "Astronomical Dawn", mode: "dark", sky: ["#0b1026", "#2a3165", "#6e5a93"],
+    id: "sky-0458", name: "Astronomical Dawn", mode: "dark",
     palette: { paper: "#090e21", panel: "#181d2f", popover: "#13182a", secondary: "#282d3e", ink: "#f0ebfc", muted: "#bab3c9", accent: "#a692cf", accentFill: "#5b63a1", onAccent: "#ffffff", signal: "#4fd49a", warn: "#ffa46b", danger: "#ff7a7a", frame: "#010210" },
   },
   {
-    id: "sky-0612", name: "Blue Hour", mode: "dark", sky: ["#1e2a5a", "#546b9e", "#6b6886"],
+    id: "sky-0612", name: "Blue Hour", mode: "dark",
     palette: { paper: "#050931", panel: "#121a3f", popover: "#0d1539", secondary: "#222c4c", ink: "#f2edf1", muted: "#bcb5ba", accent: "#ab98a7", accentFill: "#4966a7", onAccent: "#ffffff", signal: "#4fd49a", warn: "#ffa46b", danger: "#ff7a7a", frame: "#01001e" },
   },
   {
-    id: "sky-0647", name: "First Light", mode: "light", sky: ["#7d88ae", "#cc9aac", "#ffd3a5"],
+    id: "sky-0647", name: "First Light", mode: "light",
     palette: { paper: "#ffebd0", panel: "#fff9ec", popover: "#fff9ec", secondary: "#f7dcc1", ink: "#161f3f", muted: "#4f5a78", accent: "#4c5f9d", accentFill: "#4c5f9d", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#060b35" },
   },
   {
-    id: "sky-0830", name: "Morning Haze", mode: "light", sky: ["#8fb8e0", "#d4e2f0", "#f7efe2"],
+    id: "sky-0830", name: "Morning Haze", mode: "light",
     palette: { paper: "#f4efe8", panel: "#fefbf7", popover: "#fefbf7", secondary: "#e5e1d9", ink: "#0f2335", muted: "#4b5d6f", accent: "#41678b", accentFill: "#41678b", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#001229" },
   },
   {
-    id: "sky-1204", name: "High Noon", mode: "light", sky: ["#488dd8", "#84baee", "#e9f4fd"],
+    id: "sky-1204", name: "High Noon", mode: "light",
     palette: { paper: "#ebf1f6", panel: "#f9fcff", popover: "#f9fcff", secondary: "#dce2e8", ink: "#00214b", muted: "#3b5d84", accent: "#0264b5", accentFill: "#0264b5", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#000744" },
   },
   {
-    id: "sky-1540", name: "Afternoon Gold", mode: "light", sky: ["#6fa3d8", "#d2d0c5", "#f6c58a"],
+    id: "sky-1540", name: "Afternoon Gold", mode: "light",
     palette: { paper: "#ffebc8", panel: "#fff9e8", popover: "#fff9e8", secondary: "#fadcb9", ink: "#08233c", muted: "#465d75", accent: "#346698", accentFill: "#346698", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#001131" },
   },
   {
-    id: "sky-1755", name: "Golden Hour", mode: "light", sky: ["#f2c14e", "#ed7f4b", "#c4736f"],
+    id: "sky-1755", name: "Golden Hour", mode: "light",
     palette: { paper: "#ffedaf", panel: "#fffadc", popover: "#fffadc", secondary: "#fbdea0", ink: "#331c00", muted: "#6d5828", accent: "#af2e18", accentFill: "#af2e18", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#260600" },
   },
   {
-    id: "sky-1822", name: "Sunset Fire", mode: "dark", sky: ["#2b1b4a", "#b94254", "#8b6353"],
+    id: "sky-1822", name: "Sunset Fire", mode: "dark",
     palette: { paper: "#14042c", panel: "#21163a", popover: "#1d1134", secondary: "#312748", ink: "#feebd7", muted: "#ccb298", accent: "#d58c32", accentFill: "#bc2924", onAccent: "#ffffff", signal: "#4fd49a", warn: "#ffa46b", danger: "#ff7a7a", frame: "#06001a" },
   },
   {
-    id: "sky-1848", name: "Dusk Violet", mode: "dark", sky: ["#141b3d", "#643e7c", "#915d67"],
+    id: "sky-1848", name: "Dusk Violet", mode: "dark",
     palette: { paper: "#070c28", panel: "#151c37", popover: "#111731", secondary: "#262c45", ink: "#ffe8e6", muted: "#d0aeac", accent: "#db817e", accentFill: "#8b4e8d", onAccent: "#ffffff", signal: "#4fd49a", warn: "#ffa46b", danger: "#ff7a7a", frame: "#010117" },
   },
   {
-    id: "sky-2330", name: "Midnight", mode: "dark", sky: ["#04060f", "#0f1832", "#22355e"],
+    id: "sky-2330", name: "Midnight", mode: "dark",
     palette: { paper: "#0c0f18", panel: "#1b1e27", popover: "#161922", secondary: "#2b2e36", ink: "#e8effc", muted: "#afb8c9", accent: "#869ecf", accentFill: "#526895", onAccent: "#ffffff", signal: "#4fd49a", warn: "#ffa46b", danger: "#ff7a7a", frame: "#020309" },
   },
 ];
@@ -203,9 +197,9 @@ export function themeDeclarations(theme: ThemeMeta): string {
     `--th-danger-text:${p.danger}`,
     `--th-frame:${p.frame}`,
     `--th-soft-base:color-mix(in srgb, ${p.paper} 50%, ${p.panel})`,
-    `--th-atmos-a:${theme.sky ? theme.sky[0] : p.paper}`,
-    `--th-atmos-b:${theme.sky ? theme.sky[1] : `color-mix(in srgb, ${p.paper} 55%, ${p.panel})`}`,
-    `--th-atmos-c:${theme.sky ? theme.sky[2] : p.paper}`,
+    `--th-atmos-a:${p.paper}`,
+    `--th-atmos-b:color-mix(in srgb, ${p.paper} 55%, ${p.panel})`,
+    `--th-atmos-c:${p.paper}`,
     `--th-glow:${p.accentFill}`,
     `--th-shadow:${light ? "16%" : "45%"}`,
     `--th-cap:${light ? p.frame : p.paper}`,
