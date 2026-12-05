@@ -174,3 +174,15 @@ test("a broken storage leaves the page as it is (default dark)", () => {
     vm.runInNewContext(themeBootScript(), { document: {}, localStorage: { getItem() { throw new Error("denied"); } }, matchMedia: () => ({ matches: false }) }),
   );
 });
+
+test("sky themes keep body text readable on every part of their atmosphere", () => {
+  const skies = THEMES.filter((t) => t.sky);
+  assert.equal(skies.length, 10);
+  for (const t of skies) {
+    for (const c of t.sky!) {
+      assert.ok(isHex(c), `${t.id} sky ${c}`);
+      assert.ok(ratio(t.palette.ink, c) >= 4.5, `${t.id} ink on sky ${c} ${ratio(t.palette.ink, c).toFixed(2)}`);
+    }
+    assert.match(themeDeclarations(t), new RegExp(`--th-atmos-a:${t.sky![0]}`));
+  }
+});
