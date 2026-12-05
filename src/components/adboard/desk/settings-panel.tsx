@@ -118,7 +118,7 @@ export function ControlBody() {
   );
 }
 
-/** One theme as a swatch: its own page colour, text colour and the accent / status dots. */
+/** One theme as a swatch: its own page colour (a sky theme shows its sky), text colour and the accent / status dots. */
 function ThemeSwatch({ theme, selected, onSelect }: { theme: ThemeMeta; selected: boolean; onSelect: () => void }) {
   const p = theme.palette;
   return (
@@ -130,7 +130,7 @@ function ThemeSwatch({ theme, selected, onSelect }: { theme: ThemeMeta; selected
       data-theme-swatch={theme.id}
       className="flex min-w-0 flex-col gap-1.5 rounded-lg border-2 px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-accent)]"
       // The swatch shows the theme's own colours, not the current theme's.
-      style={{ background: p.paper, color: p.ink, borderColor: selected ? p.accent : `color-mix(in srgb, ${p.ink} 18%, ${p.paper})` }}
+      style={{ background: theme.sky ? `linear-gradient(180deg, ${theme.sky.join(", ")})` : p.paper, color: p.ink, borderColor: selected ? p.accent : `color-mix(in srgb, ${p.ink} 18%, ${p.paper})` }}
     >
       <span className="flex items-center gap-1" aria-hidden>
         {[p.accent, p.signal, p.warn, p.danger].map((color, i) => (
