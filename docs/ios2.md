@@ -42,6 +42,26 @@ Integration points reused as they were: `SessionManager::start` / `ensure_stream
 | Phone discovery | **Replaced**: the 3-second poll now uses usbmuxd directly for every phone (no Python needed to see a phone) |
 | Python / pymobiledevice3 install | Only needed for iOS ≤ 26 phones |
 
+## System controls (HID)
+
+`ios/native/controls.rs`. Two separate dispatch paths: **Consumer Control** keys (usage page `0x0C`) and **touchscreen** gestures. Each control is a pure plan, run one at a time inside the session thread (so two never interleave), through a `HidSink` that releases the finger or key on every exit path (failed write, half-sent swipe, timeout).
+
+| Control | Sent as |
+|---|---|
+| Home | touch: centred swipe from y 65500 to y 26000, 6 steps of 12 ms (about 80 ms, fast so it is not read as the App Switcher) |
+| Back | touch: left-edge swipe from x 2200 to x 38000 at mid height, 10 steps of 16 ms |
+| App Switcher | touch: from y 64500 to y 34000 in 12 steps of 14 ms, then a 180 ms hold before the lift |
+| Volume Up / Down | Consumer Control `0x00E9` / `0x00EA`, 80 ms |
+| Mute | Consumer Control `0x00E2`, 80 ms |
+| Lock | Consumer Control Power `0x0030`, held 500 ms; a second Lock while one is being sent is refused |
+| Wake | Consumer Control `0x0040`, 80 ms |
+
+Coordinates are the screen's 0..65535 space. They are written for the screen as the person sees it and turned into the phone's own space by the current orientation: portrait or landscape comes from the coded picture size (HEVC SPS), left or right and upside down from the last rotation the phone reported. The rotation formulas are unit-tested for consistency but **not verified on a phone**. Mute and Wake are new nav actions (`mute`, `wake`; Android maps them to `KEYCODE_VOLUME_MUTE` and `KEYCODE_WAKEUP`); the Control view shows Mute and Wake buttons for iPhones, and Power is labelled Lock.
+
+## Developer Disk Image
+
+`ios/native/ddi.rs`. On the first connection to a phone the session asks `cryptexd` whether the DDI cryptex is installed. If not, it downloads the five signed payloads (`BuildManifest.plist`, `Image.dmg`, `.trustcache`, `.cryptex_info`, `.root_hash`, 17 MB) from <https://github.com/doronz88/DeveloperDiskImage> (MIT), `PersonalizedImages/Xcode_iOS_DDI_Cryptex/`, into `<tools>/ddi/cryptex/` (kept for next time), and installs them with `idevice`'s `cryptexd::install_ddi`, which has Apple's signing server personalise them for that phone (needs internet once). That repository's README says new devices such as the iPhone 18 series can only use this Cryptex variant (the older "Personalized" image is tied to a list of chips that stops at the iPhone 18,5), which is why only the Cryptex variant is used. The step reports its progress in the iPhone card (Mounting step). A failure does not stop the session, because the screen service may work without the DDI; if the screen stream then fails, the message includes the DDI error.
+
 ## The Control toggles on an iPhone
 
 | Control | On an iPhone |

@@ -45,7 +45,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 # Native iPhone backend (docs/ios2.md): MIT-licensed pure-Rust Apple device protocols.
 idevice = { version = "=0.1.68", default-features = false, features = [
   "ring", "usbmuxd", "core_device", "core_device_proxy", "tunnel_tcp_stack", "rsd", "display_stream",
-  "mobile_image_mounter", "tss", "amfi", "remote_pairing", "xpc",
+  "mobile_image_mounter", "tss", "amfi", "remote_pairing", "xpc", "cryptexd",
 ] }
 plist = "1"
 

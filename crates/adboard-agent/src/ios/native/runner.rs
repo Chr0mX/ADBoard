@@ -87,24 +87,26 @@ pub async fn run_native_phone(
         let progress_change = on_change.clone();
         let session = match session::start(
             phone.udid.clone(),
+            crate::paths::ios_tools_dir(),
             Arc::new(move |stage: Stage| {
                 let step = match stage {
                     Stage::Connecting => Step::Searching,
                     Stage::Tunnel => Step::Launching,
+                    Stage::Ddi(_) => Step::Mounting,
                     Stage::Display | Stage::Input => Step::Waiting,
                     Stage::Streaming => Step::Waiting,
                 };
-                let message = if stage == Stage::Streaming {
-                    "Waiting for the first picture"
-                } else {
-                    stage.text()
+                let message = match &stage {
+                    Stage::Streaming => "Waiting for the first picture".to_string(),
+                    Stage::Ddi(text) => text.clone(),
+                    other => other.text().to_string(),
                 };
                 let mut s = progress_handle
                     .state
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 s.step = step;
-                s.message = message.into();
+                s.message = message;
                 s.blocked = false;
                 drop(s);
                 progress_change();

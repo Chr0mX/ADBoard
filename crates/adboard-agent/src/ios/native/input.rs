@@ -88,7 +88,11 @@ pub async fn gesture(control: &Control, strokes: &[GestureStroke]) -> Result<(),
 /// why it failed). The controls run one at a time inside the session, so two never interleave.
 pub async fn system(control: &Control, which: SystemControl) -> Result<String, String> {
     // Lock is refused while a Lock is already being sent.
-    let _guard = if which == SystemControl::Lock { Some(control.lock_gate().try_begin()?) } else { None };
+    let _guard = if which == SystemControl::Lock {
+        Some(control.lock_gate().try_begin()?)
+    } else {
+        None
+    };
     let orientation = control.orientation();
     let plan = controls::plan(which, orientation);
     let limit = controls::duration(&plan) + Duration::from_secs(8);
@@ -105,9 +109,20 @@ pub async fn system(control: &Control, which: SystemControl) -> Result<String, S
         report.frames,
         report.keys,
         report.held_ms,
-        if orientation == Orientation::Portrait { String::new() } else { format!(", {orientation:?}") }
+        if orientation == Orientation::Portrait {
+            String::new()
+        } else {
+            format!(", {orientation:?}")
+        }
     );
-    tracing::info!(control = which.name(), frames = report.frames, keys = report.keys, held_ms = report.held_ms, ?orientation, "[ios-native] system control sent");
+    tracing::info!(
+        control = which.name(),
+        frames = report.frames,
+        keys = report.keys,
+        held_ms = report.held_ms,
+        ?orientation,
+        "[ios-native] system control sent"
+    );
     Ok(text)
 }
 
@@ -263,12 +278,19 @@ mod tests {
     }
 
     /// Answers every Plan the way the session would: sends Ok and records the plan.
-    fn serve(mut rx: mpsc::UnboundedReceiver<Command>, plans: std::sync::Arc<std::sync::Mutex<Vec<controls::Plan>>>) {
+    fn serve(
+        mut rx: mpsc::UnboundedReceiver<Command>,
+        plans: std::sync::Arc<std::sync::Mutex<Vec<controls::Plan>>>,
+    ) {
         tokio::spawn(async move {
             while let Some(c) = rx.recv().await {
                 if let Command::Plan(p, done) = c {
                     plans.lock().unwrap().push(p);
-                    let _ = done.send(Ok(controls::Report { frames: 3, keys: 2, held_ms: 10 }));
+                    let _ = done.send(Ok(controls::Report {
+                        frames: 3,
+                        keys: 2,
+                        held_ms: 10,
+                    }));
                 }
             }
         });
@@ -279,7 +301,16 @@ mod tests {
         let (c, rx) = link();
         let plans = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         serve(rx, plans.clone());
-        for a in [NavActionType::Home, NavActionType::Back, NavActionType::Recent, NavActionType::VolumeUp, NavActionType::VolumeDown, NavActionType::Mute, NavActionType::Power, NavActionType::Wake] {
+        for a in [
+            NavActionType::Home,
+            NavActionType::Back,
+            NavActionType::Recent,
+            NavActionType::VolumeUp,
+            NavActionType::VolumeDown,
+            NavActionType::Mute,
+            NavActionType::Power,
+            NavActionType::Wake,
+        ] {
             nav(&c, a).await.unwrap();
         }
         let plans = plans.lock().unwrap();
@@ -288,10 +319,22 @@ mod tests {
             controls::Plan::Key { usage, hold_ms } => (*usage, *hold_ms),
             other => panic!("{other:?}"),
         };
-        assert!(matches!(plans[0], controls::Plan::Swipe(_)), "Home is a gesture");
-        assert!(matches!(plans[1], controls::Plan::Swipe(_)), "Back is a gesture");
-        assert!(matches!(plans[2], controls::Plan::Swipe(_)), "Recent is the App Switcher gesture");
-        assert_eq!((key(3), key(4), key(5)), ((0xE9, 80), (0xEA, 80), (0xE2, 80)));
+        assert!(
+            matches!(plans[0], controls::Plan::Swipe(_)),
+            "Home is a gesture"
+        );
+        assert!(
+            matches!(plans[1], controls::Plan::Swipe(_)),
+            "Back is a gesture"
+        );
+        assert!(
+            matches!(plans[2], controls::Plan::Swipe(_)),
+            "Recent is the App Switcher gesture"
+        );
+        assert_eq!(
+            (key(3), key(4), key(5)),
+            ((0xE9, 80), (0xEA, 80), (0xE2, 80))
+        );
         assert_eq!(key(6), (0x30, 500), "Power is Lock: 500 ms");
         assert_eq!(key(7), (0x40, 80), "Wake");
     }
@@ -302,12 +345,17 @@ mod tests {
         tokio::spawn(async move {
             while let Some(cmd) = rx.recv().await {
                 if let Command::Plan(_, done) = cmd {
-                    let _ = done.send(Err("touch frame 2 of 8 failed (finger lifted): usb write failed".into()));
+                    let _ = done.send(Err(
+                        "touch frame 2 of 8 failed (finger lifted): usb write failed".into(),
+                    ));
                 }
             }
         });
         let err = system(&c, SystemControl::Home).await.unwrap_err();
-        assert!(err.starts_with("Home:") && err.contains("finger lifted"), "{err}");
+        assert!(
+            err.starts_with("Home:") && err.contains("finger lifted"),
+            "{err}"
+        );
     }
 
     #[tokio::test]
@@ -350,9 +398,25 @@ mod tests {
         key(&c, 1, 66).unwrap();
         key(&c, 0, 4).unwrap(); // Android Back: no key
         let cmds = drain(&mut rx);
-        assert!(matches!(cmds[0], Command::Key { usage: 0x28, down: true }));
-        assert!(matches!(cmds[1], Command::Key { usage: 0x28, down: false }));
-        assert_eq!(cmds.len(), 2, "a key with no iPhone equivalent sends nothing");
+        assert!(matches!(
+            cmds[0],
+            Command::Key {
+                usage: 0x28,
+                down: true
+            }
+        ));
+        assert!(matches!(
+            cmds[1],
+            Command::Key {
+                usage: 0x28,
+                down: false
+            }
+        ));
+        assert_eq!(
+            cmds.len(),
+            2,
+            "a key with no iPhone equivalent sends nothing"
+        );
         let typed = tokio::spawn({
             let c = c.clone();
             async move { type_text(&c, "hi!").await }

@@ -10,8 +10,8 @@
 //! idevice's futures are not `Send`, so the session runs on its own thread with a current-thread runtime and is
 //! driven through channels.
 
-use super::feed::HevcFeed;
 use super::controls::{self, HidSink, LockGate, Orientation, Plan};
+use super::feed::HevcFeed;
 use super::keys;
 use idevice::{
     core_device::{
@@ -22,8 +22,7 @@ use idevice::{
             TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE,
         },
         is_rtcp, CallInfoBlob, DisplayServiceClient, HevcDepacketizer, OrientationServiceClient,
-        ReportBlock, RotationDirection, RtpPacket,
-        SenderReport,
+        ReportBlock, RotationDirection, RtpPacket, SenderReport,
     },
     core_device_proxy::CoreDeviceProxy,
     rsd::RsdHandshake,
@@ -52,6 +51,8 @@ const LIVENESS_EVERY: Duration = Duration::from_secs(1);
 pub enum Stage {
     Connecting,
     Tunnel,
+    /// Installing the Developer Disk Image (first connection only).
+    Ddi(String),
     Display,
     Input,
     Streaming,
@@ -62,6 +63,7 @@ impl Stage {
         match self {
             Stage::Connecting => "Connecting to the iPhone over USB",
             Stage::Tunnel => "Opening the CoreDevice tunnel",
+            Stage::Ddi(_) => "Preparing the Developer Disk Image",
             Stage::Display => "Starting the screen stream",
             Stage::Input => "Opening the touch and keyboard channels",
             Stage::Streaming => "Streaming",
@@ -109,7 +111,12 @@ pub struct Control {
 
 impl Control {
     pub fn new(tx: mpsc::UnboundedSender<Command>) -> Self {
-        Self { tx, feed: None, hint: Arc::default(), lock: LockGate::default() }
+        Self {
+            tx,
+            feed: None,
+            hint: Arc::default(),
+            lock: LockGate::default(),
+        }
     }
 
     pub fn with_feed(mut self, feed: Arc<HevcFeed>) -> Self {
@@ -182,7 +189,11 @@ impl Session {
 pub type Progress = Arc<dyn Fn(Stage) + Send + Sync>;
 
 /// Start a session for `udid` on its own thread. Returns at once; `progress` reports the stages.
-pub fn start(udid: String, progress: Progress) -> Result<Session, String> {
+pub fn start(
+    udid: String,
+    tools: std::path::PathBuf,
+    progress: Progress,
+) -> Result<Session, String> {
     let feed = HevcFeed::new();
     let (tx, rx) = mpsc::unbounded_channel();
     let (end_tx, end_rx) = oneshot::channel();
@@ -205,7 +216,7 @@ pub fn start(udid: String, progress: Progress) -> Result<Session, String> {
                     return;
                 }
             };
-            let result = runtime.block_on(run(udid, thread_feed, rx, progress));
+            let result = runtime.block_on(run(udid, tools, thread_feed, rx, progress));
             let _ = end_tx.send(result);
         })
         .map_err(|e| format!("cannot start the iPhone session thread: {e}"))?;
@@ -222,6 +233,7 @@ fn failed(what: &str, e: impl std::fmt::Debug) -> Ended {
 
 async fn run(
     udid: String,
+    tools: std::path::PathBuf,
     feed: Arc<HevcFeed>,
     mut commands: mpsc::UnboundedReceiver<Command>,
     progress: Progress,
@@ -260,10 +272,35 @@ async fn run(
         Err(e) => return failed("the RSD handshake failed", e),
     };
 
+    // The Developer Disk Image (cryptex): installed once per phone. A failure here is not fatal, because the
+    // screen service may work without it, but it is named if the screen stream then fails.
+    progress(Stage::Ddi("Checking the Developer Disk Image".into()));
+    let ddi_note = {
+        let report = {
+            let progress = progress.clone();
+            move |m: String| progress(Stage::Ddi(m))
+        };
+        match super::ddi::ensure_installed(&mut adapter, &mut handshake, &tools, &report).await {
+            Ok(outcome) => {
+                tracing::info!(?outcome, "[ios-native] Developer Disk Image ready");
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "[ios-native] Developer Disk Image step failed");
+                Some(e)
+            }
+        }
+    };
+
     progress(Stage::Display);
     let mut screen = match start_screen_stream(&mut adapter, &mut handshake).await {
         Ok(s) => s,
-        Err(e) => return Ended::Failed(e),
+        Err(e) => {
+            return Ended::Failed(match ddi_note {
+                Some(note) => format!("{e}. Also: {note}"),
+                None => e,
+            })
+        }
     };
 
     progress(Stage::Input);
@@ -279,7 +316,16 @@ async fn run(
     };
 
     progress(Stage::Streaming);
-    let ended = pump(&mut screen, &feed, &mut commands, &mut touch, &mut indigo, &mut adapter, &mut handshake).await;
+    let ended = pump(
+        &mut screen,
+        &feed,
+        &mut commands,
+        &mut touch,
+        &mut indigo,
+        &mut adapter,
+        &mut handshake,
+    )
+    .await;
     // Closing the media stream also closes the input gate; tell the phone politely.
     let _ = screen.client.stop_media_stream().await;
     ended
@@ -388,9 +434,26 @@ async fn pump(
     handshake: &mut RsdHandshake,
 ) -> Ended {
     let mut fingers: BTreeMap<u8, Contact> = BTreeMap::new();
-    let ended = pump_loop(screen, feed, commands, touch, indigo, adapter, handshake, &mut fingers).await;
+    let ended = pump_loop(
+        screen,
+        feed,
+        commands,
+        touch,
+        indigo,
+        adapter,
+        handshake,
+        &mut fingers,
+    )
+    .await;
     // Whatever way the loop ended, no finger is left on the glass.
-    let lifted: Vec<Contact> = fingers.values().filter(|c| c.touching).map(|c| Contact { touching: false, ..*c }).collect();
+    let lifted: Vec<Contact> = fingers
+        .values()
+        .filter(|c| c.touching)
+        .map(|c| Contact {
+            touching: false,
+            ..*c
+        })
+        .collect();
     if !lifted.is_empty() {
         let _ = send_touch(touch, &mut fingers, &lifted).await;
     }
@@ -521,12 +584,21 @@ struct Sink<'a> {
 
 impl HidSink for Sink<'_> {
     async fn touch(&mut self, frame: &[Contact]) -> Result<(), String> {
-        send_touch(self.touch, self.fingers, frame).await.map_err(|e| format!("{e:?}"))
+        send_touch(self.touch, self.fingers, frame)
+            .await
+            .map_err(|e| format!("{e:?}"))
     }
 
     async fn key(&mut self, page: u64, usage: u64, down: bool) -> Result<(), String> {
-        let state = if down { ButtonState::Down } else { ButtonState::Up };
-        self.indigo.send_button(page, usage, state).await.map_err(|e| format!("{e:?}"))?;
+        let state = if down {
+            ButtonState::Down
+        } else {
+            ButtonState::Up
+        };
+        self.indigo
+            .send_button(page, usage, state)
+            .await
+            .map_err(|e| format!("{e:?}"))?;
         self.held_key = down.then_some((page, usage));
         Ok(())
     }
@@ -539,7 +611,15 @@ impl HidSink for Sink<'_> {
 impl Sink<'_> {
     /// Lift every finger and release the held key, ignoring errors (this is the last resort).
     async fn release_all(&mut self) {
-        let lifted: Vec<Contact> = self.fingers.values().filter(|c| c.touching).map(|c| Contact { touching: false, ..*c }).collect();
+        let lifted: Vec<Contact> = self
+            .fingers
+            .values()
+            .filter(|c| c.touching)
+            .map(|c| Contact {
+                touching: false,
+                ..*c
+            })
+            .collect();
         if !lifted.is_empty() {
             let _ = send_touch(self.touch, self.fingers, &lifted).await;
         }
@@ -548,7 +628,6 @@ impl Sink<'_> {
         }
     }
 }
-
 
 async fn type_key(
     indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
@@ -680,6 +759,7 @@ mod tests {
             let seen = stages.clone();
             let session = start(
                 "00000000-NO-SUCH-PHONE".into(),
+                std::env::temp_dir(),
                 Arc::new(move |s| seen.lock().unwrap().push(s)),
             )
             .unwrap();
@@ -702,10 +782,29 @@ mod tests {
     /// The orientation follows the picture's shape and the last rotation the phone reported.
     #[test]
     fn the_control_knows_how_the_screen_is_turned() {
-        let Some(ff) = crate::video::ffmpeg_binary() else { return };
+        let Some(ff) = crate::video::ffmpeg_binary() else {
+            return;
+        };
         let clip = |size: &str| {
             std::process::Command::new(&ff)
-                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("testsrc=size={size}:rate=30"), "-frames:v", "3", "-c:v", "libx265", "-x265-params", "repeat-headers=1:log-level=none", "-f", "hevc", "pipe:1"])
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("testsrc=size={size}:rate=30"),
+                    "-frames:v",
+                    "3",
+                    "-c:v",
+                    "libx265",
+                    "-x265-params",
+                    "repeat-headers=1:log-level=none",
+                    "-f",
+                    "hevc",
+                    "pipe:1",
+                ])
                 .output()
                 .map(|o| o.stdout)
                 .unwrap_or_default()
@@ -717,12 +816,24 @@ mod tests {
         let (tx, _rx) = mpsc::unbounded_channel();
         let feed = HevcFeed::new();
         let control = Control::new(tx).with_feed(feed.clone());
-        assert_eq!(control.orientation(), Orientation::Portrait, "no picture yet: upright");
+        assert_eq!(
+            control.orientation(),
+            Orientation::Portrait,
+            "no picture yet: upright"
+        );
         feed.publish(&portrait);
         assert_eq!(control.orientation(), Orientation::Portrait);
         feed.publish(&landscape);
-        assert_eq!(control.orientation(), Orientation::LandscapeLeft, "landscape, direction unknown: left");
+        assert_eq!(
+            control.orientation(),
+            Orientation::LandscapeLeft,
+            "landscape, direction unknown: left"
+        );
         control.set_orientation_hint(Orientation::LandscapeRight);
-        assert_eq!(control.orientation(), Orientation::LandscapeRight, "the phone said right");
+        assert_eq!(
+            control.orientation(),
+            Orientation::LandscapeRight,
+            "the phone said right"
+        );
     }
 }

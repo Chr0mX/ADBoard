@@ -95,11 +95,14 @@ pub fn sps_dimensions(nal: &[u8]) -> Option<(u32, u32)> {
         zeros = if b == 0 { zeros + 1 } else { 0 };
         rbsp.push(b);
     }
-    let mut r = Bits { data: &rbsp, pos: 0 };
+    let mut r = Bits {
+        data: &rbsp,
+        pos: 0,
+    };
     r.bits(4)?; // sps_video_parameter_set_id
     let max_sub_layers_minus1 = r.bits(3)? as usize;
     r.bit()?; // temporal_id_nesting
-    // profile_tier_level(1, max_sub_layers_minus1): the general part is 96 bits.
+              // profile_tier_level(1, max_sub_layers_minus1): the general part is 96 bits.
     r.bits(32)?;
     r.bits(32)?;
     r.bits(32)?;
@@ -261,7 +264,10 @@ impl HevcFeed {
 
     /// The coded picture size, from the latest SPS.
     pub fn dimensions(&self) -> Option<(u32, u32)> {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).dimensions()
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .dimensions()
     }
 
     pub fn has_picture(&self) -> bool {
@@ -324,10 +330,29 @@ mod tests {
     /// A real x265 SPS: the coded size is a multiple of the codec's block size, so 202x438 is coded as 208x440.
     #[test]
     fn the_picture_size_is_read_from_a_real_sps() {
-        let Some(ff) = crate::video::ffmpeg_binary() else { return };
+        let Some(ff) = crate::video::ffmpeg_binary() else {
+            return;
+        };
         for (size, expect_portrait) in [("202x438", true), ("438x202", false)] {
             let out = std::process::Command::new(&ff)
-                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("testsrc=size={size}:rate=30"), "-frames:v", "3", "-c:v", "libx265", "-x265-params", "repeat-headers=1:log-level=none", "-f", "hevc", "pipe:1"])
+                .args([
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &format!("testsrc=size={size}:rate=30"),
+                    "-frames:v",
+                    "3",
+                    "-c:v",
+                    "libx265",
+                    "-x265-params",
+                    "repeat-headers=1:log-level=none",
+                    "-f",
+                    "hevc",
+                    "pipe:1",
+                ])
                 .output();
             let Ok(out) = out else { return };
             if out.stdout.is_empty() {
@@ -342,7 +367,11 @@ mod tests {
         let mut c = GopCache::default();
         assert_eq!(c.dimensions(), None);
         c.push(&nal(SPS, &[1, 2]));
-        assert_eq!(c.dimensions(), None, "a truncated SPS gives nothing, not a wrong size");
+        assert_eq!(
+            c.dimensions(),
+            None,
+            "a truncated SPS gives nothing, not a wrong size"
+        );
     }
 
     #[test]

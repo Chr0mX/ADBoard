@@ -16,6 +16,7 @@
 
 pub mod capture;
 pub mod controls;
+pub mod ddi;
 pub mod discover;
 pub mod feed;
 pub mod input;

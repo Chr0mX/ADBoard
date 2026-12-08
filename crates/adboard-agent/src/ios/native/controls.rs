@@ -89,13 +89,20 @@ pub enum Orientation {
 
 impl Orientation {
     pub fn is_landscape(self) -> bool {
-        matches!(self, Orientation::LandscapeLeft | Orientation::LandscapeRight)
+        matches!(
+            self,
+            Orientation::LandscapeLeft | Orientation::LandscapeRight
+        )
     }
 
     /// From the picture's shape, plus the last rotation the phone reported (which tells left from right).
     pub fn from_picture(width: u32, height: u32, hint: Orientation) -> Orientation {
         if width > height {
-            if hint.is_landscape() { hint } else { Orientation::LandscapeLeft }
+            if hint.is_landscape() {
+                hint
+            } else {
+                Orientation::LandscapeLeft
+            }
         } else if hint == Orientation::PortraitUpsideDown {
             hint
         } else {
@@ -142,7 +149,12 @@ pub enum Plan {
 }
 
 fn contact(touching: bool, (x, y): (u16, u16)) -> Contact {
-    Contact { slot: 0, touching, x, y }
+    Contact {
+        slot: 0,
+        touching,
+        x,
+        y,
+    }
 }
 
 fn lerp(a: u16, b: u16, t: f64) -> u16 {
@@ -150,29 +162,81 @@ fn lerp(a: u16, b: u16, t: f64) -> u16 {
 }
 
 /// Down at `start`, `steps` moves to `end` (the last one lands on it), a hold, then up at `end`.
-fn swipe(orientation: Orientation, start: (u16, u16), end: (u16, u16), steps: u32, step_ms: u64, hold_ms: u64) -> Plan {
+fn swipe(
+    orientation: Orientation,
+    start: (u16, u16),
+    end: (u16, u16),
+    steps: u32,
+    step_ms: u64,
+    hold_ms: u64,
+) -> Plan {
     let at = |p: (u16, u16)| orientation.to_native(p);
-    let mut out = vec![Step { contact: contact(true, at(start)), wait_ms: step_ms }];
+    let mut out = vec![Step {
+        contact: contact(true, at(start)),
+        wait_ms: step_ms,
+    }];
     for i in 1..=steps {
         let t = f64::from(i) / f64::from(steps);
         let p = (lerp(start.0, end.0, t), lerp(start.1, end.1, t));
         let wait = if i == steps { hold_ms } else { step_ms };
-        out.push(Step { contact: contact(true, at(p)), wait_ms: wait });
+        out.push(Step {
+            contact: contact(true, at(p)),
+            wait_ms: wait,
+        });
     }
-    out.push(Step { contact: contact(false, at(end)), wait_ms: 0 });
+    out.push(Step {
+        contact: contact(false, at(end)),
+        wait_ms: 0,
+    });
     Plan::Swipe(out)
 }
 
 pub fn plan(control: SystemControl, orientation: Orientation) -> Plan {
     match control {
-        SystemControl::Home => swipe(orientation, HOME_START, HOME_END, HOME_STEPS, HOME_STEP_MS, 0),
-        SystemControl::Back => swipe(orientation, BACK_START, BACK_END, BACK_STEPS, BACK_STEP_MS, 0),
-        SystemControl::AppSwitcher => swipe(orientation, SWITCHER_START, SWITCHER_END, SWITCHER_STEPS, SWITCHER_STEP_MS, SWITCHER_HOLD_MS),
-        SystemControl::VolumeUp => Plan::Key { usage: USAGE_VOLUME_UP, hold_ms: KEY_TAP_MS },
-        SystemControl::VolumeDown => Plan::Key { usage: USAGE_VOLUME_DOWN, hold_ms: KEY_TAP_MS },
-        SystemControl::Mute => Plan::Key { usage: USAGE_MUTE, hold_ms: KEY_TAP_MS },
-        SystemControl::Lock => Plan::Key { usage: USAGE_POWER, hold_ms: LOCK_HOLD_MS },
-        SystemControl::Wake => Plan::Key { usage: USAGE_WAKE, hold_ms: KEY_TAP_MS },
+        SystemControl::Home => swipe(
+            orientation,
+            HOME_START,
+            HOME_END,
+            HOME_STEPS,
+            HOME_STEP_MS,
+            0,
+        ),
+        SystemControl::Back => swipe(
+            orientation,
+            BACK_START,
+            BACK_END,
+            BACK_STEPS,
+            BACK_STEP_MS,
+            0,
+        ),
+        SystemControl::AppSwitcher => swipe(
+            orientation,
+            SWITCHER_START,
+            SWITCHER_END,
+            SWITCHER_STEPS,
+            SWITCHER_STEP_MS,
+            SWITCHER_HOLD_MS,
+        ),
+        SystemControl::VolumeUp => Plan::Key {
+            usage: USAGE_VOLUME_UP,
+            hold_ms: KEY_TAP_MS,
+        },
+        SystemControl::VolumeDown => Plan::Key {
+            usage: USAGE_VOLUME_DOWN,
+            hold_ms: KEY_TAP_MS,
+        },
+        SystemControl::Mute => Plan::Key {
+            usage: USAGE_MUTE,
+            hold_ms: KEY_TAP_MS,
+        },
+        SystemControl::Lock => Plan::Key {
+            usage: USAGE_POWER,
+            hold_ms: LOCK_HOLD_MS,
+        },
+        SystemControl::Wake => Plan::Key {
+            usage: USAGE_WAKE,
+            hold_ms: KEY_TAP_MS,
+        },
     }
 }
 
@@ -200,7 +264,9 @@ pub async fn execute<S: HidSink>(plan: &Plan, sink: &mut S) -> Result<Report, St
     let mut report = Report::default();
     match plan {
         Plan::Key { usage, hold_ms } => {
-            sink.key(CONSUMER_PAGE, *usage, true).await.map_err(|e| format!("key {usage:#06x} down failed: {e}"))?;
+            sink.key(CONSUMER_PAGE, *usage, true)
+                .await
+                .map_err(|e| format!("key {usage:#06x} down failed: {e}"))?;
             report.keys += 1;
             sink.pause(*hold_ms).await;
             report.held_ms = *hold_ms;
@@ -210,7 +276,9 @@ pub async fn execute<S: HidSink>(plan: &Plan, sink: &mut S) -> Result<Report, St
                 sink.pause(20).await;
                 up = sink.key(CONSUMER_PAGE, *usage, false).await;
             }
-            up.map_err(|e| format!("key {usage:#06x} release failed (the key may be stuck down): {e}"))?;
+            up.map_err(|e| {
+                format!("key {usage:#06x} release failed (the key may be stuck down): {e}")
+            })?;
             report.keys += 1;
         }
         Plan::Swipe(steps) => {
@@ -222,7 +290,11 @@ pub async fn execute<S: HidSink>(plan: &Plan, sink: &mut S) -> Result<Report, St
                         lift.touching = false;
                         let _ = sink.touch(&[lift]).await;
                     }
-                    return Err(format!("touch frame {} of {} failed (finger lifted): {e}", n + 1, steps.len()));
+                    return Err(format!(
+                        "touch frame {} of {} failed (finger lifted): {e}",
+                        n + 1,
+                        steps.len()
+                    ));
                 }
                 report.frames += 1;
                 last_down = step.contact.touching.then_some(step.contact);
@@ -234,7 +306,9 @@ pub async fn execute<S: HidSink>(plan: &Plan, sink: &mut S) -> Result<Report, St
             // A plan always ends with a lift; if it did not, lift now.
             if let Some(mut c) = last_down {
                 c.touching = false;
-                sink.touch(&[c]).await.map_err(|e| format!("final lift failed: {e}"))?;
+                sink.touch(&[c])
+                    .await
+                    .map_err(|e| format!("final lift failed: {e}"))?;
                 report.frames += 1;
             }
         }
@@ -294,7 +368,12 @@ mod tests {
                 return Err("usb write failed".into());
             }
             let c = frame[0];
-            self.log.push(format!("touch {} {} {}", if c.touching { "down" } else { "up" }, c.x, c.y));
+            self.log.push(format!(
+                "touch {} {} {}",
+                if c.touching { "down" } else { "up" },
+                c.x,
+                c.y
+            ));
             Ok(())
         }
         async fn key(&mut self, page: u64, usage: u64, down: bool) -> Result<(), String> {
@@ -303,7 +382,10 @@ mod tests {
                 self.log.push("key up failed".into());
                 return Err("usb write failed".into());
             }
-            self.log.push(format!("key {page:#x}:{usage:#x} {}", if down { "down" } else { "up" }));
+            self.log.push(format!(
+                "key {page:#x}:{usage:#x} {}",
+                if down { "down" } else { "up" }
+            ));
             Ok(())
         }
         async fn pause(&mut self, ms: u64) {
@@ -331,7 +413,11 @@ mod tests {
         assert_eq!(key(SystemControl::VolumeDown), (0xEA, KEY_TAP_MS));
         assert_eq!(key(SystemControl::Mute), (0xE2, KEY_TAP_MS));
         assert_eq!(key(SystemControl::Wake), (0x40, KEY_TAP_MS));
-        assert_eq!(key(SystemControl::Lock), (0x30, 500), "Lock is Power held for 500 ms");
+        assert_eq!(
+            key(SystemControl::Lock),
+            (0x30, 500),
+            "Lock is Power held for 500 ms"
+        );
     }
 
     fn steps(p: Plan) -> Vec<Step> {
@@ -344,22 +430,35 @@ mod tests {
     #[test]
     fn home_is_a_fast_centred_swipe_up_from_the_bottom_edge() {
         let s = steps(plan(SystemControl::Home, Orientation::Portrait));
-        assert_eq!((s[0].contact.x, s[0].contact.y, s[0].contact.touching), (32768, 65500, true));
+        assert_eq!(
+            (s[0].contact.x, s[0].contact.y, s[0].contact.touching),
+            (32768, 65500, true)
+        );
         let last_move = s[s.len() - 2].contact;
         assert_eq!((last_move.x, last_move.y), (32768, 26000));
         let lift = s.last().unwrap().contact;
         assert_eq!((lift.x, lift.y, lift.touching), (32768, 26000, false));
         assert!(s.iter().all(|st| st.contact.x == 32768), "stays centred");
-        assert!(s.windows(2).all(|w| w[0].contact.y >= w[1].contact.y), "moves only upwards");
+        assert!(
+            s.windows(2).all(|w| w[0].contact.y >= w[1].contact.y),
+            "moves only upwards"
+        );
         let total = duration(&Plan::Swipe(s));
-        assert!(total <= Duration::from_millis(100), "fast, so it is not read as the App Switcher: {total:?}");
+        assert!(
+            total <= Duration::from_millis(100),
+            "fast, so it is not read as the App Switcher: {total:?}"
+        );
     }
 
     #[test]
     fn back_is_a_left_edge_swipe_in_about_ten_steps() {
         let s = steps(plan(SystemControl::Back, Orientation::Portrait));
         assert_eq!((s[0].contact.x, s[0].contact.y), (2200, 32768));
-        assert_eq!(s.iter().filter(|st| st.contact.touching).count(), 1 + BACK_STEPS as usize, "down plus ten moves");
+        assert_eq!(
+            s.iter().filter(|st| st.contact.touching).count(),
+            1 + BACK_STEPS as usize,
+            "down plus ten moves"
+        );
         assert_eq!(s[s.len() - 2].contact.x, 38000);
         assert!(s.windows(2).all(|w| w[0].contact.x <= w[1].contact.x));
         assert!(!s.last().unwrap().contact.touching);
@@ -371,7 +470,10 @@ mod tests {
         assert_eq!((s[0].contact.x, s[0].contact.y), (32768, 64500));
         let end = s[s.len() - 2];
         assert_eq!((end.contact.x, end.contact.y), (32768, 34000));
-        assert_eq!(end.wait_ms, 180, "the hold is the wait after the last move, before the lift");
+        assert_eq!(
+            end.wait_ms, 180,
+            "the hold is the wait after the last move, before the lift"
+        );
         let lift = s.last().unwrap();
         assert!(!lift.contact.touching && lift.contact.y == 34000);
     }
@@ -380,10 +482,19 @@ mod tests {
     fn rotation_turns_gesture_paths_into_the_phones_own_space() {
         // Portrait: unchanged. Upside down: both axes flip.
         assert_eq!(Orientation::Portrait.to_native((100, 200)), (100, 200));
-        assert_eq!(Orientation::PortraitUpsideDown.to_native((100, 200)), (65435, 65335));
+        assert_eq!(
+            Orientation::PortraitUpsideDown.to_native((100, 200)),
+            (65435, 65335)
+        );
         // A quarter turn: the screen's bottom edge becomes a side edge of the phone.
-        assert_eq!(Orientation::LandscapeLeft.to_native((32768, 65500)), (65500, 32767));
-        assert_eq!(Orientation::LandscapeRight.to_native((32768, 65500)), (35, 32768));
+        assert_eq!(
+            Orientation::LandscapeLeft.to_native((32768, 65500)),
+            (65500, 32767)
+        );
+        assert_eq!(
+            Orientation::LandscapeRight.to_native((32768, 65500)),
+            (35, 32768)
+        );
         // Turning twice (left then the opposite right) gets back to the start.
         for o in [Orientation::LandscapeLeft, Orientation::LandscapeRight] {
             let p = (1234, 40000);
@@ -401,10 +512,24 @@ mod tests {
     fn the_orientation_comes_from_the_picture_shape_and_the_last_rotation() {
         use Orientation::*;
         assert_eq!(Orientation::from_picture(1206, 2622, Portrait), Portrait);
-        assert_eq!(Orientation::from_picture(2622, 1206, Portrait), LandscapeLeft, "landscape with no hint: left");
-        assert_eq!(Orientation::from_picture(2622, 1206, LandscapeRight), LandscapeRight);
-        assert_eq!(Orientation::from_picture(1206, 2622, PortraitUpsideDown), PortraitUpsideDown);
-        assert_eq!(Orientation::from_picture(1206, 2622, LandscapeRight), Portrait, "a stale landscape hint is ignored");
+        assert_eq!(
+            Orientation::from_picture(2622, 1206, Portrait),
+            LandscapeLeft,
+            "landscape with no hint: left"
+        );
+        assert_eq!(
+            Orientation::from_picture(2622, 1206, LandscapeRight),
+            LandscapeRight
+        );
+        assert_eq!(
+            Orientation::from_picture(1206, 2622, PortraitUpsideDown),
+            PortraitUpsideDown
+        );
+        assert_eq!(
+            Orientation::from_picture(1206, 2622, LandscapeRight),
+            Portrait,
+            "a stale landscape hint is ignored"
+        );
         assert_eq!(Orientation::from_text("landscapeLeft"), Some(LandscapeLeft));
         assert_eq!(Orientation::from_text("faceUp"), None);
     }
@@ -412,26 +537,50 @@ mod tests {
     #[tokio::test]
     async fn a_key_is_pressed_held_and_released_in_order() {
         let mut r = Recorder::default();
-        let report = execute(&plan(SystemControl::Lock, Orientation::Portrait), &mut r).await.unwrap();
+        let report = execute(&plan(SystemControl::Lock, Orientation::Portrait), &mut r)
+            .await
+            .unwrap();
         assert_eq!(r.log, ["key 0xc:0x30 down", "wait 500", "key 0xc:0x30 up"]);
         assert_eq!((report.keys, report.held_ms), (2, 500));
     }
 
     #[tokio::test]
     async fn a_key_release_that_fails_once_is_retried_and_one_that_keeps_failing_is_reported() {
-        let mut r = Recorder { fail_key_up: 1, ..Default::default() };
-        execute(&plan(SystemControl::Mute, Orientation::Portrait), &mut r).await.unwrap();
-        assert_eq!(r.log.iter().filter(|l| l.ends_with("up")).count(), 1, "the retry released it");
-        let mut r = Recorder { fail_key_up: 2, ..Default::default() };
-        let err = execute(&plan(SystemControl::Mute, Orientation::Portrait), &mut r).await.unwrap_err();
+        let mut r = Recorder {
+            fail_key_up: 1,
+            ..Default::default()
+        };
+        execute(&plan(SystemControl::Mute, Orientation::Portrait), &mut r)
+            .await
+            .unwrap();
+        assert_eq!(
+            r.log.iter().filter(|l| l.ends_with("up")).count(),
+            1,
+            "the retry released it"
+        );
+        let mut r = Recorder {
+            fail_key_up: 2,
+            ..Default::default()
+        };
+        let err = execute(&plan(SystemControl::Mute, Orientation::Portrait), &mut r)
+            .await
+            .unwrap_err();
         assert!(err.contains("stuck down"), "{err}");
     }
 
     #[tokio::test]
     async fn a_swipe_that_fails_half_way_lifts_the_finger_and_says_where() {
-        let mut r = Recorder { fail_touch_at: Some(4), ..Default::default() };
-        let err = execute(&plan(SystemControl::Back, Orientation::Portrait), &mut r).await.unwrap_err();
-        assert!(err.contains("frame 4") && err.contains("finger lifted"), "{err}");
+        let mut r = Recorder {
+            fail_touch_at: Some(4),
+            ..Default::default()
+        };
+        let err = execute(&plan(SystemControl::Back, Orientation::Portrait), &mut r)
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("frame 4") && err.contains("finger lifted"),
+            "{err}"
+        );
         // Frames 1-3 were sent, frame 4 failed, then a lift frame at the last good position.
         let downs = r.log.iter().filter(|l| l.starts_with("touch down")).count();
         let ups: Vec<&String> = r.log.iter().filter(|l| l.starts_with("touch up")).collect();
@@ -441,9 +590,17 @@ mod tests {
     #[tokio::test]
     async fn a_complete_swipe_sends_every_frame_and_ends_with_exactly_one_lift() {
         let mut r = Recorder::default();
-        let report = execute(&plan(SystemControl::AppSwitcher, Orientation::Portrait), &mut r).await.unwrap();
+        let report = execute(
+            &plan(SystemControl::AppSwitcher, Orientation::Portrait),
+            &mut r,
+        )
+        .await
+        .unwrap();
         assert_eq!(report.frames, 1 + SWITCHER_STEPS as usize + 1);
-        assert_eq!(r.log.iter().filter(|l| l.starts_with("touch up")).count(), 1);
+        assert_eq!(
+            r.log.iter().filter(|l| l.starts_with("touch up")).count(),
+            1
+        );
         assert!(r.log.contains(&"wait 180".to_string()));
         assert!(r.log.last().unwrap().starts_with("touch up"));
     }
@@ -454,6 +611,9 @@ mod tests {
         let first = gate.try_begin().unwrap();
         assert!(gate.try_begin().unwrap_err().contains("already being sent"));
         drop(first);
-        assert!(gate.try_begin().is_ok(), "free again once the first finished");
+        assert!(
+            gate.try_begin().is_ok(),
+            "free again once the first finished"
+        );
     }
 }
