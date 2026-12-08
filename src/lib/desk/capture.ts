@@ -58,7 +58,13 @@ export async function stopScreenRecords(devices: Device[]): Promise<CaptureRow[]
   const response = await devicesClient.runCommand(devices, "recordStop");
   return rowsFromResults(response.results).map((row) =>
     row.state === "ok"
-      ? { ...row, detail: "Stopped — file stays on the phone under /sdcard/Movies" }
+      ? {
+          ...row,
+          // An iPhone recording is saved on the ADBoard computer (its path comes back); an Android one stays on the phone.
+          detail: devices.find((d) => d.id === row.deviceId)?.platform === "ios" && row.detail !== "Saved"
+            ? `Saved on this computer: ${row.detail}`
+            : "Stopped — file stays on the phone under /sdcard/Movies",
+        }
       : row,
   );
 }

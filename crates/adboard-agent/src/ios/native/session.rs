@@ -20,7 +20,8 @@ use idevice::{
             ButtonState, IndigoHidClient, TouchscreenContact, UniversalHidServiceClient,
             TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE,
         },
-        is_rtcp, CallInfoBlob, DisplayServiceClient, HevcDepacketizer, ReportBlock, RtpPacket,
+        is_rtcp, CallInfoBlob, DisplayServiceClient, HevcDepacketizer, OrientationServiceClient,
+        ReportBlock, RotationDirection, RtpPacket,
         SenderReport,
     },
     core_device_proxy::CoreDeviceProxy,
@@ -89,6 +90,8 @@ pub enum Command {
     Type(String, oneshot::Sender<usize>),
     /// Ask the phone's encoder for a keyframe.
     Keyframe,
+    /// Turn the phone a quarter turn (true: clockwise); the answer says the orientation it ended up in.
+    Rotate(bool, oneshot::Sender<Result<String, String>>),
     Stop,
 }
 
@@ -235,7 +238,7 @@ async fn run(
     };
 
     progress(Stage::Streaming);
-    let ended = pump(&mut screen, &feed, &mut commands, &mut touch, &mut indigo).await;
+    let ended = pump(&mut screen, &feed, &mut commands, &mut touch, &mut indigo, &mut adapter, &mut handshake).await;
     // Closing the media stream also closes the input gate; tell the phone politely.
     let _ = screen.client.stop_media_stream().await;
     ended
@@ -340,6 +343,8 @@ async fn pump(
     commands: &mut mpsc::UnboundedReceiver<Command>,
     touch: &mut UniversalHidServiceClient<Box<dyn ReadWrite>>,
     indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+    adapter: &mut AdapterHandle,
+    handshake: &mut RsdHandshake,
 ) -> Ended {
     let mut depacketizer = HevcDepacketizer::new();
     let mut media_ssrc: Option<u32> = None;
@@ -394,6 +399,14 @@ async fn pump(
                             let block = ReportBlock { source_ssrc: ssrc, highest_seq, ..Default::default() };
                             let _ = screen.video_udp.send_to(port, build_keyframe_request(screen.our_ssrc, cname, ssrc, &[block], fir_seq)).await;
                         }
+                    }
+                    Command::Rotate(right, done) => {
+                        let direction = if right { RotationDirection::Right } else { RotationDirection::Left };
+                        let result = match OrientationServiceClient::connect_rsd(adapter, handshake).await {
+                            Ok(mut client) => client.rotate(direction).await.map(|state| format!("{:?}", state.orientation)).map_err(|e| format!("the phone refused to rotate: {e:?}")),
+                            Err(e) => Err(format!("the rotation service is not available: {e:?}")),
+                        };
+                        let _ = done.send(result);
                     }
                     Command::Touch(contacts) => {
                         if let Err(e) = send_touch(touch, &mut fingers, &contacts).await {

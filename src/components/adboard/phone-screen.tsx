@@ -204,6 +204,8 @@ export function PhoneScreen({
     useDeviceVideo(gridView ? null : device?.serial, refreshToken);
 
   const offline = !device || device.status !== "online";
+  // An iPhone has no APKs, scrcpy options or restart/power-off from here; everything else works for it.
+  const isIos = device?.platform === "ios";
   const controlGroup = controlGroupLabel(controlMode, broadcastTargets?.length ?? 0);
   const offlineCopy = offlineOverlayCopy(device);
   const captureTargets =
@@ -792,7 +794,7 @@ export function PhoneScreen({
                 <Keyboard className="size-4" />
               </Toggle>
             )}
-            {fillWindow && (
+            {fillWindow && !isIos && (
               <ApkFileButton disabled={offline || installing} onFile={pickApk} />
             )}
             {fillWindow && (
@@ -976,11 +978,13 @@ export function PhoneScreen({
             <RefreshCw className="size-4" />
             <span className={toolLabelClass}>Refresh</span>
           </Button>
-          <ApkFileButton
-            disabled={offline || installing}
-            onFile={pickApk}
-            className={cn(toolControlClass, "text-meta leading-none lg:text-xs")}
-          />
+          {!isIos && (
+            <ApkFileButton
+              disabled={offline || installing}
+              onFile={pickApk}
+              className={cn(toolControlClass, "text-meta leading-none lg:text-xs")}
+            />
+          )}
           </div>
           <span aria-hidden data-tool-divider className={sideDock ? "hidden" : "hidden h-5 w-px shrink-0 bg-[var(--pc-line)] lg:block"} />
           <div role="group" aria-label="View" data-tool-group="view" className={sideDock ? "flex flex-col gap-1.5" : "contents lg:flex lg:items-center lg:gap-1.5"}>
@@ -1094,12 +1098,14 @@ export function PhoneScreen({
             "absolute bottom-full left-1/2 z-30 mb-2 w-[min(40rem,100%)] -translate-x-1/2 rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-2 shadow-lg",
         )}
       >
-        <ScrcpyOptions
-          targetIds={targetIds}
-          serial={device?.serial ?? null}
-          disabled={offline}
-          align={sideDock ? "start" : "center"}
-        />
+        {!isIos && (
+          <ScrcpyOptions
+            targetIds={targetIds}
+            serial={device?.serial ?? null}
+            disabled={offline}
+            align={sideDock ? "start" : "center"}
+          />
+        )}
         <div
           data-device-actions
           className={cn(
@@ -1121,10 +1127,12 @@ export function PhoneScreen({
               Cursor
             </Toggle>
           )}
-          <button type="button" className="pc-toggle pc-toggle-md" disabled={offline || actions.busy} onClick={actions.restart} data-device-restart>
-            <RotateCcw className="size-4" />
-            Restart device
-          </button>
+          {!isIos && (
+            <button type="button" className="pc-toggle pc-toggle-md" disabled={offline || actions.busy} onClick={actions.restart} data-device-restart>
+              <RotateCcw className="size-4" />
+              Restart device
+            </button>
+          )}
           <button type="button" className="pc-toggle pc-toggle-md" onClick={actions.openInfo} data-device-info-open>
             <Info className="size-4" />
             Device info
@@ -1467,7 +1475,7 @@ export function PhoneScreen({
               className="mx-auto"
               safeBottom={false}
               compact
-              pinnedTools={taskbarPins}
+              pinnedTools={isIos ? taskbarPins.filter((tool) => tool !== "apk") : taskbarPins}
               hiddenNav={taskbarHiddenNav}
               onEditTaskbar={() => desk?.open("settings")}
               toolHandlers={{

@@ -261,6 +261,54 @@ impl IosManager {
         out
     }
 
+    /// A PNG of the phone's screen in `<files_root>/Screenshots/<serial>/`; returns the path inside the Files folder.
+    pub async fn screenshot(&self, serial: &str, files_root: &std::path::Path) -> Result<String, String> {
+        let handle = self.handle(serial).ok_or_else(|| "this iPhone is not connected".to_string())?;
+        let rel = format!("Screenshots/{serial}/{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0));
+        let path = files_root.join(&rel);
+        let link = handle.native.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(link) = link {
+            let ffmpeg = super::tools::ffmpeg_path(&crate::paths::ios_tools_dir()).ok_or_else(|| "ffmpeg was not found. Settings > iPhone tools > Download ffmpeg".to_string())?;
+            super::native::capture::screenshot(&link.feed, &ffmpeg, &path).await?;
+            return Ok(rel);
+        }
+        if self.backend_of(serial) == Some(Backend::Native) {
+            return Err(format!("the iPhone is not streaming yet: {}", handle.snapshot().message));
+        }
+        // WebDriverAgent phones: its own screenshot.
+        let png = {
+            let mut guard = handle.wda.lock().await;
+            let wda = guard.as_mut().ok_or_else(|| "WebDriverAgent is not running on this iPhone yet".to_string())?;
+            wda.screenshot().await.map_err(|e| e.to_string())?
+        };
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, png).map_err(|e| e.to_string())?;
+        Ok(rel)
+    }
+
+    /// Start recording the screen to the Files folder (native backend only).
+    pub async fn record_start(&self, serial: &str, files_root: &std::path::Path) -> Result<String, String> {
+        let link = self.handle(serial).and_then(|h| h.native.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        let Some(link) = link else { return Err("screen recording needs the native iPhone backend (iOS 27 and later) and a streaming phone".into()) };
+        let ffmpeg = super::tools::ffmpeg_path(&crate::paths::ios_tools_dir()).ok_or_else(|| "ffmpeg was not found. Settings > iPhone tools > Download ffmpeg".to_string())?;
+        super::native::capture::record_start(serial, link.feed, &ffmpeg, files_root).await
+    }
+
+    pub async fn record_stop(&self, serial: &str) -> Result<String, String> {
+        super::native::capture::record_stop(serial).await
+    }
+
+    /// Turn the phone a quarter turn (native backend only).
+    pub async fn rotate(&self, serial: &str) -> Result<String, String> {
+        let link = self.handle(serial).and_then(|h| h.native.lock().unwrap_or_else(|e| e.into_inner()).clone());
+        let Some(link) = link else { return Err("rotating needs the native iPhone backend (iOS 27 and later) and a streaming phone".into()) };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        link.control.send(super::native::session::Command::Rotate(true, tx))?;
+        tokio::time::timeout(Duration::from_secs(10), rx).await.map_err(|_| "the phone did not answer".to_string())?.map_err(|_| "the iPhone session ended".to_string())?
+    }
+
     /// Press Home through WDA (the card's test button).
     pub async fn home(&self, serial: &str) -> Result<(), String> {
         if self.backend_of(serial) == Some(Backend::Native) {
@@ -577,6 +625,40 @@ mod tests {
         assert_eq!((info.backend, info.state.step, info.state.blocked), (Backend::Native, Step::Trust, true));
         assert_eq!(mgr.devices("h", "H")[0].status, DeviceStatus::Unauthorized);
         mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
+    }
+
+    /// The phone's screen as a PNG in the Files folder, from the native stream (needs ffmpeg and libx265 here).
+    #[tokio::test]
+    async fn a_native_phone_can_be_screenshotted_and_says_why_when_it_cannot_rotate_or_record() {
+        use super::super::native::{feed::HevcFeed, session::Control};
+        let mgr = IosManager::new();
+        let handle = PhoneHandle::new();
+        handle.state.lock().unwrap().step = Step::Ready;
+        mgr.add_for_test(UsbPhone { udid: "NATIVE-SHOT".into(), name: "T".into(), product_type: String::new(), version: "27.0".into(), trusted: true }, handle.clone());
+        let root = std::env::temp_dir().join(format!("adboard-ios-shot-{}", uuid::Uuid::new_v4()));
+        // Not streaming yet.
+        assert!(mgr.screenshot("NATIVE-SHOT", &root).await.unwrap_err().contains("not streaming yet"));
+        assert!(mgr.rotate("NATIVE-SHOT").await.unwrap_err().contains("streaming phone"));
+        assert!(mgr.record_start("NATIVE-SHOT", &root).await.unwrap_err().contains("streaming phone"));
+        assert!(mgr.record_stop("NATIVE-SHOT").await.unwrap_err().contains("not being recorded"));
+        if let Some(ff) = crate::video::ffmpeg_binary() {
+            let clip = std::process::Command::new(&ff)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=202x438:rate=30", "-frames:v", "40", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=30:repeat-headers=1:log-level=none", "-f", "hevc", "pipe:1"])
+                .output();
+            if let Ok(clip) = clip.map(|o| o.stdout).map(|c| c) {
+                if !clip.is_empty() {
+                    let feed = HevcFeed::new();
+                    let cut = (clip.len() / 2..clip.len()).find(|&i| clip[i..].starts_with(&[0, 0, 0, 1])).unwrap_or(clip.len());
+                    feed.publish(&clip[..cut]);
+                    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+                    *handle.native.lock().unwrap() = Some(super::super::runner::NativeLink { control: Control::new(tx), feed });
+                    let rel = mgr.screenshot("NATIVE-SHOT", &root).await.expect("screenshot");
+                    assert!(rel.starts_with("Screenshots/NATIVE-SHOT/") && rel.ends_with(".png"));
+                    assert_eq!(&std::fs::read(root.join(&rel)).unwrap()[..4], b"\x89PNG");
+                }
+            }
+        }
+        crate::ios::unregister_serial("NATIVE-SHOT");
     }
 
     #[test]

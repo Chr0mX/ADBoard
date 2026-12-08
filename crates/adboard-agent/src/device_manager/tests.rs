@@ -1225,7 +1225,7 @@ async fn android_only_commands_are_refused_for_an_iphone() {
     phone.host_id = Some("ios-cmd".into());
     *state.inner.devices.write().await = vec![phone];
 
-    for op in ["packages", "shell", "displaySize", "reboot", "files", "screenshot"] {
+    for op in ["packages", "shell", "displaySize", "reboot", "files", "mute"] {
         let reply = state
             .run_command(DeviceCommandRequest { target_ids: vec!["ios-1".into()], op: op.into(), arg: None, arg2: None })
             .await

@@ -111,6 +111,23 @@ impl AppState {
                     )
                 }
                 "tap" | "swipe" | "longPress" => {}
+                // Made on the ADBoard computer from the phone's picture (files go to the Files folder).
+                "screenshot" | "recordStart" | "recordStop" | "rotate" if self.inner.ios.handle(&device.serial).is_some() => {
+                    let ios = &self.inner.ios;
+                    let root = crate::device_ops::files_root();
+                    let result = match op {
+                        "screenshot" => ios.screenshot(&device.serial, &root).await,
+                        "recordStart" => ios.record_start(&device.serial, &root).await.map(|rel| format!("Recording on this computer: {rel}")),
+                        "recordStop" => ios.record_stop(&device.serial).await,
+                        _ => ios.rotate(&device.serial).await.map(|o| format!("rotated ({o})")),
+                    };
+                    return match result {
+                        Ok(output) => op_ok(device, output),
+                        Err(error) => op_error(device, error),
+                    };
+                }
+                // The mock iPhone (no adb, no real phone) answers like the mock Android phones.
+                "screenshot" | "recordStart" | "recordStop" | "rotate" if self.inner.adb_path.is_none() => {}
                 _ => return op_error(device, format!("\"{op}\" is not available for iPhones")),
             }
         }

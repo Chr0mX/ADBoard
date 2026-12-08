@@ -42,6 +42,18 @@ Integration points reused as they were: `SessionManager::start` / `ensure_stream
 | Phone discovery | **Replaced**: the 3-second poll now uses usbmuxd directly for every phone (no Python needed to see a phone) |
 | Python / pymobiledevice3 install | Only needed for iOS ≤ 26 phones |
 
+## The Control toggles on an iPhone
+
+| Control | On an iPhone |
+|---|---|
+| Back, Home, Recent, Vol+, Vol−, Power | work (buttons; Back/Recent are edge swipes; Power locks) |
+| Typing, keyboard toggle, paste, macros, gestures | work |
+| **Screenshot** | a PNG made on the ADBoard computer from the stream, saved in the Files folder and downloaded |
+| **Screen record** | the stream is saved as an mp4 in `Files/Recordings/<serial>/` (HEVC as received, no re-encode); a rotation ends the file; native backend only |
+| **Rotate** | turns the phone a quarter turn through the CoreDevice orientation service; native backend only |
+| **Reconnect** | starts the stream again |
+| APK install, scrcpy options (quality, audio, screen off, screen size), Restart device, Add virtual display, Uninstall/Launch/Force-stop/Clear data, Shell, File manager | hidden or refused: they are Android features |
+
 ## What is verified, and what is not
 
 Verified here (Linux sandbox, no iPhone, no usbmuxd):

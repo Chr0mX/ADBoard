@@ -26,6 +26,9 @@ const ITEMS = [
   { id: "info", label: "Device Information", section: "manage" as const, tool: "info" },
 ];
 
+/** What an iPhone's menu offers: what ADBoard can do to one (no adb, APKs, packages or shell). */
+const IOS_ITEM_IDS = new Set(["reconnect", "screenshot", "record", "info"]);
+
 export function DeviceMenu({
   device,
   anchor,
@@ -42,6 +45,7 @@ export function DeviceMenu({
   const [busy, setBusy] = useState(false);
   const [virtualOpen, setVirtualOpen] = useState(false);
   const virtual = isVirtualKey(device.serial);
+  const ios = device.platform === "ios";
 
   useEffect(() => {
     const onPointer = (event: PointerEvent) => {
@@ -108,7 +112,7 @@ export function DeviceMenu({
       className="fixed z-50 max-h-[calc(100dvh-1rem)] w-56 overflow-y-auto rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-1 shadow-lg"
     >
       {!virtual &&
-        ITEMS.map((item) => (
+        ITEMS.filter((item) => !ios || IOS_ITEM_IDS.has(item.id)).map((item) => (
         <button
           key={item.id}
           type="button"
@@ -133,16 +137,18 @@ export function DeviceMenu({
           {item.label}
         </button>
       ))}
-      <button
-        type="button"
-        role="menuitem"
-        disabled={busy}
-        className="flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm leading-5 text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
-        onClick={() => setVirtualOpen(true)}
-        data-virtual-display-item
-      >
-        {virtual ? "Virtual display" : "Add virtual display"}
-      </button>
+      {!ios && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={busy}
+          className="flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm leading-5 text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
+          onClick={() => setVirtualOpen(true)}
+          data-virtual-display-item
+        >
+          {virtual ? "Virtual display" : "Add virtual display"}
+        </button>
+      )}
       {virtualOpen && <VirtualDisplayDialog device={device} onClose={onClose} />}
       {note && <p className="px-2 py-1 text-meta text-[var(--pc-muted)]">{note}</p>}
       {confirm && (
