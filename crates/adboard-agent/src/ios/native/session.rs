@@ -1,0 +1,455 @@
+//! One iPhone over USB: the CoreDevice tunnel, the screen stream and the touch/keyboard channels.
+//!
+//! Set-up follows the `screencapture` and `hid` tools of the `idevice` crate (MIT, (c) Jackson Coxson,
+//! https://github.com/jkcoxson/idevice): CoreDeviceProxy tunnel over usbmuxd, RSD handshake, an audio stream to
+//! open the screen-sharing session and a video stream on the same session id. The phone sends plain RTP/HEVC
+//! to a UDP port inside the userspace tunnel. Touch, key and button events are only accepted by the phone while
+//! that media stream is open (it holds dtuhidd's authentication gate), so the stream and the input channels
+//! live in one session and one task.
+//!
+//! idevice's futures are not `Send`, so the session runs on its own thread with a current-thread runtime and is
+//! driven through channels.
+
+use super::feed::HevcFeed;
+use super::keys::{self, Button};
+use idevice::{
+    IdeviceService, ReadWrite, RsdService,
+    core_device::{
+        CallInfoBlob, DisplayServiceClient, HevcDepacketizer, RtpPacket, build_liveness, build_keyframe_request, build_screen_audio_offer,
+        build_screen_video_offer, build_start_audio_parameters, build_start_video_parameters, is_rtcp,
+        hid::{ButtonState, IndigoHidClient, TOUCHSCREEN_STATE_CONTACT, TOUCHSCREEN_STATE_RELEASE, TouchscreenContact, UniversalHidServiceClient},
+        ReportBlock, SenderReport,
+    },
+    core_device_proxy::CoreDeviceProxy,
+    rsd::RsdHandshake,
+    tcp::handle::{AdapterHandle, UdpSocketHandle},
+    usbmuxd::{UsbmuxdAddr, UsbmuxdConnection},
+};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+/// What the phone's own controller (Device Hub) sends; the device's larger mask makes the negotiator produce an
+/// invalid video configuration.
+const CLIENT_SUPPORTED_FEATURES: u64 = 140;
+/// The phone's screen.
+const MAIN_DISPLAY: i64 = 1;
+/// Time for backboardd to match the HID surfaces to the newly authenticated stream.
+const HID_SETTLE: Duration = Duration::from_millis(300);
+/// Silence on the RTP socket this long (while the screen may well be still) is fine; this long on the tunnel
+/// itself, with no RTCP either, means the phone is gone.
+const DEAD_AFTER: Duration = Duration::from_secs(20);
+const LIVENESS_EVERY: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stage {
+    Connecting,
+    Tunnel,
+    Display,
+    Input,
+    Streaming,
+}
+
+impl Stage {
+    pub fn text(&self) -> &'static str {
+        match self {
+            Stage::Connecting => "Connecting to the iPhone over USB",
+            Stage::Tunnel => "Opening the CoreDevice tunnel",
+            Stage::Display => "Starting the screen stream",
+            Stage::Input => "Opening the touch and keyboard channels",
+            Stage::Streaming => "Streaming",
+        }
+    }
+}
+
+/// A finger as the page sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contact {
+    pub slot: u8,
+    pub touching: bool,
+    /// 0..=65535 across the screen.
+    pub x: u16,
+    pub y: u16,
+}
+
+pub enum Command {
+    /// The complete set of fingers now (a finger that lifted stays in the list once, `touching: false`).
+    Touch(Vec<Contact>),
+    Button(Button),
+    Key { usage: u64, down: bool },
+    /// Type text (ASCII); other characters are skipped.
+    Type(String, oneshot::Sender<usize>),
+    /// Ask the phone's encoder for a keyframe.
+    Keyframe,
+    Stop,
+}
+
+#[derive(Clone)]
+pub struct Control {
+    tx: mpsc::UnboundedSender<Command>,
+}
+
+impl Control {
+    pub fn send(&self, command: Command) -> Result<(), String> {
+        self.tx.send(command).map_err(|_| "the iPhone session has ended".to_string())
+    }
+
+    pub fn is_open(&self) -> bool {
+        !self.tx.is_closed()
+    }
+}
+
+/// Why a session ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ended {
+    /// `stop()` was called.
+    Stopped,
+    /// The phone went away or the tunnel broke; the message says what failed.
+    Failed(String),
+}
+
+pub struct Session {
+    pub control: Control,
+    pub feed: Arc<HevcFeed>,
+    /// Resolves when the session has ended.
+    pub ended: oneshot::Receiver<Ended>,
+}
+
+impl Session {
+    pub fn stop(&self) {
+        let _ = self.control.send(Command::Stop);
+    }
+}
+
+pub type Progress = Arc<dyn Fn(Stage) + Send + Sync>;
+
+/// Start a session for `udid` on its own thread. Returns at once; `progress` reports the stages.
+pub fn start(udid: String, progress: Progress) -> Result<Session, String> {
+    let feed = HevcFeed::new();
+    let (tx, rx) = mpsc::unbounded_channel();
+    let (end_tx, end_rx) = oneshot::channel();
+    let thread_feed = feed.clone();
+    std::thread::Builder::new()
+        .name(format!("ios-native-{}", udid.chars().take(8).collect::<String>()))
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                Ok(rt) => rt,
+                Err(e) => {
+                    let _ = end_tx.send(Ended::Failed(format!("cannot start the iPhone session: {e}")));
+                    return;
+                }
+            };
+            let result = runtime.block_on(run(udid, thread_feed, rx, progress));
+            let _ = end_tx.send(result);
+        })
+        .map_err(|e| format!("cannot start the iPhone session thread: {e}"))?;
+    Ok(Session { control: Control { tx }, feed, ended: end_rx })
+}
+
+fn failed(what: &str, e: impl std::fmt::Debug) -> Ended {
+    Ended::Failed(format!("{what}: {e:?}"))
+}
+
+async fn run(udid: String, feed: Arc<HevcFeed>, mut commands: mpsc::UnboundedReceiver<Command>, progress: Progress) -> Ended {
+    progress(Stage::Connecting);
+    let mut mux = match UsbmuxdConnection::default().await {
+        Ok(m) => m,
+        Err(e) => return failed("cannot reach Apple's USB service (usbmuxd)", e),
+    };
+    let device = match mux.get_device(&udid).await {
+        Ok(d) => d,
+        Err(e) => return failed("the iPhone is not connected", e),
+    };
+    let provider = device.to_provider(UsbmuxdAddr::default(), "ADBoard");
+
+    progress(Stage::Tunnel);
+    let proxy = match CoreDeviceProxy::connect(&provider).await {
+        Ok(p) => p,
+        Err(e) => return failed("cannot open the CoreDevice tunnel (is the iPhone unlocked, trusted and on iOS 27?)", e),
+    };
+    let rsd_port = proxy.tunnel_info().server_rsd_port;
+    let adapter = match proxy.create_software_tunnel() {
+        Ok(a) => a,
+        Err(e) => return failed("cannot create the tunnel", e),
+    };
+    let mut adapter = adapter.to_async_handle();
+    let stream = match adapter.connect(rsd_port).await {
+        Ok(s) => s,
+        Err(e) => return failed("cannot reach the phone's service directory (RSD)", e),
+    };
+    let mut handshake = match RsdHandshake::new(stream).await {
+        Ok(h) => h,
+        Err(e) => return failed("the RSD handshake failed", e),
+    };
+
+    progress(Stage::Display);
+    let mut screen = match start_screen_stream(&mut adapter, &mut handshake).await {
+        Ok(s) => s,
+        Err(e) => return Ended::Failed(e),
+    };
+
+    progress(Stage::Input);
+    tokio::time::sleep(HID_SETTLE).await;
+    let mut touch = match UniversalHidServiceClient::connect_rsd(&mut adapter, &mut handshake).await {
+        Ok(c) => c,
+        Err(e) => return failed("the touch service is not available", e),
+    };
+    let mut indigo = match IndigoHidClient::connect_rsd(&mut adapter, &mut handshake).await {
+        Ok(c) => c,
+        Err(e) => return failed("the keyboard and button service is not available", e),
+    };
+
+    progress(Stage::Streaming);
+    let ended = pump(&mut screen, &feed, &mut commands, &mut touch, &mut indigo).await;
+    // Closing the media stream also closes the input gate; tell the phone politely.
+    let _ = screen.client.stop_media_stream().await;
+    ended
+}
+
+struct ScreenStream {
+    client: DisplayServiceClient<Box<dyn ReadWrite>>,
+    /// Kept bound for the life of the stream: the phone sends audio RTP here.
+    _audio_udp: UdpSocketHandle,
+    video_udp: UdpSocketHandle,
+    our_ssrc: u32,
+}
+
+/// Open the screen-sharing session: an audio stream first, then video on the same session id.
+async fn start_screen_stream(adapter: &mut AdapterHandle, handshake: &mut RsdHandshake) -> Result<ScreenStream, String> {
+    let mut client = DisplayServiceClient::connect_rsd(adapter, handshake)
+        .await
+        .map_err(|e| format!("the phone offers no screen service (needs iOS 27 or later): {e:?}"))?;
+    let audio_udp = adapter.bind_udp(0).await.map_err(|e| format!("cannot open the audio port: {e}"))?;
+    let video_udp = adapter.bind_udp(0).await.map_err(|e| format!("cannot open the video port: {e}"))?;
+    let receiver_ip = adapter.host_ip().to_string();
+    let sender_ip = adapter.peer_ip().to_string();
+
+    let call_info = CallInfoBlob {
+        call_id: 0,
+        client_version: 1,
+        device_type: "Mac17,7".into(),
+        framework_version: "2205.3.1".into(),
+        os_version: "25F71".into(),
+        device_name: None,
+        audio_device_uid: None,
+    };
+    let client_session_id = uuid::Uuid::new_v4();
+
+    let audio_call_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+    let audio_offer = build_screen_audio_offer(&audio_call_id, &call_info).map_err(|e| format!("audio offer: {e:?}"))?;
+    let audio_params = build_start_audio_parameters(&receiver_ip, audio_udp.local_port(), &sender_ip, 50000, audio_offer, CLIENT_SUPPORTED_FEATURES, client_session_id);
+    client.start_media_stream(audio_params).await.map_err(|e| screen_error("audio stream", e))?;
+
+    let call_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+    let our_ssrc = uuid::Uuid::new_v4().as_u128() as u32;
+    let offer = build_screen_video_offer(&call_id, &call_info, our_ssrc).map_err(|e| format!("video offer: {e:?}"))?;
+    let params = build_start_video_parameters(&receiver_ip, video_udp.local_port(), &sender_ip, 50001, offer, CLIENT_SUPPORTED_FEATURES, MAIN_DISPLAY, client_session_id);
+    client.start_media_stream(params).await.map_err(|e| screen_error("video stream", e))?;
+    Ok(ScreenStream { client, _audio_udp: audio_udp, video_udp, our_ssrc })
+}
+
+fn screen_error(what: &str, e: idevice::IdeviceError) -> String {
+    let text = format!("{e:?}");
+    if text.contains("9022") {
+        format!("the {what} was refused: the iPhone is busy with another screen session (close other screen-sharing apps, or reboot the phone)")
+    } else {
+        format!("the {what} could not start: {text}")
+    }
+}
+
+/// The main loop: RTP in (to the feed), RTCP liveness out, commands to the touch and keyboard channels.
+async fn pump(
+    screen: &mut ScreenStream,
+    feed: &Arc<HevcFeed>,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    touch: &mut UniversalHidServiceClient<Box<dyn ReadWrite>>,
+    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+) -> Ended {
+    let mut depacketizer = HevcDepacketizer::new();
+    let mut media_ssrc: Option<u32> = None;
+    let mut peer_port: Option<u16> = None;
+    let mut highest_seq: u32 = 0;
+    let mut fir_seq: u8 = 0;
+    let mut last_seen = tokio::time::Instant::now();
+    let mut liveness = tokio::time::interval(LIVENESS_EVERY);
+    liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut fingers: BTreeMap<u8, Contact> = BTreeMap::new();
+    let cname = "adboard";
+
+    loop {
+        tokio::select! {
+            datagram = screen.video_udp.recv() => {
+                let dg = match datagram {
+                    Ok(dg) => dg,
+                    Err(e) => return failed("the screen stream ended", e),
+                };
+                last_seen = tokio::time::Instant::now();
+                peer_port = Some(dg.source_port);
+                if is_rtcp(&dg.data) {
+                    if let Some(sr) = SenderReport::parse_first(&dg.data) {
+                        media_ssrc = Some(sr.ssrc);
+                    }
+                } else if let Some(pkt) = RtpPacket::parse(&dg.data) {
+                    media_ssrc = Some(pkt.ssrc);
+                    highest_seq = highest_seq.max(u32::from(pkt.sequence_number));
+                    depacketizer.push(pkt.sequence_number, pkt.timestamp, pkt.payload);
+                    let out = depacketizer.take_output();
+                    if !out.is_empty() {
+                        feed.publish(&out);
+                    }
+                }
+            }
+            _ = liveness.tick() => {
+                if last_seen.elapsed() > DEAD_AFTER {
+                    return Ended::Failed("the iPhone stopped sending the screen".into());
+                }
+                if let (Some(ssrc), Some(port)) = (media_ssrc, peer_port) {
+                    let block = ReportBlock { source_ssrc: ssrc, highest_seq, ..Default::default() };
+                    let _ = screen.video_udp.send_to(port, build_liveness(screen.our_ssrc, cname, &[block])).await;
+                }
+            }
+            command = commands.recv() => {
+                let Some(command) = command else { return Ended::Stopped };
+                match command {
+                    Command::Stop => return Ended::Stopped,
+                    Command::Keyframe => {
+                        if let (Some(ssrc), Some(port)) = (media_ssrc, peer_port) {
+                            fir_seq = fir_seq.wrapping_add(1);
+                            let block = ReportBlock { source_ssrc: ssrc, highest_seq, ..Default::default() };
+                            let _ = screen.video_udp.send_to(port, build_keyframe_request(screen.our_ssrc, cname, ssrc, &[block], fir_seq)).await;
+                        }
+                    }
+                    Command::Touch(contacts) => {
+                        if let Err(e) = send_touch(touch, &mut fingers, &contacts).await {
+                            return failed("the touch channel failed", e);
+                        }
+                    }
+                    Command::Button(b) => {
+                        if let Err(e) = press_button(indigo, b).await {
+                            return failed("the button channel failed", e);
+                        }
+                    }
+                    Command::Key { usage, down } => {
+                        let state = if down { ButtonState::Down } else { ButtonState::Up };
+                        if let Err(e) = indigo.send_keyboard(usage, state).await {
+                            return failed("the keyboard channel failed", e);
+                        }
+                    }
+                    Command::Type(text, done) => {
+                        let mut typed = 0;
+                        for ch in text.chars() {
+                            let Some((usage, shift)) = keys::ascii_to_usage(ch) else { continue };
+                            if let Err(e) = type_key(indigo, usage, shift).await {
+                                return failed("the keyboard channel failed", e);
+                            }
+                            typed += 1;
+                        }
+                        let _ = done.send(typed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn press_button(indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>, b: Button) -> Result<(), idevice::IdeviceError> {
+    indigo.send_button(b.page, b.code, ButtonState::Down).await?;
+    tokio::time::sleep(Duration::from_millis(b.hold_ms)).await;
+    indigo.send_button(b.page, b.code, ButtonState::Up).await
+}
+
+async fn type_key(indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>, usage: u64, shift: bool) -> Result<(), idevice::IdeviceError> {
+    if shift {
+        indigo.send_keyboard(keys::LEFT_SHIFT, ButtonState::Down).await?;
+    }
+    indigo.send_keyboard(usage, ButtonState::Down).await?;
+    indigo.send_keyboard(usage, ButtonState::Up).await?;
+    if shift {
+        indigo.send_keyboard(keys::LEFT_SHIFT, ButtonState::Up).await?;
+    }
+    // A short gap so the phone's input stack sees separate key strokes.
+    tokio::time::sleep(Duration::from_millis(12)).await;
+    Ok(())
+}
+
+/// Update the fingers and send one touchscreen report: a single contact uses the single-contact report, more
+/// use the multi-contact one (up to five). A finger that lifted is reported once as released, then dropped.
+pub fn plan_touch(fingers: &mut BTreeMap<u8, Contact>, update: &[Contact]) -> Vec<Contact> {
+    for c in update {
+        fingers.insert(c.slot, *c);
+    }
+    let frame: Vec<Contact> = fingers.values().copied().take(5).collect();
+    fingers.retain(|_, c| c.touching);
+    frame
+}
+
+async fn send_touch(touch: &mut UniversalHidServiceClient<Box<dyn ReadWrite>>, fingers: &mut BTreeMap<u8, Contact>, update: &[Contact]) -> Result<(), idevice::IdeviceError> {
+    let frame = plan_touch(fingers, update);
+    match frame.as_slice() {
+        [] => Ok(()),
+        [one] => {
+            let state = if one.touching { TOUCHSCREEN_STATE_CONTACT } else { TOUCHSCREEN_STATE_RELEASE };
+            touch.send_touchscreen(state, one.x, one.y, None).await
+        }
+        many => {
+            let contacts: Vec<TouchscreenContact> =
+                many.iter().enumerate().map(|(i, c)| TouchscreenContact { identity: i as u8, touching: c.touching, x: c.x, y: c.y }).collect();
+            touch.send_multitouch(&contacts, None).await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(slot: u8, touching: bool, x: u16, y: u16) -> Contact {
+        Contact { slot, touching, x, y }
+    }
+
+    #[test]
+    fn one_finger_goes_down_moves_and_lifts() {
+        let mut f = BTreeMap::new();
+        assert_eq!(plan_touch(&mut f, &[c(0, true, 100, 200)]), vec![c(0, true, 100, 200)]);
+        assert_eq!(plan_touch(&mut f, &[c(0, true, 110, 220)]), vec![c(0, true, 110, 220)]);
+        assert_eq!(plan_touch(&mut f, &[c(0, false, 110, 220)]), vec![c(0, false, 110, 220)], "the lift is reported once");
+        assert!(f.is_empty(), "and the finger is forgotten");
+    }
+
+    #[test]
+    fn a_second_finger_makes_a_two_contact_frame_and_keeps_the_first_until_it_lifts() {
+        let mut f = BTreeMap::new();
+        plan_touch(&mut f, &[c(0, true, 10, 10)]);
+        let two = plan_touch(&mut f, &[c(1, true, 20, 20)]);
+        assert_eq!(two, vec![c(0, true, 10, 10), c(1, true, 20, 20)]);
+        let lift_first = plan_touch(&mut f, &[c(0, false, 10, 10)]);
+        assert_eq!(lift_first, vec![c(0, false, 10, 10), c(1, true, 20, 20)]);
+        assert_eq!(plan_touch(&mut f, &[c(1, true, 25, 25)]), vec![c(1, true, 25, 25)]);
+    }
+
+    #[test]
+    fn at_most_five_contacts_are_sent() {
+        let mut f = BTreeMap::new();
+        let all: Vec<Contact> = (0..7).map(|i| c(i, true, i as u16 * 100, 5)).collect();
+        assert_eq!(plan_touch(&mut f, &all).len(), 5);
+    }
+
+    #[test]
+    fn a_session_for_a_phone_that_is_not_there_ends_with_a_clear_reason() {
+        // No usbmuxd on this machine (or no such phone): the session must end, not hang.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            let stages = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let seen = stages.clone();
+            let session = start("00000000-NO-SUCH-PHONE".into(), Arc::new(move |s| seen.lock().unwrap().push(s))).unwrap();
+            let ended = tokio::time::timeout(Duration::from_secs(20), session.ended).await.expect("ends in time").unwrap();
+            match ended {
+                Ended::Failed(msg) => assert!(msg.contains("usbmuxd") || msg.contains("not connected"), "{msg}"),
+                Ended::Stopped => panic!("nobody stopped it"),
+            }
+            assert_eq!(stages.lock().unwrap().first(), Some(&Stage::Connecting));
+            assert!(!session.control.is_open() || session.control.send(Command::Stop).is_ok());
+        });
+    }
+}

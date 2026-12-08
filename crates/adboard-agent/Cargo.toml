@@ -42,6 +42,12 @@ regex = "1"
 # Cron schedules run on the ADBoard computer's wall clock (time zone + DST).
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
+# Native iPhone backend (docs/ios2.md): MIT-licensed pure-Rust Apple device protocols.
+idevice = { version = "=0.1.68", default-features = false, features = [
+  "ring", "usbmuxd", "core_device", "core_device_proxy", "tunnel_tcp_stack", "rsd", "display_stream",
+  "mobile_image_mounter", "tss", "amfi", "remote_pairing", "xpc",
+] }
+
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }

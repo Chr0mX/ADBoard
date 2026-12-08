@@ -1,0 +1,236 @@
+//! The phone's HEVC stream as it comes off the wire, shared between whoever wants to decode it.
+//!
+//! The native session depacketises RTP into Annex-B bytes and `publish`es them here. A consumer (the ffmpeg
+//! transcoder) `subscribe`s and first receives a snapshot, the latest parameter sets plus the picture group
+//! since the last keyframe, so it can start decoding at once even when the screen is still and the phone sends
+//! nothing new. When the picture's size changes (the phone turned) `generation` counts up: a consumer
+//! started for the old size must be restarted.
+
+use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast;
+
+/// HEVC NAL unit type of a 3 or 4 byte start-code-prefixed unit.
+const VPS: u8 = 32;
+const SPS: u8 = 33;
+const PPS: u8 = 34;
+
+/// Split Annex-B bytes into NAL units (without start codes).
+pub fn nal_units(data: &[u8]) -> Vec<&[u8]> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
+            starts.push(i + 3);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    let mut out = Vec::with_capacity(starts.len());
+    for (n, &s) in starts.iter().enumerate() {
+        let mut e = starts.get(n + 1).map_or(data.len(), |next| next - 3);
+        // A 4-byte start code leaves a zero at the end of the previous unit.
+        while e > s && data[e - 1] == 0 && n + 1 < starts.len() {
+            e -= 1;
+        }
+        out.push(&data[s..e]);
+    }
+    out
+}
+
+pub fn nal_type(nal: &[u8]) -> Option<u8> {
+    nal.first().map(|b| (b >> 1) & 0x3F)
+}
+
+/// Keyframes (IRAP): BLA, IDR, CRA.
+pub fn is_irap(t: u8) -> bool {
+    (16..=21).contains(&t)
+}
+
+/// The last parameter sets and the pictures since the last keyframe.
+#[derive(Default)]
+pub struct GopCache {
+    vps: Vec<u8>,
+    sps: Vec<u8>,
+    pps: Vec<u8>,
+    gop: Vec<u8>,
+    has_irap: bool,
+    /// Bumped when the SPS changes after the first one.
+    generation: u64,
+}
+
+/// Longer than this without a keyframe and the group is dropped (the next keyframe starts a new one).
+const MAX_GOP_BYTES: usize = 24 * 1024 * 1024;
+
+fn with_start_code(nal: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(nal.len() + 4);
+    v.extend_from_slice(&[0, 0, 0, 1]);
+    v.extend_from_slice(nal);
+    v
+}
+
+impl GopCache {
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Take in newly received Annex-B bytes.
+    pub fn push(&mut self, data: &[u8]) {
+        for nal in nal_units(data) {
+            let Some(t) = nal_type(nal) else { continue };
+            match t {
+                VPS => self.vps = with_start_code(nal),
+                SPS => {
+                    let new = with_start_code(nal);
+                    if !self.sps.is_empty() && self.sps != new {
+                        self.generation += 1;
+                        // A different picture size: the old group is useless.
+                        self.gop.clear();
+                        self.has_irap = false;
+                    }
+                    self.sps = new;
+                }
+                PPS => self.pps = with_start_code(nal),
+                t if is_irap(t) => {
+                    self.gop.clear();
+                    self.gop.extend_from_slice(&with_start_code(nal));
+                    self.has_irap = true;
+                }
+                t if t < 32 && self.has_irap => {
+                    self.gop.extend_from_slice(&with_start_code(nal));
+                    if self.gop.len() > MAX_GOP_BYTES {
+                        self.gop.clear();
+                        self.has_irap = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What a new consumer needs to start decoding now; empty until a keyframe and all parameter sets arrived.
+    pub fn snapshot(&self) -> Vec<u8> {
+        if !self.has_irap || self.vps.is_empty() || self.sps.is_empty() || self.pps.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(self.vps.len() + self.sps.len() + self.pps.len() + self.gop.len());
+        out.extend_from_slice(&self.vps);
+        out.extend_from_slice(&self.sps);
+        out.extend_from_slice(&self.pps);
+        out.extend_from_slice(&self.gop);
+        out
+    }
+}
+
+pub struct HevcFeed {
+    tx: broadcast::Sender<Arc<Vec<u8>>>,
+    cache: Mutex<GopCache>,
+}
+
+impl HevcFeed {
+    pub fn new() -> Arc<Self> {
+        let (tx, _) = broadcast::channel(512);
+        Arc::new(Self { tx, cache: Mutex::new(GopCache::default()) })
+    }
+
+    /// Add received bytes. Returns true when the picture size changed (see `GopCache::generation`).
+    pub fn publish(&self, data: &[u8]) -> bool {
+        if data.is_empty() {
+            return false;
+        }
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let before = cache.generation();
+        cache.push(data);
+        let changed = cache.generation() != before;
+        // Sent while the cache lock is held, so a subscriber never sees a gap or a repeat.
+        let _ = self.tx.send(Arc::new(data.to_vec()));
+        changed
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).generation()
+    }
+
+    /// A snapshot to start from, and everything published after it.
+    pub fn subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<Vec<u8>>>) {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        (cache.snapshot(), self.tx.subscribe())
+    }
+
+    pub fn has_picture(&self) -> bool {
+        !self.cache.lock().unwrap_or_else(|e| e.into_inner()).snapshot().is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nal(t: u8, payload: &[u8]) -> Vec<u8> {
+        let mut v = vec![0, 0, 0, 1, t << 1, 1];
+        v.extend_from_slice(payload);
+        v
+    }
+
+    #[test]
+    fn splits_three_and_four_byte_start_codes() {
+        let mut data = nal(VPS, &[1, 2]);
+        data.extend_from_slice(&[0, 0, 1, SPS << 1, 1, 9]);
+        data.extend_from_slice(&nal(19, &[7, 7, 7]));
+        let units = nal_units(&data);
+        assert_eq!(units.len(), 3);
+        assert_eq!(nal_type(units[0]), Some(VPS));
+        assert_eq!(units[0], &[VPS << 1, 1, 1, 2]);
+        assert_eq!(nal_type(units[1]), Some(SPS));
+        assert_eq!(nal_type(units[2]), Some(19));
+    }
+
+    #[test]
+    fn a_snapshot_waits_for_parameter_sets_and_a_keyframe_then_follows_the_group() {
+        let mut c = GopCache::default();
+        c.push(&nal(1, &[1]));
+        assert!(c.snapshot().is_empty(), "a delta picture alone is no start");
+        c.push(&nal(VPS, &[1]));
+        c.push(&nal(SPS, &[2]));
+        c.push(&nal(PPS, &[3]));
+        assert!(c.snapshot().is_empty(), "no keyframe yet");
+        c.push(&nal(19, &[4]));
+        c.push(&nal(1, &[5]));
+        c.push(&nal(1, &[6]));
+        let s = c.snapshot();
+        let types: Vec<u8> = nal_units(&s).iter().filter_map(|n| nal_type(n)).collect();
+        assert_eq!(types, vec![VPS, SPS, PPS, 19, 1, 1]);
+        // A new keyframe starts a new group.
+        c.push(&nal(19, &[8]));
+        let types: Vec<u8> = nal_units(&c.snapshot()).iter().filter_map(|n| nal_type(n)).collect();
+        assert_eq!(types, vec![VPS, SPS, PPS, 19]);
+    }
+
+    #[test]
+    fn a_new_picture_size_bumps_the_generation_and_drops_the_old_group() {
+        let mut c = GopCache::default();
+        c.push(&[nal(VPS, &[1]), nal(SPS, &[2]), nal(PPS, &[3]), nal(19, &[4])].concat());
+        assert_eq!(c.generation(), 0);
+        c.push(&nal(SPS, &[2]));
+        assert_eq!(c.generation(), 0, "the same SPS repeated is not a change");
+        c.push(&nal(SPS, &[9, 9]));
+        assert_eq!(c.generation(), 1);
+        assert!(c.snapshot().is_empty(), "wait for a keyframe of the new size");
+        c.push(&nal(19, &[5]));
+        assert!(!c.snapshot().is_empty());
+    }
+
+    #[tokio::test]
+    async fn subscribers_get_the_snapshot_then_only_newer_data() {
+        let feed = HevcFeed::new();
+        let start = [nal(VPS, &[1]), nal(SPS, &[2]), nal(PPS, &[3]), nal(19, &[4])].concat();
+        assert!(!feed.publish(&start));
+        assert!(feed.has_picture());
+        let (snapshot, mut rx) = feed.subscribe();
+        assert_eq!(snapshot.len(), start.len());
+        let delta = nal(1, &[7]);
+        feed.publish(&delta);
+        assert_eq!(*rx.recv().await.unwrap(), delta, "nothing from before the subscription is repeated");
+        assert!(feed.publish(&nal(SPS, &[8, 8])), "publish reports a size change");
+    }
+}
