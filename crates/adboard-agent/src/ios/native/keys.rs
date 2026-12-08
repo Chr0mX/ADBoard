@@ -4,35 +4,6 @@
 /// HID Keyboard/Keypad usage for Left Shift.
 pub const LEFT_SHIFT: u64 = 0xE1;
 
-/// A hardware button as (usage page, usage code, hold ms).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Button {
-    pub page: u64,
-    pub code: u64,
-    pub hold_ms: u64,
-}
-
-pub const HOME: Button = Button {
-    page: 0x0C,
-    code: 0x40,
-    hold_ms: 80,
-};
-pub const POWER: Button = Button {
-    page: 0x0C,
-    code: 0x30,
-    hold_ms: 200,
-};
-pub const VOLUME_UP: Button = Button {
-    page: 0x0C,
-    code: 0xE9,
-    hold_ms: 80,
-};
-pub const VOLUME_DOWN: Button = Button {
-    page: 0x0C,
-    code: 0xEA,
-    hold_ms: 80,
-};
-
 /// An ASCII character as a HID keyboard usage and whether Shift is needed (US layout).
 pub fn ascii_to_usage(c: char) -> Option<(u64, bool)> {
     Some(match c {
@@ -133,11 +104,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn buttons_use_the_consumer_page() {
-        for b in [HOME, POWER, VOLUME_UP, VOLUME_DOWN] {
-            assert_eq!(b.page, 0x0C);
-        }
-        assert_ne!(VOLUME_UP.code, VOLUME_DOWN.code);
-    }
 }

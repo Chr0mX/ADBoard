@@ -47,6 +47,93 @@ pub fn is_irap(t: u8) -> bool {
     (16..=21).contains(&t)
 }
 
+struct Bits<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl Bits<'_> {
+    fn bit(&mut self) -> Option<u32> {
+        let byte = *self.data.get(self.pos / 8)?;
+        let v = (byte >> (7 - self.pos % 8)) & 1;
+        self.pos += 1;
+        Some(u32::from(v))
+    }
+    fn bits(&mut self, n: usize) -> Option<u32> {
+        let mut v = 0u32;
+        for _ in 0..n {
+            v = (v << 1) | self.bit()?;
+        }
+        Some(v)
+    }
+    fn ue(&mut self) -> Option<u32> {
+        let mut zeros = 0;
+        while self.bit()? == 0 {
+            zeros += 1;
+            if zeros > 31 {
+                return None;
+            }
+        }
+        Some((1u32 << zeros) - 1 + self.bits(zeros)?)
+    }
+}
+
+/// The coded picture size from an HEVC SPS NAL unit (with its 2-byte header, without the start code). The
+/// size before cropping is enough to tell portrait from landscape.
+pub fn sps_dimensions(nal: &[u8]) -> Option<(u32, u32)> {
+    if nal_type(nal)? != SPS || nal.len() < 4 {
+        return None;
+    }
+    // Remove emulation-prevention bytes (00 00 03).
+    let mut rbsp = Vec::with_capacity(nal.len());
+    let mut zeros = 0;
+    for &b in &nal[2..] {
+        if zeros >= 2 && b == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+        rbsp.push(b);
+    }
+    let mut r = Bits { data: &rbsp, pos: 0 };
+    r.bits(4)?; // sps_video_parameter_set_id
+    let max_sub_layers_minus1 = r.bits(3)? as usize;
+    r.bit()?; // temporal_id_nesting
+    // profile_tier_level(1, max_sub_layers_minus1): the general part is 96 bits.
+    r.bits(32)?;
+    r.bits(32)?;
+    r.bits(32)?;
+    let mut profile_present = Vec::new();
+    let mut level_present = Vec::new();
+    for _ in 0..max_sub_layers_minus1 {
+        profile_present.push(r.bit()? == 1);
+        level_present.push(r.bit()? == 1);
+    }
+    if max_sub_layers_minus1 > 0 {
+        for _ in max_sub_layers_minus1..8 {
+            r.bits(2)?;
+        }
+    }
+    for i in 0..max_sub_layers_minus1 {
+        if profile_present[i] {
+            r.bits(32)?;
+            r.bits(32)?;
+            r.bits(24)?;
+        }
+        if level_present[i] {
+            r.bits(8)?;
+        }
+    }
+    r.ue()?; // sps_seq_parameter_set_id
+    let chroma_format_idc = r.ue()?;
+    if chroma_format_idc == 3 {
+        r.bit()?;
+    }
+    let width = r.ue()?;
+    let height = r.ue()?;
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 /// The last parameter sets and the pictures since the last keyframe.
 #[derive(Default)]
 pub struct GopCache {
@@ -72,6 +159,14 @@ fn with_start_code(nal: &[u8]) -> Vec<u8> {
 impl GopCache {
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    /// The coded picture size of the current SPS, once one has arrived.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        if self.sps.len() < 5 {
+            return None;
+        }
+        sps_dimensions(&self.sps[4..])
     }
 
     /// Take in newly received Annex-B bytes.
@@ -164,6 +259,11 @@ impl HevcFeed {
         (cache.snapshot(), self.tx.subscribe())
     }
 
+    /// The coded picture size, from the latest SPS.
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).dimensions()
+    }
+
     pub fn has_picture(&self) -> bool {
         !self
             .cache
@@ -219,6 +319,30 @@ mod tests {
             .filter_map(|n| nal_type(n))
             .collect();
         assert_eq!(types, vec![VPS, SPS, PPS, 19]);
+    }
+
+    /// A real x265 SPS: the coded size is a multiple of the codec's block size, so 202x438 is coded as 208x440.
+    #[test]
+    fn the_picture_size_is_read_from_a_real_sps() {
+        let Some(ff) = crate::video::ffmpeg_binary() else { return };
+        for (size, expect_portrait) in [("202x438", true), ("438x202", false)] {
+            let out = std::process::Command::new(&ff)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("testsrc=size={size}:rate=30"), "-frames:v", "3", "-c:v", "libx265", "-x265-params", "repeat-headers=1:log-level=none", "-f", "hevc", "pipe:1"])
+                .output();
+            let Ok(out) = out else { return };
+            if out.stdout.is_empty() {
+                return;
+            }
+            let mut c = GopCache::default();
+            c.push(&out.stdout);
+            let (w, h) = c.dimensions().expect("an SPS was seen");
+            assert_eq!(w > h, !expect_portrait, "{size}: coded {w}x{h}");
+            assert!(w >= 202 && h >= 202 && w <= 448 && h <= 448);
+        }
+        let mut c = GopCache::default();
+        assert_eq!(c.dimensions(), None);
+        c.push(&nal(SPS, &[1, 2]));
+        assert_eq!(c.dimensions(), None, "a truncated SPS gives nothing, not a wrong size");
     }
 
     #[test]

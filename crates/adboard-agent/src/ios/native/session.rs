@@ -11,7 +11,8 @@
 //! driven through channels.
 
 use super::feed::HevcFeed;
-use super::keys::{self, Button};
+use super::controls::{self, HidSink, LockGate, Orientation, Plan};
+use super::keys;
 use idevice::{
     core_device::{
         build_keyframe_request, build_liveness, build_screen_audio_offer, build_screen_video_offer,
@@ -81,7 +82,9 @@ pub struct Contact {
 pub enum Command {
     /// The complete set of fingers now (a finger that lifted stays in the list once, `touching: false`).
     Touch(Vec<Contact>),
-    Button(Button),
+    /// A system control (key or gesture), run to the end before anything else is sent; the answer is a short
+    /// description of what was sent, or why it failed.
+    Plan(Plan, oneshot::Sender<Result<controls::Report, String>>),
     Key {
         usage: u64,
         down: bool,
@@ -98,11 +101,49 @@ pub enum Command {
 #[derive(Clone)]
 pub struct Control {
     tx: mpsc::UnboundedSender<Command>,
+    feed: Option<Arc<HevcFeed>>,
+    /// The orientation the phone last reported after a rotation (0 portrait, 1 upside down, 2 left, 3 right).
+    hint: Arc<std::sync::atomic::AtomicU8>,
+    lock: LockGate,
 }
 
 impl Control {
     pub fn new(tx: mpsc::UnboundedSender<Command>) -> Self {
-        Self { tx }
+        Self { tx, feed: None, hint: Arc::default(), lock: LockGate::default() }
+    }
+
+    pub fn with_feed(mut self, feed: Arc<HevcFeed>) -> Self {
+        self.feed = Some(feed);
+        self
+    }
+
+    pub fn lock_gate(&self) -> &LockGate {
+        &self.lock
+    }
+
+    /// Remember how the phone said it is turned (the picture alone cannot tell left from right).
+    pub fn set_orientation_hint(&self, orientation: Orientation) {
+        let v = match orientation {
+            Orientation::Portrait => 0,
+            Orientation::PortraitUpsideDown => 1,
+            Orientation::LandscapeLeft => 2,
+            Orientation::LandscapeRight => 3,
+        };
+        self.hint.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// How the screen is turned now: the picture's shape, refined by the last rotation the phone reported.
+    pub fn orientation(&self) -> Orientation {
+        let hint = match self.hint.load(std::sync::atomic::Ordering::Relaxed) {
+            1 => Orientation::PortraitUpsideDown,
+            2 => Orientation::LandscapeLeft,
+            3 => Orientation::LandscapeRight,
+            _ => Orientation::Portrait,
+        };
+        match self.feed.as_ref().and_then(|f| f.dimensions()) {
+            Some((w, h)) => Orientation::from_picture(w, h, hint),
+            None => hint,
+        }
     }
 
     pub fn send(&self, command: Command) -> Result<(), String> {
@@ -169,7 +210,7 @@ pub fn start(udid: String, progress: Progress) -> Result<Session, String> {
         })
         .map_err(|e| format!("cannot start the iPhone session thread: {e}"))?;
     Ok(Session {
-        control: Control { tx },
+        control: Control::new(tx).with_feed(feed.clone()),
         feed,
         ended: end_rx,
     })
@@ -346,6 +387,27 @@ async fn pump(
     adapter: &mut AdapterHandle,
     handshake: &mut RsdHandshake,
 ) -> Ended {
+    let mut fingers: BTreeMap<u8, Contact> = BTreeMap::new();
+    let ended = pump_loop(screen, feed, commands, touch, indigo, adapter, handshake, &mut fingers).await;
+    // Whatever way the loop ended, no finger is left on the glass.
+    let lifted: Vec<Contact> = fingers.values().filter(|c| c.touching).map(|c| Contact { touching: false, ..*c }).collect();
+    if !lifted.is_empty() {
+        let _ = send_touch(touch, &mut fingers, &lifted).await;
+    }
+    ended
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn pump_loop(
+    screen: &mut ScreenStream,
+    feed: &Arc<HevcFeed>,
+    commands: &mut mpsc::UnboundedReceiver<Command>,
+    touch: &mut UniversalHidServiceClient<Box<dyn ReadWrite>>,
+    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
+    adapter: &mut AdapterHandle,
+    handshake: &mut RsdHandshake,
+    fingers: &mut BTreeMap<u8, Contact>,
+) -> Ended {
     let mut depacketizer = HevcDepacketizer::new();
     let mut media_ssrc: Option<u32> = None;
     let mut peer_port: Option<u16> = None;
@@ -354,7 +416,6 @@ async fn pump(
     let mut last_seen = tokio::time::Instant::now();
     let mut liveness = tokio::time::interval(LIVENESS_EVERY);
     liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut fingers: BTreeMap<u8, Contact> = BTreeMap::new();
     let cname = "adboard";
 
     loop {
@@ -409,14 +470,22 @@ async fn pump(
                         let _ = done.send(result);
                     }
                     Command::Touch(contacts) => {
-                        if let Err(e) = send_touch(touch, &mut fingers, &contacts).await {
+                        if let Err(e) = send_touch(touch, fingers, &contacts).await {
                             return failed("the touch channel failed", e);
                         }
                     }
-                    Command::Button(b) => {
-                        if let Err(e) = press_button(indigo, b).await {
-                            return failed("the button channel failed", e);
-                        }
+                    Command::Plan(plan, done) => {
+                        let mut sink = Sink { touch: &mut *touch, indigo: &mut *indigo, fingers: &mut *fingers, held_key: None };
+                        let limit = controls::duration(&plan) + Duration::from_secs(5);
+                        let result = match tokio::time::timeout(limit, controls::execute(&plan, &mut sink)).await {
+                            Ok(r) => r,
+                            Err(_) => {
+                                // Cut short: let go of whatever is still down.
+                                sink.release_all().await;
+                                Err("the iPhone did not take the control in time (released)".to_string())
+                            }
+                        };
+                        let _ = done.send(result);
                     }
                     Command::Key { usage, down } => {
                         let state = if down { ButtonState::Down } else { ButtonState::Up };
@@ -441,16 +510,45 @@ async fn pump(
     }
 }
 
-async fn press_button(
-    indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
-    b: Button,
-) -> Result<(), idevice::IdeviceError> {
-    indigo
-        .send_button(b.page, b.code, ButtonState::Down)
-        .await?;
-    tokio::time::sleep(Duration::from_millis(b.hold_ms)).await;
-    indigo.send_button(b.page, b.code, ButtonState::Up).await
+/// The phone's two HID clients as a `HidSink`: touch frames go to the touchscreen service, keys to the
+/// Consumer Control (Indigo button) service, so the two paths never share a channel.
+struct Sink<'a> {
+    touch: &'a mut UniversalHidServiceClient<Box<dyn ReadWrite>>,
+    indigo: &'a mut IndigoHidClient<Box<dyn ReadWrite>>,
+    fingers: &'a mut BTreeMap<u8, Contact>,
+    held_key: Option<(u64, u64)>,
 }
+
+impl HidSink for Sink<'_> {
+    async fn touch(&mut self, frame: &[Contact]) -> Result<(), String> {
+        send_touch(self.touch, self.fingers, frame).await.map_err(|e| format!("{e:?}"))
+    }
+
+    async fn key(&mut self, page: u64, usage: u64, down: bool) -> Result<(), String> {
+        let state = if down { ButtonState::Down } else { ButtonState::Up };
+        self.indigo.send_button(page, usage, state).await.map_err(|e| format!("{e:?}"))?;
+        self.held_key = down.then_some((page, usage));
+        Ok(())
+    }
+
+    async fn pause(&mut self, ms: u64) {
+        tokio::time::sleep(Duration::from_millis(ms)).await;
+    }
+}
+
+impl Sink<'_> {
+    /// Lift every finger and release the held key, ignoring errors (this is the last resort).
+    async fn release_all(&mut self) {
+        let lifted: Vec<Contact> = self.fingers.values().filter(|c| c.touching).map(|c| Contact { touching: false, ..*c }).collect();
+        if !lifted.is_empty() {
+            let _ = send_touch(self.touch, self.fingers, &lifted).await;
+        }
+        if let Some((page, usage)) = self.held_key.take() {
+            let _ = self.indigo.send_button(page, usage, ButtonState::Up).await;
+        }
+    }
+}
+
 
 async fn type_key(
     indigo: &mut IndigoHidClient<Box<dyn ReadWrite>>,
@@ -599,5 +697,32 @@ mod tests {
             assert_eq!(stages.lock().unwrap().first(), Some(&Stage::Connecting));
             assert!(!session.control.is_open() || session.control.send(Command::Stop).is_ok());
         });
+    }
+
+    /// The orientation follows the picture's shape and the last rotation the phone reported.
+    #[test]
+    fn the_control_knows_how_the_screen_is_turned() {
+        let Some(ff) = crate::video::ffmpeg_binary() else { return };
+        let clip = |size: &str| {
+            std::process::Command::new(&ff)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("testsrc=size={size}:rate=30"), "-frames:v", "3", "-c:v", "libx265", "-x265-params", "repeat-headers=1:log-level=none", "-f", "hevc", "pipe:1"])
+                .output()
+                .map(|o| o.stdout)
+                .unwrap_or_default()
+        };
+        let (portrait, landscape) = (clip("202x438"), clip("438x202"));
+        if portrait.is_empty() || landscape.is_empty() {
+            return;
+        }
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let feed = HevcFeed::new();
+        let control = Control::new(tx).with_feed(feed.clone());
+        assert_eq!(control.orientation(), Orientation::Portrait, "no picture yet: upright");
+        feed.publish(&portrait);
+        assert_eq!(control.orientation(), Orientation::Portrait);
+        feed.publish(&landscape);
+        assert_eq!(control.orientation(), Orientation::LandscapeLeft, "landscape, direction unknown: left");
+        control.set_orientation_hint(Orientation::LandscapeRight);
+        assert_eq!(control.orientation(), Orientation::LandscapeRight, "the phone said right");
     }
 }

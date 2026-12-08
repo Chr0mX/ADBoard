@@ -91,7 +91,7 @@ export interface TapBroadcast {
 }
 
 export interface NavAction {
-  type: "back" | "home" | "recent" | "volume_up" | "volume_down" | "power";
+  type: "back" | "home" | "recent" | "volume_up" | "volume_down" | "power" | "mute" | "wake";
 }
 
 export interface NavTargetResult {
@@ -105,7 +105,7 @@ export interface NavBroadcast {
   id: string;
   at: number;
   mode: ControlMode;
-  action: "back" | "home" | "recent" | "volume_up" | "volume_down" | "power";
+  action: "back" | "home" | "recent" | "volume_up" | "volume_down" | "power" | "mute" | "wake";
   targetIds: string[];
   targets?: NavTargetResult[];
 }

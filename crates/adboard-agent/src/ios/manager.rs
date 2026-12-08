@@ -306,7 +306,12 @@ impl IosManager {
         let Some(link) = link else { return Err("rotating needs the native iPhone backend (iOS 27 and later) and a streaming phone".into()) };
         let (tx, rx) = tokio::sync::oneshot::channel();
         link.control.send(super::native::session::Command::Rotate(true, tx))?;
-        tokio::time::timeout(Duration::from_secs(10), rx).await.map_err(|_| "the phone did not answer".to_string())?.map_err(|_| "the iPhone session ended".to_string())?
+        let turned = tokio::time::timeout(Duration::from_secs(10), rx).await.map_err(|_| "the phone did not answer".to_string())?.map_err(|_| "the iPhone session ended".to_string())??;
+        // Remember which way it turned: the gestures (Home, Back, App Switcher) follow the screen.
+        if let Some(o) = super::native::controls::Orientation::from_text(&turned) {
+            link.control.set_orientation_hint(o);
+        }
+        Ok(turned)
     }
 
     /// Press Home through WDA (the card's test button).

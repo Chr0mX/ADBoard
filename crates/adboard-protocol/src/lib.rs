@@ -61,6 +61,10 @@ pub enum NavActionType {
     VolumeDown,
     /// `KEYCODE_POWER` (26).
     Power,
+    /// `KEYCODE_VOLUME_MUTE` (164). On an iPhone: the Mute key.
+    Mute,
+    /// `KEYCODE_WAKEUP` (224). On an iPhone: the Wake key.
+    Wake,
 }
 
 /// Result of attempting to inject input into a device.
@@ -737,6 +741,8 @@ pub fn nav_keycode(action: NavActionType) -> i32 {
         NavActionType::VolumeUp => 24,   // KEYCODE_VOLUME_UP
         NavActionType::VolumeDown => 25, // KEYCODE_VOLUME_DOWN
         NavActionType::Power => 26,      // KEYCODE_POWER
+        NavActionType::Mute => 164,      // KEYCODE_VOLUME_MUTE
+        NavActionType::Wake => 224,      // KEYCODE_WAKEUP
     }
 }
 
@@ -970,6 +976,8 @@ mod tests {
         assert_eq!(nav_keycode(NavActionType::VolumeUp), 24);
         assert_eq!(nav_keycode(NavActionType::VolumeDown), 25);
         assert_eq!(nav_keycode(NavActionType::Power), 26);
+        assert_eq!(nav_keycode(NavActionType::Mute), 164);
+        assert_eq!(nav_keycode(NavActionType::Wake), 224);
         let args = adb_keyevent_args("SERIAL", 24);
         assert_eq!(
             args,

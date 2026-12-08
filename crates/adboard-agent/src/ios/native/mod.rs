@@ -15,6 +15,7 @@
 //! Needs iOS 27 or later: Apple only offers the DisplayService to remote clients from that version.
 
 pub mod capture;
+pub mod controls;
 pub mod discover;
 pub mod feed;
 pub mod input;

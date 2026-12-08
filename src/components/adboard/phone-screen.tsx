@@ -746,7 +746,8 @@ export function PhoneScreen({
                   ["recent", "Recent"],
                   ["volume_down", "Vol−"],
                   ["volume_up", "Vol+"],
-                  ["power", "Power"],
+                  ["power", isIos ? "Lock" : "Power"],
+                  ...(isIos ? ([["mute", "Mute"], ["wake", "Wake"]] as const) : []),
                 ] as const)
             ).map(([action, name]) => (
               <Button

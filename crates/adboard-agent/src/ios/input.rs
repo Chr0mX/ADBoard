@@ -211,6 +211,7 @@ impl IosManager {
                     NavActionType::VolumeUp => wda.press_button("volumeUp").await,
                     NavActionType::VolumeDown => wda.press_button("volumeDown").await,
                     NavActionType::Power => wda.lock().await,
+                    NavActionType::Mute | NavActionType::Wake => Err(super::wda::WdaError { message: "Mute and Wake need the native iPhone backend (iOS 27 and later)".into(), status: None, error: None }),
                     // iOS has no Back button: the edge swipe goes back in most apps.
                     NavActionType::Back => wda.swipe((2.0, size.1 * 0.5), (size.0 * 0.6, size.1 * 0.5), 250).await,
                     NavActionType::Recent => {
@@ -457,18 +458,16 @@ mod tests {
         mgr.pointer("IOS-NATIVE-IN", PointerPhase::Down, 0.5, 0.5).await.unwrap();
         mgr.pointer("IOS-NATIVE-IN", PointerPhase::Move, 0.5, 0.4).await.unwrap();
         mgr.pointer("IOS-NATIVE-IN", PointerPhase::Up, 0.5, 0.4).await.unwrap();
-        mgr.nav("IOS-NATIVE-IN", NavActionType::Home).await.unwrap();
         mgr.key("IOS-NATIVE-IN", 0, 66).await.unwrap();
         let mut seen = Vec::new();
         while let Ok(c) = rx.try_recv() {
             seen.push(match c {
                 Command::Touch(v) => format!("touch:{}", v[0].touching),
-                Command::Button(_) => "button".into(),
                 Command::Key { usage, down } => format!("key:{usage}:{down}"),
                 _ => "other".into(),
             });
         }
-        assert_eq!(seen, ["touch:true", "touch:true", "touch:false", "button", "key:40:true"]);
+        assert_eq!(seen, ["touch:true", "touch:true", "touch:false", "key:40:true"]);
         crate::ios::unregister_serial("IOS-NATIVE-IN");
     }
 }

@@ -5,7 +5,8 @@
 //! maps straight across. The phone is assumed upright: whether the digitizer space turns with the screen in
 //! landscape is not verified (docs/ios2.md).
 
-use super::keys::{self, Button};
+use super::controls::{self, Orientation, SystemControl};
+use super::keys;
 use super::session::{Command, Contact, Control};
 use adboard_protocol::{GestureStroke, NavActionType, PointerPhase};
 use std::time::Duration;
@@ -83,48 +84,46 @@ pub async fn gesture(control: &Control, strokes: &[GestureStroke]) -> Result<(),
     Ok(())
 }
 
-async fn swipe(
-    control: &Control,
-    from: (f64, f64),
-    to: (f64, f64),
-    ms: u64,
-    hold_ms: u64,
-) -> Result<(), String> {
-    const STEP_MS: u64 = 16;
-    control.send(Command::Touch(vec![contact(0, true, from.0, from.1)]))?;
-    let steps = (ms / STEP_MS).max(1);
-    for i in 1..=steps {
-        let t = i as f64 / steps as f64;
-        tokio::time::sleep(Duration::from_millis(STEP_MS)).await;
-        control.send(Command::Touch(vec![contact(
-            0,
-            true,
-            from.0 + (to.0 - from.0) * t,
-            from.1 + (to.1 - from.1) * t,
-        )]))?;
-    }
-    if hold_ms > 0 {
-        tokio::time::sleep(Duration::from_millis(hold_ms)).await;
-    }
-    control.send(Command::Touch(vec![contact(0, false, to.0, to.1)]))
+/// Send one system control and wait until the session has finished sending it (the answer says what was sent or
+/// why it failed). The controls run one at a time inside the session, so two never interleave.
+pub async fn system(control: &Control, which: SystemControl) -> Result<String, String> {
+    // Lock is refused while a Lock is already being sent.
+    let _guard = if which == SystemControl::Lock { Some(control.lock_gate().try_begin()?) } else { None };
+    let orientation = control.orientation();
+    let plan = controls::plan(which, orientation);
+    let limit = controls::duration(&plan) + Duration::from_secs(8);
+    let (tx, rx) = oneshot::channel();
+    control.send(Command::Plan(plan, tx))?;
+    let report = tokio::time::timeout(limit, rx)
+        .await
+        .map_err(|_| format!("{} was not confirmed by the iPhone session", which.name()))?
+        .map_err(|_| "the iPhone session ended".to_string())?
+        .map_err(|e| format!("{}: {e}", which.name()))?;
+    let text = format!(
+        "{} sent ({} touch frames, {} key events, {} ms{})",
+        which.name(),
+        report.frames,
+        report.keys,
+        report.held_ms,
+        if orientation == Orientation::Portrait { String::new() } else { format!(", {orientation:?}") }
+    );
+    tracing::info!(control = which.name(), frames = report.frames, keys = report.keys, held_ms = report.held_ms, ?orientation, "[ios-native] system control sent");
+    Ok(text)
 }
 
-async fn button(control: &Control, b: Button) -> Result<(), String> {
-    control.send(Command::Button(b))
-}
-
-/// Back, Home, Recent, volume and Power.
+/// Back, Home, Recent, volume, Power, and the iPhone-only Mute and Wake.
 pub async fn nav(control: &Control, action: NavActionType) -> Result<(), String> {
-    match action {
-        NavActionType::Home => button(control, keys::HOME).await,
-        NavActionType::Power => button(control, keys::POWER).await,
-        NavActionType::VolumeUp => button(control, keys::VOLUME_UP).await,
-        NavActionType::VolumeDown => button(control, keys::VOLUME_DOWN).await,
-        // iOS has no Back button: the swipe in from the left edge goes back in most apps.
-        NavActionType::Back => swipe(control, (0.0, 0.5), (0.6, 0.5), 250, 0).await,
-        // The App Switcher: swipe up from the bottom edge and hold.
-        NavActionType::Recent => swipe(control, (0.5, 1.0), (0.5, 0.55), 350, 500).await,
-    }
+    let which = match action {
+        NavActionType::Home => SystemControl::Home,
+        NavActionType::Back => SystemControl::Back,
+        NavActionType::Recent => SystemControl::AppSwitcher,
+        NavActionType::VolumeUp => SystemControl::VolumeUp,
+        NavActionType::VolumeDown => SystemControl::VolumeDown,
+        NavActionType::Mute => SystemControl::Mute,
+        NavActionType::Power => SystemControl::Lock,
+        NavActionType::Wake => SystemControl::Wake,
+    };
+    system(control, which).await.map(|_| ())
 }
 
 /// Type text; returns how many characters could be typed (others are skipped).
@@ -263,38 +262,97 @@ mod tests {
             .contains("five fingers"));
     }
 
+    /// Answers every Plan the way the session would: sends Ok and records the plan.
+    fn serve(mut rx: mpsc::UnboundedReceiver<Command>, plans: std::sync::Arc<std::sync::Mutex<Vec<controls::Plan>>>) {
+        tokio::spawn(async move {
+            while let Some(c) = rx.recv().await {
+                if let Command::Plan(p, done) = c {
+                    plans.lock().unwrap().push(p);
+                    let _ = done.send(Ok(controls::Report { frames: 3, keys: 2, held_ms: 10 }));
+                }
+            }
+        });
+    }
+
+    #[tokio::test]
+    async fn every_system_control_becomes_one_plan_sent_to_the_session() {
+        let (c, rx) = link();
+        let plans = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        serve(rx, plans.clone());
+        for a in [NavActionType::Home, NavActionType::Back, NavActionType::Recent, NavActionType::VolumeUp, NavActionType::VolumeDown, NavActionType::Mute, NavActionType::Power, NavActionType::Wake] {
+            nav(&c, a).await.unwrap();
+        }
+        let plans = plans.lock().unwrap();
+        assert_eq!(plans.len(), 8);
+        let key = |i: usize| match &plans[i] {
+            controls::Plan::Key { usage, hold_ms } => (*usage, *hold_ms),
+            other => panic!("{other:?}"),
+        };
+        assert!(matches!(plans[0], controls::Plan::Swipe(_)), "Home is a gesture");
+        assert!(matches!(plans[1], controls::Plan::Swipe(_)), "Back is a gesture");
+        assert!(matches!(plans[2], controls::Plan::Swipe(_)), "Recent is the App Switcher gesture");
+        assert_eq!((key(3), key(4), key(5)), ((0xE9, 80), (0xEA, 80), (0xE2, 80)));
+        assert_eq!(key(6), (0x30, 500), "Power is Lock: 500 ms");
+        assert_eq!(key(7), (0x40, 80), "Wake");
+    }
+
+    #[tokio::test]
+    async fn the_reply_says_what_was_sent_and_a_failure_names_the_control() {
+        let (c, mut rx) = link();
+        tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                if let Command::Plan(_, done) = cmd {
+                    let _ = done.send(Err("touch frame 2 of 8 failed (finger lifted): usb write failed".into()));
+                }
+            }
+        });
+        let err = system(&c, SystemControl::Home).await.unwrap_err();
+        assert!(err.starts_with("Home:") && err.contains("finger lifted"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_second_lock_while_the_first_is_being_sent_is_refused() {
+        let (c, mut rx) = link();
+        let first = {
+            let c = c.clone();
+            tokio::spawn(async move { system(&c, SystemControl::Lock).await })
+        };
+        // The first Lock is now waiting for its answer from the session.
+        let held = loop {
+            if let Ok(Command::Plan(_, done)) = rx.try_recv() {
+                break done;
+            }
+            tokio::task::yield_now().await;
+        };
+        let err = system(&c, SystemControl::Lock).await.unwrap_err();
+        assert!(err.contains("already being sent"), "{err}");
+        held.send(Ok(controls::Report::default())).unwrap();
+        assert!(first.await.unwrap().is_ok());
+        // Free again.
+        let again = {
+            let c = c.clone();
+            tokio::spawn(async move { system(&c, SystemControl::Lock).await })
+        };
+        loop {
+            if let Ok(Command::Plan(_, done)) = rx.try_recv() {
+                done.send(Ok(controls::Report::default())).unwrap();
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(again.await.unwrap().is_ok());
+    }
+
     #[tokio::test]
     async fn buttons_keys_and_text_become_commands() {
         let (c, mut rx) = link();
-        nav(&c, NavActionType::Home).await.unwrap();
-        nav(&c, NavActionType::VolumeUp).await.unwrap();
-        nav(&c, NavActionType::Power).await.unwrap();
         key(&c, 0, 66).unwrap();
         key(&c, 1, 66).unwrap();
         key(&c, 0, 4).unwrap(); // Android Back: no key
         let cmds = drain(&mut rx);
-        assert!(matches!(cmds[0], Command::Button(b) if b == keys::HOME));
-        assert!(matches!(cmds[1], Command::Button(b) if b == keys::VOLUME_UP));
-        assert!(matches!(cmds[2], Command::Button(b) if b == keys::POWER));
-        assert!(matches!(
-            cmds[3],
-            Command::Key {
-                usage: 0x28,
-                down: true
-            }
-        ));
-        assert!(matches!(
-            cmds[4],
-            Command::Key {
-                usage: 0x28,
-                down: false
-            }
-        ));
-        assert_eq!(
-            cmds.len(),
-            5,
-            "a key with no iPhone equivalent sends nothing"
-        );
+        assert!(matches!(cmds[0], Command::Key { usage: 0x28, down: true }));
+        assert!(matches!(cmds[1], Command::Key { usage: 0x28, down: false }));
+        assert_eq!(cmds.len(), 2, "a key with no iPhone equivalent sends nothing");
         let typed = tokio::spawn({
             let c = c.clone();
             async move { type_text(&c, "hi!").await }
@@ -307,23 +365,6 @@ mod tests {
             _ => panic!("expected a Type command"),
         }
         assert_eq!(typed.await.unwrap().unwrap(), 3);
-    }
-
-    #[tokio::test]
-    async fn back_swipes_in_from_the_left_and_recent_holds_after_swiping_up() {
-        let (c, mut rx) = link();
-        nav(&c, NavActionType::Back).await.unwrap();
-        let t = touches(&drain(&mut rx));
-        assert_eq!(t.first().unwrap()[0].x, 0);
-        assert!(t
-            .last()
-            .is_some_and(|f| !f[0].touching && f[0].x == unit(0.6)));
-        nav(&c, NavActionType::Recent).await.unwrap();
-        let t = touches(&drain(&mut rx));
-        assert_eq!(t.first().unwrap()[0].y, 65535);
-        assert!(t
-            .last()
-            .is_some_and(|f| !f[0].touching && f[0].y == unit(0.55)));
     }
 
     #[tokio::test]
