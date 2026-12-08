@@ -113,7 +113,8 @@ impl GopCache {
         if !self.has_irap || self.vps.is_empty() || self.sps.is_empty() || self.pps.is_empty() {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(self.vps.len() + self.sps.len() + self.pps.len() + self.gop.len());
+        let mut out =
+            Vec::with_capacity(self.vps.len() + self.sps.len() + self.pps.len() + self.gop.len());
         out.extend_from_slice(&self.vps);
         out.extend_from_slice(&self.sps);
         out.extend_from_slice(&self.pps);
@@ -130,7 +131,10 @@ pub struct HevcFeed {
 impl HevcFeed {
     pub fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
-        Arc::new(Self { tx, cache: Mutex::new(GopCache::default()) })
+        Arc::new(Self {
+            tx,
+            cache: Mutex::new(GopCache::default()),
+        })
     }
 
     /// Add received bytes. Returns true when the picture size changed (see `GopCache::generation`).
@@ -148,7 +152,10 @@ impl HevcFeed {
     }
 
     pub fn generation(&self) -> u64 {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).generation()
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .generation()
     }
 
     /// A snapshot to start from, and everything published after it.
@@ -158,7 +165,12 @@ impl HevcFeed {
     }
 
     pub fn has_picture(&self) -> bool {
-        !self.cache.lock().unwrap_or_else(|e| e.into_inner()).snapshot().is_empty()
+        !self
+            .cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot()
+            .is_empty()
     }
 }
 
@@ -202,20 +214,34 @@ mod tests {
         assert_eq!(types, vec![VPS, SPS, PPS, 19, 1, 1]);
         // A new keyframe starts a new group.
         c.push(&nal(19, &[8]));
-        let types: Vec<u8> = nal_units(&c.snapshot()).iter().filter_map(|n| nal_type(n)).collect();
+        let types: Vec<u8> = nal_units(&c.snapshot())
+            .iter()
+            .filter_map(|n| nal_type(n))
+            .collect();
         assert_eq!(types, vec![VPS, SPS, PPS, 19]);
     }
 
     #[test]
     fn a_new_picture_size_bumps_the_generation_and_drops_the_old_group() {
         let mut c = GopCache::default();
-        c.push(&[nal(VPS, &[1]), nal(SPS, &[2]), nal(PPS, &[3]), nal(19, &[4])].concat());
+        c.push(
+            &[
+                nal(VPS, &[1]),
+                nal(SPS, &[2]),
+                nal(PPS, &[3]),
+                nal(19, &[4]),
+            ]
+            .concat(),
+        );
         assert_eq!(c.generation(), 0);
         c.push(&nal(SPS, &[2]));
         assert_eq!(c.generation(), 0, "the same SPS repeated is not a change");
         c.push(&nal(SPS, &[9, 9]));
         assert_eq!(c.generation(), 1);
-        assert!(c.snapshot().is_empty(), "wait for a keyframe of the new size");
+        assert!(
+            c.snapshot().is_empty(),
+            "wait for a keyframe of the new size"
+        );
         c.push(&nal(19, &[5]));
         assert!(!c.snapshot().is_empty());
     }
@@ -223,14 +249,27 @@ mod tests {
     #[tokio::test]
     async fn subscribers_get_the_snapshot_then_only_newer_data() {
         let feed = HevcFeed::new();
-        let start = [nal(VPS, &[1]), nal(SPS, &[2]), nal(PPS, &[3]), nal(19, &[4])].concat();
+        let start = [
+            nal(VPS, &[1]),
+            nal(SPS, &[2]),
+            nal(PPS, &[3]),
+            nal(19, &[4]),
+        ]
+        .concat();
         assert!(!feed.publish(&start));
         assert!(feed.has_picture());
         let (snapshot, mut rx) = feed.subscribe();
         assert_eq!(snapshot.len(), start.len());
         let delta = nal(1, &[7]);
         feed.publish(&delta);
-        assert_eq!(*rx.recv().await.unwrap(), delta, "nothing from before the subscription is repeated");
-        assert!(feed.publish(&nal(SPS, &[8, 8])), "publish reports a size change");
+        assert_eq!(
+            *rx.recv().await.unwrap(),
+            delta,
+            "nothing from before the subscription is repeated"
+        );
+        assert!(
+            feed.publish(&nal(SPS, &[8, 8])),
+            "publish reports a size change"
+        );
     }
 }

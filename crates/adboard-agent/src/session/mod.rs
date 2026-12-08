@@ -510,10 +510,14 @@ impl SessionManager {
             return self.ios_start_failed(serial, "this iPhone is not connected".into()).await;
         };
         let state = handle.snapshot();
-        let port = match (state.step, state.mjpeg_port) {
-            (Step::Ready, Some(port)) => port,
+        // The native backend streams HEVC from the phone itself; the WebDriverAgent backend serves MJPEG.
+        let native = handle.native.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let source = match (state.step, &native, state.mjpeg_port) {
+            (Step::Ready, Some(link), _) => IosSource::Native(link.feed.clone()),
+            (Step::Ready, None, Some(port)) => IosSource::Mjpeg(port),
             _ => return self.ios_not_ready(serial, &state).await,
         };
+        let backend_label = if matches!(source, IosSource::Native(_)) { "ios-native" } else { "ios-mjpeg" };
         let Some(ffmpeg) = crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir()) else {
             return self
                 .ios_start_failed(serial, "ffmpeg was not found. Settings > iPhone tools > Download ffmpeg".into())
@@ -521,7 +525,11 @@ impl SessionManager {
         };
         self.set_status(serial, StreamState::Starting, "starting the iPhone picture".into()).await;
         let fps = crate::ios::video::MjpegSettings::from_env().fps;
-        match crate::ios::video::start_ios_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, port, fps).await {
+        let started = match source {
+            IosSource::Native(feed) => crate::ios::native::transcode::start_hevc_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, feed, fps).await,
+            IosSource::Mjpeg(port) => crate::ios::video::start_ios_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, port, fps).await,
+        };
+        match started {
             Ok(pump) => {
                 if let Ok(mut failed) = self.start_failed.lock() {
                     failed.remove(serial);
@@ -529,7 +537,7 @@ impl SessionManager {
                 let info = {
                     let mut guard = self.sessions.write().await;
                     let live = guard.entry(serial.to_string()).or_insert_with(|| LiveSession {
-                        info: SessionStatus { serial: serial.to_string(), stream: StreamState::Idle, note: String::new(), backend: "ios-mjpeg".into() },
+                        info: SessionStatus { serial: serial.to_string(), stream: StreamState::Idle, note: String::new(), backend: backend_label.into() },
                         child: None,
                         video: None,
                         forward_port: None,
@@ -540,8 +548,8 @@ impl SessionManager {
                     });
                     live.video = Some(pump);
                     live.info.stream = StreamState::Streaming;
-                    live.info.note = "iPhone MJPEG → ffmpeg H264 → WS annex-B".into();
-                    live.info.backend = "ios-mjpeg".into();
+                    live.info.note = if backend_label == "ios-native" { "iPhone HEVC → ffmpeg H264 → WS annex-B" } else { "iPhone MJPEG → ffmpeg H264 → WS annex-B" }.into();
+                    live.info.backend = backend_label.into();
                     live.info.clone()
                 };
                 info!(serial, "iPhone session streaming");
@@ -996,6 +1004,11 @@ impl SessionManager {
     /// `reset_video`, saying who asks (`connect`, `lag`, `stall`, `decode-backlog`, `manual`, ...): the log names
     /// the askers merged into each reset, and the storm brake names them too.
     pub async fn reset_video_for(self: &Arc<Self>, serial: &str, reason: &str) -> Result<(), String> {
+        if let Some(link) = self.ios.get().and_then(|m| m.handle(serial)).and_then(|h| h.native.lock().ok().and_then(|n| n.clone())) {
+            // An iPhone on the native backend: ffmpeg writes a keyframe every second; the phone's own encoder
+            // is asked as well, so the next converted picture is a clean one.
+            return link.control.send(crate::ios::native::session::Command::Keyframe);
+        }
         let Some(sender) = self.control_sender(serial).await else {
             return Err("scrcpy control is not connected".into());
         };
@@ -1357,7 +1370,7 @@ impl SessionManager {
     async fn set_status(&self, serial: &str, stream: StreamState, note: String) -> SessionStatus {
         let mut guard = self.sessions.write().await;
         let backend: String = if crate::ios::is_ios_serial(serial) && self.ios.get().is_some_and(|m| m.handle(serial).is_some()) {
-            "ios-mjpeg".into()
+            if self.ios.get().is_some_and(|m| m.backend_of(serial) == Some(crate::ios::manager::Backend::Native)) { "ios-native".into() } else { "ios-mjpeg".into() }
         } else {
             self.backend_label().into()
         };
@@ -1825,6 +1838,12 @@ impl SessionManager {
         }
         changed
     }
+}
+
+/// Where an iPhone's picture comes from.
+enum IosSource {
+    Native(Arc<crate::ios::native::feed::HevcFeed>),
+    Mjpeg(u16),
 }
 
 /// How often an outstanding reset's watch looks at the keyframe count.

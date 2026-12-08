@@ -20,17 +20,52 @@ use tokio::sync::broadcast::error::RecvError;
 pub fn ffmpeg_args(fps: u32) -> Vec<String> {
     let fps = fps.clamp(1, 120).to_string();
     [
-        "-hide_banner", "-loglevel", "error",
-        "-fflags", "nobuffer", "-flags", "low_delay", "-probesize", "65536", "-analyzeduration", "0",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-fflags",
+        "nobuffer",
+        "-flags",
+        "low_delay",
+        "-probesize",
+        "65536",
+        "-analyzeduration",
+        "0",
         // The phone's stream has no timestamps of its own: number the pictures at the encoder's frame rate.
-        "-f", "hevc", "-framerate", &fps, "-i", "pipe:0",
-        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+        "-f",
+        "hevc",
+        "-framerate",
+        &fps,
+        "-i",
+        "pipe:0",
+        "-vf",
+        "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
         // One encoder thread: `zerolatency` otherwise splits each picture into one slice per thread, and the
         // browser's decoder needs exactly one slice per access unit.
-        "-c:v", "libx264", "-threads", "1", "-preset", "ultrafast", "-tune", "zerolatency", "-profile:v", "baseline",
-        "-g", &fps, "-keyint_min", &fps, "-sc_threshold", "0", "-bf", "0",
-        "-x264-params", "repeat-headers=1:intra-refresh=0:slices=1",
-        "-an", "-f", "h264", "pipe:1",
+        "-c:v",
+        "libx264",
+        "-threads",
+        "1",
+        "-preset",
+        "ultrafast",
+        "-tune",
+        "zerolatency",
+        "-profile:v",
+        "baseline",
+        "-g",
+        &fps,
+        "-keyint_min",
+        &fps,
+        "-sc_threshold",
+        "0",
+        "-bf",
+        "0",
+        "-x264-params",
+        "repeat-headers=1:intra-refresh=0:slices=1",
+        "-an",
+        "-f",
+        "h264",
+        "pipe:1",
     ]
     .map(String::from)
     .into()
@@ -38,14 +73,32 @@ pub fn ffmpeg_args(fps: u32) -> Vec<String> {
 
 /// Start ffmpeg on `feed` and pump its H.264 into the hub. The pump ends (and `VideoPump::is_finished` turns
 /// true) when ffmpeg stops, when the feed's picture size changes, or when the phone's stream goes away.
-pub async fn start_hevc_pump(hub: Arc<VideoHub>, serial: String, ffmpeg: &Path, feed: Arc<HevcFeed>, fps: u32) -> Result<VideoPump, String> {
+pub async fn start_hevc_pump(
+    hub: Arc<VideoHub>,
+    serial: String,
+    ffmpeg: &Path,
+    feed: Arc<HevcFeed>,
+    fps: u32,
+) -> Result<VideoPump, String> {
     let mut cmd = Command::new(ffmpeg);
-    cmd.args(ffmpeg_args(fps)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd.args(ffmpeg_args(fps))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let mut child = cmd.spawn().map_err(|e| format!("cannot start ffmpeg: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or_else(|| "ffmpeg input is missing".to_string())?;
-    let stdout = child.stdout.take().ok_or_else(|| "ffmpeg output is missing".to_string())?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "ffmpeg input is missing".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "ffmpeg output is missing".to_string())?;
     let mut stderr = child.stderr.take();
 
     let generation = feed.generation();
@@ -94,11 +147,25 @@ pub async fn start_hevc_pump(hub: Arc<VideoHub>, serial: String, ffmpeg: &Path, 
         if let Ok(Some(status)) = child.try_wait() {
             let mut text = String::new();
             if let Some(err) = stderr.as_mut() {
-                let _ = tokio::time::timeout(Duration::from_millis(300), err.read_to_string(&mut text)).await;
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(300), err.read_to_string(&mut text))
+                        .await;
             }
             pump.stop().await;
-            let last = text.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-            return Err(format!("ffmpeg stopped right away ({status}){}", if last.is_empty() { String::new() } else { format!(": {last}") }));
+            let last = text
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("")
+                .trim();
+            return Err(format!(
+                "ffmpeg stopped right away ({status}){}",
+                if last.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {last}")
+                }
+            ));
         }
         if hub.has_keyframe(&serial).await {
             break;
@@ -129,8 +196,24 @@ mod tests {
     fn hevc_clip(ffmpeg: &Path, size: &str) -> Option<Vec<u8>> {
         let out = std::process::Command::new(ffmpeg)
             .args([
-                "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", &format!("testsrc=size={size}:rate=30"), "-frames:v", "150",
-                "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "keyint=30:repeat-headers=1:log-level=none", "-f", "hevc", "pipe:1",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("testsrc=size={size}:rate=30"),
+                "-frames:v",
+                "150",
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-x265-params",
+                "keyint=30:repeat-headers=1:log-level=none",
+                "-f",
+                "hevc",
+                "pipe:1",
             ])
             .output()
             .ok()?;
@@ -138,14 +221,21 @@ mod tests {
     }
 
     fn slice_count(au: &[u8]) -> usize {
-        au.windows(3).enumerate().filter(|(i, w)| *w == [0, 0, 1] && matches!(au.get(i + 3).map(|b| b & 0x1f), Some(1) | Some(5))).count()
+        au.windows(3)
+            .enumerate()
+            .filter(|(i, w)| {
+                *w == [0, 0, 1] && matches!(au.get(i + 3).map(|b| b & 0x1f), Some(1) | Some(5))
+            })
+            .count()
     }
 
     /// A real HEVC clip, fed the way the phone's depacketiser would, comes out as browser-ready H.264:
     /// keyframes first, one slice per picture, the picture size learned, and the clip's size even.
     #[tokio::test]
     async fn a_hevc_stream_becomes_h264_keyframes_in_the_hub() {
-        let Some(ffmpeg) = crate::video::ffmpeg_binary() else { return };
+        let Some(ffmpeg) = crate::video::ffmpeg_binary() else {
+            return;
+        };
         let Some(clip) = hevc_clip(&ffmpeg, "202x438") else {
             eprintln!("skipped: no libx265");
             return;
@@ -153,14 +243,17 @@ mod tests {
         let feed = HevcFeed::new();
         // The phone has been streaming for a while: parameter sets and a keyframe are already there.
         // Cut at a start code, like the phone's depacketiser (it only ever emits whole NAL units).
-        let cut = (clip.len() / 4..clip.len()).find(|&i| clip[i..].starts_with(&[0, 0, 0, 1])).unwrap();
+        let cut = (clip.len() / 4..clip.len())
+            .find(|&i| clip[i..].starts_with(&[0, 0, 0, 1]))
+            .unwrap();
         let (head, tail) = clip.split_at(cut);
         feed.publish(head);
         let hub = VideoHub::new();
         let mut rx = hub.subscribe("native-test").await;
         let feeder = feed.clone();
         let tail = tail.to_vec();
-        let pump = start_hevc_pump(hub.clone(), "native-test".into(), &ffmpeg, feed.clone(), 30).await;
+        let pump =
+            start_hevc_pump(hub.clone(), "native-test".into(), &ffmpeg, feed.clone(), 30).await;
         let feed_task = tokio::spawn(async move {
             for part in tail.chunks(4096) {
                 feeder.publish(part);
@@ -188,20 +281,33 @@ mod tests {
         feed_task.abort();
         assert!(frames >= 10, "frames: {frames}");
         assert_eq!(size, Some((202, 438)));
-        assert!(slices.iter().all(|n| *n == 1), "one slice per picture: {slices:?}");
+        assert!(
+            slices.iter().all(|n| *n == 1),
+            "one slice per picture: {slices:?}"
+        );
         assert!(hub.keyframe_count("native-test").await >= 1);
         pump.stop().await;
     }
 
     #[tokio::test]
     async fn a_change_of_picture_size_ends_the_pump_so_it_can_start_again() {
-        let Some(ffmpeg) = crate::video::ffmpeg_binary() else { return };
-        let (Some(portrait), Some(landscape)) = (hevc_clip(&ffmpeg, "202x438"), hevc_clip(&ffmpeg, "438x202")) else { return };
+        let Some(ffmpeg) = crate::video::ffmpeg_binary() else {
+            return;
+        };
+        let (Some(portrait), Some(landscape)) =
+            (hevc_clip(&ffmpeg, "202x438"), hevc_clip(&ffmpeg, "438x202"))
+        else {
+            return;
+        };
         let feed = HevcFeed::new();
-        let cut = (portrait.len() / 2..portrait.len()).find(|&i| portrait[i..].starts_with(&[0, 0, 0, 1])).unwrap();
+        let cut = (portrait.len() / 2..portrait.len())
+            .find(|&i| portrait[i..].starts_with(&[0, 0, 0, 1]))
+            .unwrap();
         feed.publish(&portrait[..cut]);
         let hub = VideoHub::new();
-        let pump = start_hevc_pump(hub.clone(), "native-turn".into(), &ffmpeg, feed.clone(), 30).await.expect("starts");
+        let pump = start_hevc_pump(hub.clone(), "native-turn".into(), &ffmpeg, feed.clone(), 30)
+            .await
+            .expect("starts");
         assert!(!pump.is_finished());
         let before = feed.generation();
         assert!(feed.publish(&landscape), "the new size is noticed");
@@ -218,11 +324,16 @@ mod tests {
 
     #[tokio::test]
     async fn garbage_instead_of_hevc_is_a_clear_error() {
-        let Some(ffmpeg) = crate::video::ffmpeg_binary() else { return };
+        let Some(ffmpeg) = crate::video::ffmpeg_binary() else {
+            return;
+        };
         let feed = HevcFeed::new();
         // Nothing valid ever arrives: ffmpeg exits at end of input once the feed's writer is dropped.
         let hub = VideoHub::new();
-        let r = tokio::time::timeout(Duration::from_secs(8), start_hevc_pump(hub, "native-bad".into(), &ffmpeg, feed.clone(), 30));
+        let r = tokio::time::timeout(
+            Duration::from_secs(8),
+            start_hevc_pump(hub, "native-bad".into(), &ffmpeg, feed.clone(), 30),
+        );
         // No data and no end of input yet: the start waits up to its limit and still hands back a pump.
         drop(feed);
         assert!(r.await.is_ok(), "start returns within its own time limit");

@@ -59,11 +59,20 @@ pub struct PhoneHandle {
     pub turns: std::sync::atomic::AtomicU64,
     /// Where the finger went down (normalised) and when, until it lifts (see `ios::input`).
     pub finger: Mutex<Option<super::input::Finger>>,
+    /// The native backend's session while it streams (None for WebDriverAgent phones).
+    pub native: Mutex<Option<NativeLink>>,
+}
+
+/// A running native session: where input goes and where the picture comes from.
+#[derive(Clone)]
+pub struct NativeLink {
+    pub control: super::native::session::Control,
+    pub feed: Arc<super::native::feed::HevcFeed>,
 }
 
 impl PhoneHandle {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(PhoneState::new()), wda: tokio::sync::Mutex::new(None), size: Mutex::new(None), turns: std::sync::atomic::AtomicU64::new(0), finger: Mutex::new(None) })
+        Arc::new(Self { state: Mutex::new(PhoneState::new()), wda: tokio::sync::Mutex::new(None), size: Mutex::new(None), turns: std::sync::atomic::AtomicU64::new(0), finger: Mutex::new(None), native: Mutex::new(None) })
     }
 
     pub fn snapshot(&self) -> PhoneState {

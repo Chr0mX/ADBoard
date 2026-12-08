@@ -12,10 +12,26 @@ pub struct Button {
     pub hold_ms: u64,
 }
 
-pub const HOME: Button = Button { page: 0x0C, code: 0x40, hold_ms: 80 };
-pub const POWER: Button = Button { page: 0x0C, code: 0x30, hold_ms: 200 };
-pub const VOLUME_UP: Button = Button { page: 0x0C, code: 0xE9, hold_ms: 80 };
-pub const VOLUME_DOWN: Button = Button { page: 0x0C, code: 0xEA, hold_ms: 80 };
+pub const HOME: Button = Button {
+    page: 0x0C,
+    code: 0x40,
+    hold_ms: 80,
+};
+pub const POWER: Button = Button {
+    page: 0x0C,
+    code: 0x30,
+    hold_ms: 200,
+};
+pub const VOLUME_UP: Button = Button {
+    page: 0x0C,
+    code: 0xE9,
+    hold_ms: 80,
+};
+pub const VOLUME_DOWN: Button = Button {
+    page: 0x0C,
+    code: 0xEA,
+    hold_ms: 80,
+};
 
 /// An ASCII character as a HID keyboard usage and whether Shift is needed (US layout).
 pub fn ascii_to_usage(c: char) -> Option<(u64, bool)> {
@@ -110,7 +126,11 @@ mod tests {
         assert_eq!(android_keycode_to_usage(16), Some(0x26), "9");
         assert_eq!(android_keycode_to_usage(66), Some(0x28));
         assert_eq!(android_keycode_to_usage(67), Some(0x2A));
-        assert_eq!(android_keycode_to_usage(4), None, "Back has no keyboard key");
+        assert_eq!(
+            android_keycode_to_usage(4),
+            None,
+            "Back has no keyboard key"
+        );
     }
 
     #[test]

@@ -68,6 +68,20 @@ pub fn key_text(keycode: u32) -> Option<&'static str> {
 }
 
 impl IosManager {
+    /// The phone's native session, when it runs on the native backend and streams.
+    fn native_link(&self, serial: &str) -> Option<super::runner::NativeLink> {
+        self.handle(serial)?.native.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// An error for a native phone whose session is not up yet (so its input is not sent to WebDriverAgent).
+    fn native_not_ready(&self, serial: &str) -> Option<String> {
+        let handle = self.handle(serial)?;
+        if self.backend_of(serial) == Some(super::manager::Backend::Native) && handle.native.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            return Some(format!("the iPhone is not streaming yet: {}", handle.snapshot().message));
+        }
+        None
+    }
+
     /// The phone's ready WebDriverAgent handle, or why not.
     fn ready_handle(&self, serial: &str) -> Result<Arc<PhoneHandle>, String> {
         let handle = self.handle(serial).ok_or_else(|| "this iPhone is not connected".to_string())?;
@@ -96,6 +110,12 @@ impl IosManager {
 
     /// A tap at a normalised point.
     pub async fn tap(&self, serial: &str, nx: f64, ny: f64) -> Result<(), String> {
+        if let Some(link) = self.native_link(serial) {
+            return super::native::input::tap(&link.control, nx, ny).await;
+        }
+        if let Some(why) = self.native_not_ready(serial) {
+            return Err(why);
+        }
         self.with_wda(serial, move |wda, size| {
             Box::pin(async move {
                 let (x, y) = (nx.clamp(0.0, 1.0) * size.0, ny.clamp(0.0, 1.0) * size.1);
@@ -108,6 +128,17 @@ impl IosManager {
     /// One mouse event on the picture. Down is remembered; Up sends the gesture; the rest is ignored.
     pub async fn pointer(&self, serial: &str, phase: PointerPhase, nx: f64, ny: f64) -> Result<(), String> {
         let handle = self.handle(serial).ok_or_else(|| "this iPhone is not connected".to_string())?;
+        if let Some(link) = self.native_link(serial) {
+            // Native: the finger follows the pointer live.
+            let mut finger = handle.finger.lock().unwrap_or_else(|e| e.into_inner());
+            let mut down = finger.is_some();
+            let r = super::native::input::pointer(&link.control, phase, nx, ny, &mut down);
+            *finger = down.then(|| Finger { x: nx, y: ny, at: Instant::now() });
+            return r;
+        }
+        if let Some(why) = self.native_not_ready(serial) {
+            return Err(why);
+        }
         match phase {
             PointerPhase::Down => {
                 *handle.finger.lock().unwrap_or_else(|e| e.into_inner()) = Some(Finger { x: nx, y: ny, at: Instant::now() });
@@ -139,6 +170,12 @@ impl IosManager {
 
     /// A one-finger gesture (macros, swipes from the page). More fingers are not supported through WebDriverAgent here.
     pub async fn gesture(&self, serial: &str, strokes: &[GestureStroke]) -> Result<(), String> {
+        if let Some(link) = self.native_link(serial) {
+            return super::native::input::gesture(&link.control, strokes).await;
+        }
+        if let Some(why) = self.native_not_ready(serial) {
+            return Err(why);
+        }
         if strokes.len() != 1 {
             return Err("multi-finger gestures are not supported on an iPhone yet".into());
         }
@@ -161,6 +198,12 @@ impl IosManager {
 
     /// The Back / Home / Recent / volume / Power buttons of the page.
     pub async fn nav(&self, serial: &str, action: NavActionType) -> Result<(), String> {
+        if let Some(link) = self.native_link(serial) {
+            return super::native::input::nav(&link.control, action).await;
+        }
+        if let Some(why) = self.native_not_ready(serial) {
+            return Err(why);
+        }
         self.with_wda(serial, move |wda, size| {
             Box::pin(async move {
                 let r = match action {
@@ -193,12 +236,24 @@ impl IosManager {
 
     /// Type text into the focused field.
     pub async fn type_text(&self, serial: &str, text: &str) -> Result<(), String> {
+        if let Some(link) = self.native_link(serial) {
+            return super::native::input::type_text(&link.control, text).await.map(|_| ());
+        }
+        if let Some(why) = self.native_not_ready(serial) {
+            return Err(why);
+        }
         let text = text.to_string();
         self.with_wda(serial, move |wda, _| Box::pin(async move { wda.type_text(&text).await.map_err(|e| e.to_string()) })).await
     }
 
     /// A key from the browser (Android keycode): Enter, Backspace, Tab and Space only. Key up is ignored.
     pub async fn key(&self, serial: &str, action: u8, keycode: u32) -> Result<(), String> {
+        if let Some(link) = self.native_link(serial) {
+            return super::native::input::key(&link.control, action, keycode);
+        }
+        if let Some(why) = self.native_not_ready(serial) {
+            return Err(why);
+        }
         if action != 0 {
             return Ok(());
         }
@@ -379,5 +434,41 @@ mod tests {
         mgr.handle("IOS-INPUT-4").unwrap().state.lock().unwrap().message = "Mounting".into();
         assert!(mgr.tap("IOS-INPUT-4", 0.5, 0.5).await.unwrap_err().contains("not ready yet: Mounting"));
         crate::ios::unregister_serial("IOS-INPUT-4");
+    }
+
+    /// A phone on the native backend (iOS 27): input goes to its session as commands, never to WebDriverAgent;
+    /// before the session streams the error says so.
+    #[tokio::test]
+    async fn a_native_phone_sends_touch_and_keys_to_its_session() {
+        use crate::ios::native::session::{Command, Control};
+        let mgr = IosManager::new();
+        let handle = PhoneHandle::new();
+        handle.state.lock().unwrap().step = Step::Ready;
+        let phone = UsbPhone { udid: "IOS-NATIVE-IN".into(), name: "T".into(), product_type: String::new(), version: "27.0.1".into(), trusted: true };
+        mgr.add_for_test(phone, handle.clone());
+        assert_eq!(mgr.backend_of("IOS-NATIVE-IN"), Some(crate::ios::manager::Backend::Native));
+        // The session is not up yet.
+        handle.state.lock().unwrap().message = "Opening the CoreDevice tunnel".into();
+        let err = mgr.tap("IOS-NATIVE-IN", 0.5, 0.5).await.unwrap_err();
+        assert!(err.contains("not streaming yet") && err.contains("tunnel"), "{err}");
+        // The session streams.
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        *handle.native.lock().unwrap() = Some(crate::ios::runner::NativeLink { control: Control::new(tx), feed: crate::ios::native::feed::HevcFeed::new() });
+        mgr.pointer("IOS-NATIVE-IN", PointerPhase::Down, 0.5, 0.5).await.unwrap();
+        mgr.pointer("IOS-NATIVE-IN", PointerPhase::Move, 0.5, 0.4).await.unwrap();
+        mgr.pointer("IOS-NATIVE-IN", PointerPhase::Up, 0.5, 0.4).await.unwrap();
+        mgr.nav("IOS-NATIVE-IN", NavActionType::Home).await.unwrap();
+        mgr.key("IOS-NATIVE-IN", 0, 66).await.unwrap();
+        let mut seen = Vec::new();
+        while let Ok(c) = rx.try_recv() {
+            seen.push(match c {
+                Command::Touch(v) => format!("touch:{}", v[0].touching),
+                Command::Button(_) => "button".into(),
+                Command::Key { usage, down } => format!("key:{usage}:{down}"),
+                _ => "other".into(),
+            });
+        }
+        assert_eq!(seen, ["touch:true", "touch:true", "touch:false", "button", "key:40:true"]);
+        crate::ios::unregister_serial("IOS-NATIVE-IN");
     }
 }

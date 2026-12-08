@@ -14,7 +14,34 @@ use tokio::sync::watch;
 
 type OnChange = Arc<dyn Fn() + Send + Sync>;
 
+/// How a phone is driven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Backend {
+    /// Apple's own protocols from Rust (iOS 27 and later): HEVC screen stream and touch HID, no app on the phone.
+    Native,
+    /// pymobiledevice3 and WebDriverAgent (older iOS versions).
+    Legacy,
+}
+
+/// Which backend drives `phone`: `ADBOARD_IOS_BACKEND=native|legacy` forces one; otherwise iOS 27 and later (or a
+/// phone whose version is not known yet, so its message comes from the newer backend) is native.
+pub fn choose_backend(phone: &UsbPhone) -> Backend {
+    match crate::env::var("IOS_BACKEND").ok().as_deref().map(str::trim) {
+        Some("native") => Backend::Native,
+        Some("legacy") => Backend::Legacy,
+        _ => {
+            let (major, _) = phone.ios();
+            if major == 0 || major >= 27 { Backend::Native } else { Backend::Legacy }
+        }
+    }
+}
+
+/// What restarts a phone's runner: the helper, the timing and the change callback.
+type Restarter = (Arc<dyn Pmd3>, Timing, OnChange);
+
 struct Entry {
+    backend: Backend,
     phone: UsbPhone,
     handle: Arc<PhoneHandle>,
     cancel: watch::Sender<bool>,
@@ -33,7 +60,7 @@ impl Drop for Entry {
 pub struct IosManager {
     phones: Mutex<HashMap<String, Entry>>,
     /// Set by `spawn`: what restarts a phone's runner.
-    restarter: Mutex<Option<(Arc<dyn Pmd3>, Timing, OnChange)>>,
+    restarter: Mutex<Option<Restarter>>,
     /// Why nothing is searched for (a tool is missing), for the iPhone card.
     idle_reason: Mutex<Option<String>>,
 }
@@ -86,6 +113,7 @@ fn hue(udid: &str) -> u16 {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhoneInfo {
+    pub backend: Backend,
     pub id: String,
     pub serial: String,
     pub name: String,
@@ -135,7 +163,10 @@ impl IosManager {
             super::register_serial(&phone.udid);
             let handle = PhoneHandle::new();
             let (cancel, rx) = watch::channel(false);
-            let task = if phone.trusted {
+            let backend = choose_backend(&phone);
+            let task = if backend == Backend::Native {
+                Some(tokio::spawn(super::native::runner::run_native_phone(phone.clone(), handle.clone(), rx, timing, on_change.clone())))
+            } else if phone.trusted {
                 Some(tokio::spawn(run_phone(pmd3.clone(), phone.clone(), handle.clone(), rx, timing, on_change.clone())))
             } else {
                 let mut s = handle.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -144,7 +175,7 @@ impl IosManager {
                 s.blocked = true;
                 None
             };
-            phones.insert(phone.udid.clone(), Entry { phone, handle, cancel, task });
+            phones.insert(phone.udid.clone(), Entry { backend, phone, handle, cancel, task });
             changed = true;
         }
         changed
@@ -166,7 +197,11 @@ impl IosManager {
     pub(crate) fn add_for_test(&self, phone: UsbPhone, handle: Arc<PhoneHandle>) {
         super::register_serial(&phone.udid);
         let (cancel, _rx) = watch::channel(false);
-        self.lock().insert(phone.udid.clone(), Entry { phone, handle, cancel, task: None });
+        self.lock().insert(phone.udid.clone(), Entry { backend: choose_backend(&phone), phone, handle, cancel, task: None });
+    }
+
+    pub fn backend_of(&self, serial: &str) -> Option<Backend> {
+        self.lock().get(serial).map(|e| e.backend)
     }
 
     pub fn handle(&self, serial: &str) -> Option<Arc<PhoneHandle>> {
@@ -178,6 +213,7 @@ impl IosManager {
             .lock()
             .values()
             .map(|e| PhoneInfo {
+                backend: e.backend,
                 id: device_id(&e.phone.udid),
                 serial: e.phone.udid.clone(),
                 name: e.phone.name.clone(),
@@ -227,6 +263,9 @@ impl IosManager {
 
     /// Press Home through WDA (the card's test button).
     pub async fn home(&self, serial: &str) -> Result<(), String> {
+        if self.backend_of(serial) == Some(Backend::Native) {
+            return self.nav(serial, adboard_protocol::NavActionType::Home).await;
+        }
         let handle = self.handle(serial).ok_or_else(|| "this iPhone is not connected".to_string())?;
         let mut guard = handle.wda.lock().await;
         let wda = guard.as_mut().ok_or_else(|| "WebDriverAgent is not running on this iPhone yet".to_string())?;
@@ -328,39 +367,31 @@ pub fn spawn(state: crate::device_manager::AppState) {
         let on_change: OnChange = Arc::new(move || n2.notify_one());
         let timing = Timing::real();
         *manager.restarter.lock().unwrap_or_else(|e| e.into_inner()) = Some((pmd3.clone(), timing, on_change.clone()));
-        let (mut tools_checked, mut idle, mut last_error) = (None::<std::time::Instant>, None::<String>, None::<String>);
-        // A failing helper is retried with a growing delay (3 s up to 30 s), not every 3 s.
+        let mut last_error: Option<String> = None;
+        // A failing USB service is retried with a growing delay (3 s up to 30 s), not every 3 s.
         let mut retry = crate::backoff::Backoff::new(Duration::from_secs(3), Duration::from_secs(30));
-        let mut wait = Duration::from_secs(3);
+        let mut wait: Duration;
         let mut pictures = Pictures::default();
         loop {
-            if tools_checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
-                idle = tokio::task::spawn_blocking(missing_tools).await.unwrap_or(None);
-                tools_checked = Some(std::time::Instant::now());
-                manager.set_idle(idle.clone());
-            }
-            let changed = if idle.is_some() {
-                manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
-            } else {
-                match discover(&pmd3).await {
-                    Ok(found) => {
-                        last_error = None;
-                        retry.reset();
-                        wait = Duration::from_secs(3);
-                        manager.reconcile(found, &pmd3, timing, &on_change)
+            // The phones come from Apple's USB service itself (no Python). Which backend drives each one is
+            // decided per phone; a phone on the pymobiledevice3 backend reports a missing tool in its own status.
+            let changed = match super::native::discover::list_usb().await {
+                Ok(found) => {
+                    last_error = None;
+                    retry.reset();
+                    wait = Duration::from_secs(3);
+                    manager.set_idle(None);
+                    manager.reconcile(found, &pmd3, timing, &on_change)
+                }
+                Err(text) => {
+                    let text = if text.contains("usbmuxd") { Problem::NoUsbDriver.message() } else { text };
+                    if last_error.as_deref() != Some(text.as_str()) {
+                        tracing::warn!(%text, "cannot list iPhones on USB");
+                        last_error = Some(text.clone());
                     }
-                    Err(problem) => {
-                        let text = problem.message();
-                        if last_error.as_deref() != Some(text.as_str()) {
-                            tracing::warn!(%text, "cannot list iPhones on USB");
-                            last_error = Some(text.clone());
-                        }
-                        manager.set_idle(Some(text));
-                        // Look at the tools again soon: the person may have fixed the install.
-                        tools_checked = None;
-                        wait = retry.next_delay().max(Duration::from_secs(3));
-                        manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
-                    }
+                    manager.set_idle(Some(text));
+                    wait = retry.next_delay().max(Duration::from_secs(3));
+                    manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
                 }
             };
             if changed {
@@ -444,7 +475,7 @@ mod tests {
         let pmd3: Arc<dyn Pmd3> = fake.clone();
         let mgr = IosManager::new();
         // The scripted fake answers `usbmux list` for both calls, so list a simple answer through discover's own parsing.
-        let found = vec![UsbPhone { udid: "U1".into(), name: "iPhone".into(), product_type: String::new(), version: String::new(), trusted: false }];
+        let found = vec![UsbPhone { udid: "U1".into(), name: "iPhone".into(), product_type: String::new(), version: "17.5".into(), trusted: false }];
         mgr.reconcile(found, &pmd3, fast(), &quiet());
         let d = mgr.devices("h", "H");
         assert_eq!(d[0].status, DeviceStatus::Unauthorized);
@@ -517,6 +548,34 @@ mod tests {
         }
         // The fake WDA answers every request with 200, so Home works.
         assert!(mgr.home(&serial).await.is_ok());
+        mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
+    }
+
+    #[test]
+    fn ios_27_and_unknown_versions_use_the_native_backend_older_ones_the_legacy_one() {
+        let p = |v: &str| UsbPhone { udid: "U".into(), name: "T".into(), product_type: String::new(), version: v.into(), trusted: true };
+        assert_eq!(choose_backend(&p("27.0.1")), Backend::Native);
+        assert_eq!(choose_backend(&p("28.1")), Backend::Native);
+        assert_eq!(choose_backend(&p("")), Backend::Native, "not known yet: the newer backend explains what is missing");
+        assert_eq!(choose_backend(&p("26.4")), Backend::Legacy);
+        assert_eq!(choose_backend(&p("17.5")), Backend::Legacy);
+    }
+
+    #[tokio::test]
+    async fn a_native_phone_that_has_not_trusted_the_computer_shows_trust() {
+        let mgr = IosManager::new();
+        let pmd3: Arc<dyn Pmd3> = FakePmd3::happy();
+        let found = vec![UsbPhone { udid: "NATIVE-U1".into(), name: "iPhone".into(), product_type: "iPhone18,1".into(), version: "27.0.1".into(), trusted: false }];
+        mgr.reconcile(found, &pmd3, fast(), &quiet());
+        for _ in 0..100 {
+            if mgr.infos()[0].state.step == Step::Trust {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let info = &mgr.infos()[0];
+        assert_eq!((info.backend, info.state.step, info.state.blocked), (Backend::Native, Step::Trust, true));
+        assert_eq!(mgr.devices("h", "H")[0].status, DeviceStatus::Unauthorized);
         mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
     }
 

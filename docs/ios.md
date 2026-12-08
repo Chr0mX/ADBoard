@@ -1,5 +1,7 @@
 # iPhone support (work in progress, USB first)
 
+> iOS 27 and later use the native backend described in [ios2.md](./ios2.md). This page describes the pymobiledevice3 + WebDriverAgent backend that older iOS versions still use.
+
 What exists on this branch, and what does not yet. Nothing here has been run on a real iPhone.
 
 ## Design

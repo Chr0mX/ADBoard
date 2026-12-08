@@ -47,6 +47,7 @@ idevice = { version = "=0.1.68", default-features = false, features = [
   "ring", "usbmuxd", "core_device", "core_device_proxy", "tunnel_tcp_stack", "rsd", "display_stream",
   "mobile_image_mounter", "tss", "amfi", "remote_pairing", "xpc",
 ] }
+plist = "1"
 
 [dev-dependencies]
 http-body-util = "0.1"
