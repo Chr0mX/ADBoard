@@ -32,6 +32,7 @@ export function PanelFrame({
   panel,
   clean = false,
   description,
+  titleClassName,
 }: {
   title: string;
   panel: string;
@@ -39,6 +40,8 @@ export function PanelFrame({
   clean?: boolean;
   /** Clean design: one muted line under the title. */
   description?: string;
+  /** Extra classes for the heading, e.g. to hide it where the app bar already names the page. */
+  titleClassName?: string;
 }) {
   return (
     <section
@@ -49,6 +52,7 @@ export function PanelFrame({
         className={cn(
           "font-display font-semibold text-[var(--pc-ink)]",
           clean ? "text-xl" : "text-lg",
+          titleClassName,
         )}
       >
         {title}

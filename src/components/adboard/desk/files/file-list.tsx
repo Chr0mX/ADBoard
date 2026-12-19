@@ -72,7 +72,7 @@ function Thumb({ item, cacheKey, load }: { item: FileItem; cacheKey: string; loa
   }, [wantsThumb, url, key, item, load]);
 
   return (
-    <span ref={ref} className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--pc-line)]/40 text-[var(--pc-muted)]">
+    <span ref={ref} className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-[var(--pc-ink)]/10 text-[var(--pc-muted)] ring-1 ring-inset ring-[var(--pc-ink)]/30">
       {url ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={url} alt="" className="size-full object-cover" draggable={false} />
@@ -145,7 +145,7 @@ export function FileList(props: FileListProps) {
               type="button"
               className="flex min-w-0 flex-1 items-center gap-3 text-left"
               onClick={(event) => {
-                if (selecting && !item.dir) props.onToggle(item, event.shiftKey);
+                if (selecting) props.onToggle(item, event.shiftKey);
                 else props.onOpen(item);
               }}
             >
@@ -158,7 +158,7 @@ export function FileList(props: FileListProps) {
             <button
               type="button"
               aria-label={`Actions for ${item.name}`}
-              className="grid size-10 shrink-0 place-items-center rounded-lg text-[var(--pc-muted)] hover:text-[var(--pc-ink)]"
+              className="grid size-11 shrink-0 place-items-center rounded-lg text-[var(--pc-muted)] hover:text-[var(--pc-ink)]"
               onClick={(event) => {
                 const box = event.currentTarget.getBoundingClientRect();
                 props.onMenu(item, box.right, box.bottom);

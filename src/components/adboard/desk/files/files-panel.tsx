@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Download, FolderPlus, RefreshCw, Search, Send, Trash2, Upload, X } from "lucide-react";
+import { CheckSquare, ChevronRight, Download, FolderPlus, MoreHorizontal, RefreshCw, Search, Send, Trash2, Upload, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { saveBlob } from "@/lib/api/download";
 import { readUiState, writeUiState } from "@/lib/ui-state";
@@ -11,6 +11,7 @@ import { breadcrumbs, joinPath, parentPath, parseDetail, rangeBetween, sortItems
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { PanelFrame, TargetChecks, picked, useChecked } from "@/components/adboard/desk/bits";
 import { FileList } from "@/components/adboard/desk/files/file-list";
+import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
 
 type Side = "pc" | "phone";
 type Conflict = "rename" | "overwrite" | "skip";
@@ -49,6 +50,8 @@ export function FilesPanel() {
   const [menu, setMenu] = useState<{ side: Side; item: FileItem; x: number; y: number } | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [dropping, setDropping] = useState<Side | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [options, setOptions] = useState(false);
   const anchor = useRef<Record<Side, string | null>>({ pc: null, phone: null });
   const nextId = useRef(1);
   const phone = picked(desk.devices, checked).find((device) => device.status === "online") ?? desk.activeDevice;
@@ -306,13 +309,13 @@ export function FilesPanel() {
         onDragLeave={() => setDropping(null)}
         onDrop={onDropTo(side)}
         className={cn(
-          "min-w-0 flex-col rounded-xl border bg-[var(--pc-panel)] p-3 lg:flex lg:min-h-0",
+          "min-w-0 flex-col rounded-xl border bg-[var(--pc-panel)] p-2 lg:flex lg:min-h-0 lg:p-3",
           tab === side ? "flex" : "hidden",
           dropping === side ? "border-[var(--pc-signal)]" : "border-[var(--pc-line)]",
         )}
       >
         <header className="mb-2 flex min-w-0 items-center gap-2">
-          <h3 className="shrink-0 t-heading">{side === "pc" ? "This PC" : phone?.name ?? "Phone"}</h3>
+          <h3 className="shrink-0 t-heading max-lg:hidden">{side === "pc" ? "This PC" : phone?.name ?? "Phone"}</h3>
           <nav aria-label={`${side} path`} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden text-meta text-[var(--pc-muted)]">
             {breadcrumbs(paths[side], absolute).map((crumb, i, all) => (
               <span key={crumb.path || "root"} className={cn("flex min-w-0 items-center", i < all.length - 2 && "max-md:hidden")}>
@@ -323,7 +326,7 @@ export function FilesPanel() {
               </span>
             ))}
           </nav>
-          <button type="button" aria-label="Refresh" className="grid size-9 shrink-0 place-items-center rounded-lg" onClick={() => void load(side)}>
+          <button type="button" aria-label="Refresh" className="grid size-11 shrink-0 place-items-center rounded-lg lg:size-9" onClick={() => void load(side)}>
             <RefreshCw className={cn("size-4", loading[side] && "animate-spin")} aria-hidden />
           </button>
         </header>
@@ -332,7 +335,7 @@ export function FilesPanel() {
             <button
               key={place || "root"}
               type="button"
-              className={cn("h-8 shrink-0 rounded-lg px-2 text-xs", paths[side] === place ? "text-[var(--pc-ink)]" : "text-[var(--pc-muted)]")}
+              className={cn("h-11 shrink-0 rounded-lg px-3 text-xs lg:h-8 lg:px-2", paths[side] === place ? "text-[var(--pc-ink)]" : "text-[var(--pc-muted)]")}
               onClick={() => setPaths((p) => ({ ...p, [side]: place }))}
             >
               {place ? place.split("/").pop() : "Root"}
@@ -340,39 +343,43 @@ export function FilesPanel() {
           ))}
         </div>
         {sel.size > 0 ? (
-          <div data-selection-bar className="mb-2 flex min-w-0 flex-wrap items-center gap-1 rounded-lg bg-[var(--pc-signal)]/12 px-2 py-1">
+          <div data-selection-bar className="mb-2 flex min-w-0 flex-wrap max-lg:flex-nowrap items-center gap-1 rounded-lg bg-[var(--pc-signal)]/12 px-2 py-1 max-lg:sticky max-lg:top-0 max-lg:z-10 max-lg:bg-[var(--pc-panel)] max-lg:shadow-md">
             <span className="mr-auto text-sm">{sel.size} selected</span>
-            <button type="button" className="inline-flex h-9 items-center gap-1 px-2 text-xs" disabled={files.length === 0} onClick={() => void (side === "pc" ? sendToPhone(files) : pullToPc(files))}>
+            <button type="button" className="inline-flex h-11 items-center lg:h-9 gap-1 px-2 text-xs" disabled={files.length === 0} onClick={() => void (side === "pc" ? sendToPhone(files) : pullToPc(files))}>
               {side === "pc" ? <Send className="size-4" aria-hidden /> : <Download className="size-4" aria-hidden />}
-              {side === "pc" ? "Send to phone" : "Save to PC"}
+              <span className="lg:hidden">{side === "pc" ? "Send" : "Save"}</span>
+              <span className="max-lg:hidden">{side === "pc" ? "Send to phone" : "Save to PC"}</span>
             </button>
             {side === "pc" && (
-              <button type="button" className="inline-flex h-9 items-center gap-1 px-2 text-xs" disabled={files.length === 0} onClick={() => files.forEach((f) => void devicesClient.fetchHostFile(f.path).then((b) => saveBlob(b, f.name)))}>
-                <Download className="size-4" aria-hidden /> Download
+              <button type="button" className="inline-flex h-11 items-center lg:h-9 gap-1 px-2 text-xs" disabled={files.length === 0} onClick={() => files.forEach((f) => void devicesClient.fetchHostFile(f.path).then((b) => saveBlob(b, f.name)))}>
+                <Download className="size-4" aria-hidden /> <span className="max-lg:hidden">Download</span>
               </button>
             )}
-            <button type="button" className="inline-flex h-9 items-center gap-1 px-2 text-xs text-[var(--pc-warn)]" onClick={() => setDialog({ kind: "delete", side, items: chosen })}>
-              <Trash2 className="size-4" aria-hidden /> Delete
+            <button type="button" className="inline-flex h-11 items-center lg:h-9 gap-1 px-2 text-xs text-[var(--pc-warn)]" onClick={() => setDialog({ kind: "delete", side, items: chosen })}>
+              <Trash2 className="size-4" aria-hidden /> <span className="max-lg:sr-only">Delete</span>
             </button>
-            <button type="button" aria-label="Clear selection" className="grid size-9 place-items-center" onClick={() => setSelected((s) => ({ ...s, [side]: new Set() }))}>
+            <button type="button" aria-label="Clear selection" className="grid size-11 place-items-center lg:size-9" onClick={() => setSelected((s) => ({ ...s, [side]: new Set() }))}>
               <X className="size-4" aria-hidden />
             </button>
           </div>
         ) : (
           <div className="mb-2 flex min-w-0 items-center gap-1">
-            <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg border border-[var(--pc-line)] px-2 text-sm">
+            <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg border lg:h-9 border-[var(--pc-line)] px-2 text-sm">
               <Search className="size-4 shrink-0 text-[var(--pc-muted)]" aria-hidden />
               <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter" aria-label="Filter files" className="min-w-0 flex-1 bg-transparent outline-none" />
             </label>
-            <select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="h-9 rounded-lg border border-[var(--pc-line)] bg-transparent px-1 text-xs">
+            <select aria-label="Sort by" value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="h-9 rounded-lg border border-[var(--pc-line)] bg-transparent px-1 text-xs max-lg:hidden">
               <option value="name">Name</option>
               <option value="date">Newest</option>
               <option value="size">Largest</option>
             </select>
-            <button type="button" aria-label="New folder" className="grid size-9 shrink-0 place-items-center rounded-lg" onClick={() => setDialog({ kind: "folder", side })}>
+            <button type="button" aria-pressed={selectMode} aria-label="Select files" className={cn("grid size-11 shrink-0 place-items-center rounded-lg lg:hidden", selectMode && "pc-toggle")} data-pressed={selectMode ? "true" : undefined} onClick={() => setSelectMode((v) => !v)}>
+              <CheckSquare className="size-5" aria-hidden />
+            </button>
+            <button type="button" aria-label="New folder" className="grid size-11 shrink-0 place-items-center rounded-lg lg:size-9" onClick={() => setDialog({ kind: "folder", side })}>
               <FolderPlus className="size-4" aria-hidden />
             </button>
-            <label className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-lg" title="Upload">
+            <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg lg:size-9" title="Upload">
               <Upload className="size-4" aria-hidden />
               <span className="sr-only">Upload files</span>
               <input
@@ -391,7 +398,7 @@ export function FilesPanel() {
         {side === "phone" && !phone ? (
           <p className="px-2 py-8 text-center text-sm text-[var(--pc-muted)]">No phone selected.</p>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <div className="overflow-x-hidden lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
             {paths[side] && paths[side] !== "/sdcard" && paths[side] !== "/" && (
               <button type="button" className="mb-1 flex h-10 w-full items-center gap-2 rounded-lg px-2 text-sm text-[var(--pc-muted)]" onClick={() => setPaths((p) => ({ ...p, [side]: parentPath(p[side]) || (side === "phone" ? "/sdcard" : "") }))}>
                 ← Up one folder
@@ -401,7 +408,7 @@ export function FilesPanel() {
               items={list}
               cacheKey={side === "pc" ? "pc" : `phone:${phoneId}`}
               selected={sel}
-              selecting={sel.size > 0}
+              selecting={sel.size > 0 || selectMode}
               onToggle={(item, shift) => toggle(side, item, shift)}
               onOpen={(item) => open(side, item)}
               onMenu={(item, x, y) => setMenu({ side, item, x, y })}
@@ -421,16 +428,19 @@ export function FilesPanel() {
   const running = transfers.filter((t) => t.state === "running").length;
 
   return (
-    <PanelFrame title="Files" panel="files" clean>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="Location" className="flex rounded-lg border border-[var(--pc-line)] p-0.5 lg:hidden">
+    <PanelFrame title="Files" panel="files" clean titleClassName="max-lg:hidden">
+      <div className="flex min-w-0 items-center gap-2">
+        <div role="tablist" aria-label="Location" className="flex min-w-0 rounded-lg border border-[var(--pc-line)] p-0.5 lg:hidden">
           {(["pc", "phone"] as Side[]).map((side) => (
-            <button key={side} type="button" role="tab" aria-selected={tab === side} className={cn("h-9 px-4 text-sm", tab === side && "pc-toggle")} data-pressed={tab === side ? "true" : undefined} onClick={() => setTab(side)}>
-              {side === "pc" ? "This PC" : "Phone"}
+            <button key={side} type="button" role="tab" aria-selected={tab === side} className={cn("h-11 max-w-36 truncate px-4 text-sm", tab === side && "pc-toggle")} data-pressed={tab === side ? "true" : undefined} onClick={() => { setTab(side); setSelectMode(false); }}>
+              {side === "pc" ? "This PC" : phone?.name ?? "Phone"}
             </button>
           ))}
         </div>
-        <label className="ml-auto flex items-center gap-2 text-xs text-[var(--pc-muted)]">
+        <button type="button" aria-label="Options" className="ml-auto grid size-11 shrink-0 place-items-center rounded-lg lg:hidden" onClick={() => setOptions(true)}>
+          <MoreHorizontal className="size-5" aria-hidden />
+        </button>
+        <label className="ml-auto flex items-center gap-2 text-xs text-[var(--pc-muted)] max-lg:hidden">
           If a file exists
           <select value={conflict} onChange={(e) => setConflict(e.target.value as Conflict)} className="h-9 rounded-lg border border-[var(--pc-line)] bg-transparent px-1 text-xs text-[var(--pc-ink)]">
             <option value="rename">Keep both</option>
@@ -439,9 +449,9 @@ export function FilesPanel() {
           </select>
         </label>
       </div>
-      <div className="grid min-h-0 min-w-0 flex-1 gap-4 lg:grid-cols-2">{(["pc", "phone"] as Side[]).map(renderPane)}</div>
+      <div className="grid min-w-0 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-2">{(["pc", "phone"] as Side[]).map(renderPane)}</div>
       {desk.devices.length > 1 && (
-        <details className="rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-3">
+        <details className="rounded-xl border max-lg:hidden border-[var(--pc-line)] bg-[var(--pc-panel)] p-3">
           <summary className="cursor-pointer text-sm">Send to: {picked(desk.devices, checked).length} phone(s)</summary>
           <div className="mt-2">
             <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
@@ -475,6 +485,30 @@ export function FilesPanel() {
             ))}
           </ul>
         </section>
+      )}
+      <div className="h-20 shrink-0 lg:hidden" aria-hidden />
+      {options && (
+        <BottomSheet title="Files options" onClose={() => setOptions(false)}>
+          <div className="flex flex-col gap-4 p-4 text-sm">
+            <label className="flex items-center justify-between gap-3">
+              If a file exists
+              <select value={conflict} onChange={(e) => setConflict(e.target.value as Conflict)} className="h-11 rounded-lg border border-[var(--pc-line)] bg-transparent px-2">
+                <option value="rename">Keep both</option>
+                <option value="overwrite">Replace</option>
+                <option value="skip">Skip</option>
+              </select>
+            </label>
+            <label className="flex items-center justify-between gap-3">
+              Sort by
+              <select value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="h-11 rounded-lg border border-[var(--pc-line)] bg-transparent px-2">
+                <option value="name">Name</option>
+                <option value="date">Newest</option>
+                <option value="size">Largest</option>
+              </select>
+            </label>
+            {desk.devices.length > 1 && <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />}
+          </div>
+        </BottomSheet>
       )}
       {menu && <RowMenu menu={menu} phoneOnline={!!phone} onClose={() => setMenu(null)} onPick={(action) => {
         const { side, item } = menu;
