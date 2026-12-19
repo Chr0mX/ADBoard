@@ -378,7 +378,7 @@ pub async fn run_adb_op(
         }
         "filesDetail" => {
             let path = device_path(arg.unwrap_or("/sdcard"))?;
-            let command = format!("ls -lAp --time-style=+%s {}", sh_quote(path));
+            let command = format!("ls -lAp {}", sh_quote(path));
             let out = adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
             Ok(parse_ls_detail(&out))
         }
@@ -698,33 +698,52 @@ pub async fn adb_push(
     })
 }
 
-/// One row of `ls -lAp --time-style=+%s` (toybox/busybox): `name\tdir\tsize\tmtime`.
+/// Days since 1970-01-01 for a civil date (proleptic Gregorian).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// `2026-09-28` + `14:08` (the phone's clock, read as UTC) -> seconds; 0 if unreadable.
+fn listing_time(date: &str, time: &str) -> i64 {
+    let d: Vec<i64> = date.split('-').filter_map(|v| v.parse().ok()).collect();
+    let t: Vec<i64> = time.split(':').filter_map(|v| v.parse().ok()).collect();
+    if d.len() != 3 || t.len() < 2 {
+        return 0;
+    }
+    days_from_civil(d[0], d[1], d[2]) * 86400 + t[0] * 3600 + t[1] * 60 + t.get(2).copied().unwrap_or(0)
+}
+
+/// Rows of plain `ls -lAp` (Android toybox/toolbox) as `name\tdir\tsize\tmtime`.
+/// Handles `perms links owner group size YYYY-MM-DD HH:MM name` and the same
+/// with a single epoch field instead of date and time.
 pub fn parse_ls_detail(output: &str) -> String {
     let mut rows = Vec::new();
     for line in output.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
-        // perms links owner group size mtime name...
-        if parts.len() < 7 || parts[0].len() < 10 || line.starts_with("total") {
+        if line.starts_with("total") || parts.len() < 7 || parts[0].len() < 10 {
             continue;
         }
-        // The name is everything after the sixth whitespace-separated field.
+        let (mtime, skip) = if parts[5].contains('-') && parts[6].contains(':') {
+            (listing_time(parts[5], parts[6]), 7)
+        } else {
+            (parts[5].parse().unwrap_or(0), 6)
+        };
         let mut rest = line.trim_start();
-        for _ in 0..6 {
+        for _ in 0..skip {
             rest = rest.trim_start_matches(|c: char| !c.is_whitespace()).trim_start();
         }
-        let name = rest;
-        let name = name.split(" -> ").next().unwrap_or(name);
+        let name = rest.split(" -> ").next().unwrap_or(rest);
         let dir = parts[0].starts_with('d') || name.ends_with('/');
         let name = name.trim_end_matches('/');
         if name.is_empty() {
             continue;
         }
-        rows.push(format!(
-            "{name}\t{}\t{}\t{}",
-            u8::from(dir),
-            parts[4],
-            parts[5]
-        ));
+        rows.push(format!("{name}\t{}\t{}\t{mtime}", u8::from(dir), parts[4]));
     }
     rows.join("\n")
 }
@@ -952,6 +971,11 @@ mod tests {
     #[test]
     fn ls_detail_rows_have_name_kind_size_time() {
         let out = "total 8\ndrwxrwx--x 2 u0_a1 media_rw 4096 1790000000 My Photos/\n-rw-rw---- 1 u0_a1 media_rw 482113 1790000100 IMG 1.jpg\nlrwxrwxrwx 1 root root 4 1790000100 link -> /x\n";
+        let toybox = "-rw-rw---- 1 u0_a1 media_rw 482113 2026-09-28 14:08 My Photo.jpg\ndrwxrwx--x 2 u0_a1 media_rw 4096 2026-09-28 14:08 DCIM/";
+        assert_eq!(
+            super::parse_ls_detail(toybox),
+            "My Photo.jpg\t0\t482113\t1790604480\nDCIM\t1\t4096\t1790604480"
+        );
         assert_eq!(
             super::parse_ls_detail(out),
             "My Photos\t1\t4096\t1790000000\nIMG 1.jpg\t0\t482113\t1790000100\nlink\t0\t4\t1790000100"
