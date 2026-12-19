@@ -378,7 +378,10 @@ pub async fn run_adb_op(
         }
         "filesDetail" => {
             let path = device_path(arg.unwrap_or("/sdcard"))?;
-            let command = format!("ls -lAp {}", sh_quote(path));
+            // A trailing slash makes `ls -l` open symlinked roots such as /sdcard
+            // instead of listing the link itself.
+            let dir = if path.ends_with('/') { path.to_string() } else { format!("{path}/") };
+            let command = format!("ls -lAp {}", sh_quote(&dir));
             let out = adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
             Ok(parse_ls_detail(&out))
         }
