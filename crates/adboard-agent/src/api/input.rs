@@ -184,7 +184,15 @@ pub(super) async fn device_push(
         return Err((StatusCode::BAD_REQUEST, "invalid filename".into()));
     }
     state
-        .push_file(&targets, &filename, &dest, &body)
+        .push_file(
+            &targets,
+            &filename,
+            &dest,
+            &body,
+            crate::device_ops::Conflict::parse(
+                &header_value(&headers, "x-adboard-conflict").unwrap_or_default(),
+            ),
+        )
         .await
         .map(Json)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))

@@ -1350,3 +1350,25 @@ async fn ios_devices_list_and_actions() {
     let android = app.clone().oneshot(json_request("POST", "/api/ios/devices/s24/home", &token, serde_json::Value::Null)).await.unwrap();
     assert_eq!(android.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn browser_preflight_allows_the_file_conflict_header() {
+    let state = AppState::new(Role::Controller, "cors-test".into(), "cors-test".into(), 0, None);
+    let app = router_with_auth(state, WebAuth::new(None, false));
+    let request = Request::builder()
+        .method("OPTIONS")
+        .uri("/api/device/push")
+        .header("origin", "http://127.0.0.1:3847")
+        .header("access-control-request-method", "POST")
+        .header("access-control-request-headers", "x-adboard-conflict,x-adboard-dest")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    let allowed = response
+        .headers()
+        .get("access-control-allow-headers")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    assert!(allowed.contains("x-adboard-conflict"), "{allowed}");
+}

@@ -194,6 +194,10 @@ impl AppState {
                         if arg.map(str::trim) == Some("user") { user.to_string() } else { format!("{system}\n{user}") }
                     },
                 ),
+                "filesDetail" => op_ok(
+                    device,
+                    "Download\t1\t0\t1790000000\nDCIM\t1\t0\t1790000000\nPictures\t1\t0\t1790000000\nMovies\t1\t0\t1790000000\nScreenshot_2026-09-28-14-08-00-very-long-camera-roll-name.png\t0\t482113\t1790000100\nholiday.mp4\t0\t73400320\t1790000200\nnotes.txt\t0\t1280\t1790000300".into(),
+                ),
                 "files" => op_ok(
                     device,
                     "Download/\nDCIM/\nPictures/\nMovies/\nAndroid/\nScreenshot_2026-09-28-14-08-00-very-long-camera-roll-name.png\n".into(),

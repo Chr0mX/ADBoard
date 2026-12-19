@@ -151,6 +151,7 @@ impl AppState {
         filename: &str,
         dest: &str,
         bytes: &[u8],
+        conflict: crate::device_ops::Conflict,
     ) -> Result<DeviceCommandResponse, String> {
         let devices = self.resolve_targets(target_ids).await?;
         if devices.is_empty() {
@@ -185,7 +186,7 @@ impl AppState {
             devices.clone(),
             fanout::TRANSFER_LIMIT,
             |device| async move {
-                match crate::device_ops::adb_push(adb_ref, &device.serial, local_ref, dest_ref)
+                match crate::device_ops::adb_push(adb_ref, &device.serial, local_ref, dest_ref, conflict)
                     .await
                 {
                     Ok(output) => op_ok(&device, output),

@@ -376,6 +376,12 @@ pub async fn run_adb_op(
             let command = format!("ls -1p {}", sh_quote(path));
             adb_text(adb, &adb_args(serial, &["shell", &command])).await
         }
+        "filesDetail" => {
+            let path = device_path(arg.unwrap_or("/sdcard"))?;
+            let command = format!("ls -lAp --time-style=+%s {}", sh_quote(path));
+            let out = adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
+            Ok(parse_ls_detail(&out))
+        }
         "mkdir" => {
             let path = device_path(arg.unwrap_or(""))?;
             let command = format!("mkdir -p {}", sh_quote(path));
@@ -389,6 +395,7 @@ pub async fn run_adb_op(
             }
             let command = format!("rm -rf {}", sh_quote(path));
             adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
+            let _ = media_scan(adb, serial, path).await; // drops stale Gallery rows
             Ok(format!("deleted {path}"))
         }
         "rename" => {
@@ -396,6 +403,8 @@ pub async fn run_adb_op(
             let to = device_path(arg2.unwrap_or(""))?;
             let command = format!("mv {} {}", sh_quote(from), sh_quote(to));
             adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
+            let _ = media_scan(adb, serial, from).await;
+            let _ = media_scan(adb, serial, to).await;
             Ok(format!("renamed to {to}"))
         }
         "text" => {
@@ -565,11 +574,159 @@ async fn start_record(
     ))
 }
 
-pub async fn adb_push(adb: &Path, serial: &str, local: &Path, dest: &str) -> Result<String, String> {
+/// What to do when the destination file already exists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Conflict {
+    Overwrite,
+    #[default]
+    Rename,
+    Skip,
+}
+
+impl Conflict {
+    pub fn parse(value: &str) -> Self {
+        match value.trim() {
+            "overwrite" => Self::Overwrite,
+            "skip" => Self::Skip,
+            _ => Self::Rename,
+        }
+    }
+}
+
+/// `name.ext` -> `name (n).ext` (a leading dot is not an extension).
+pub fn numbered_name(name: &str, n: u32) -> String {
+    match name.rfind('.') {
+        Some(i) if i > 0 => format!("{} ({n}){}", &name[..i], &name[i..]),
+        _ => format!("{name} ({n})"),
+    }
+}
+
+async fn device_exists(adb: &Path, serial: &str, path: &str) -> bool {
+    let command = format!("test -e {} && echo yes", sh_quote(path));
+    adb_text(adb, &adb_args(serial, &["shell", &command]))
+        .await
+        .map(|out| out.trim() == "yes")
+        .unwrap_or(false)
+}
+
+/// Ask Android's MediaStore to index (or drop) `path`, so Gallery sees it.
+/// Returns what happened; callers treat a failure as a warning, never an error.
+pub async fn media_scan(adb: &Path, serial: &str, path: &str) -> Result<&'static str, String> {
+    let quoted = sh_quote(path);
+    // Android 10+ (including Samsung One UI): MediaProvider scan_file.
+    let first = format!(
+        "content call --uri content://media/external_primary --method scan_file --arg {quoted}"
+    );
+    if let Ok(out) = adb_text(adb, &adb_args(serial, &["shell", &first])).await {
+        if !out.contains("Exception") && !out.contains("Error") {
+            return Ok("indexed");
+        }
+    }
+    // Older Android: the media scanner broadcast.
+    let second = format!(
+        "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d {}",
+        sh_quote(&format!("file://{path}"))
+    );
+    adb_text(adb, &adb_args(serial, &["shell", &second]))
+        .await
+        .map(|_| "indexed")
+}
+
+/// Push `local` to `dest` through a temporary name, then move it into place and
+/// index it. Returns a human message ending in the final path.
+pub async fn adb_push(
+    adb: &Path,
+    serial: &str,
+    local: &Path,
+    dest: &str,
+    conflict: Conflict,
+) -> Result<String, String> {
     let dest = device_path(dest)?;
     let local = local.to_string_lossy().to_string();
-    adb_text(adb, &adb_args(serial, &["push", &local, dest])).await?;
-    Ok(dest.into())
+    let mut target = dest.to_string();
+    if device_exists(adb, serial, &target).await {
+        match conflict {
+            Conflict::Skip => return Ok(format!("skipped, {target} already exists")),
+            Conflict::Overwrite => {}
+            Conflict::Rename => {
+                let (dir, name) = target.rsplit_once('/').unwrap_or(("", &target));
+                let mut n = 1;
+                loop {
+                    let candidate = format!("{dir}/{}", numbered_name(name, n));
+                    if !device_exists(adb, serial, &candidate).await {
+                        target = candidate;
+                        break;
+                    }
+                    n += 1;
+                    if n > 999 {
+                        return Err("too many files with this name".into());
+                    }
+                }
+            }
+        }
+    }
+    let part = format!("{target}.adboard-part");
+    if let Some((dir, _)) = target.rsplit_once('/') {
+        if !dir.is_empty() {
+            let _ = adb_text(
+                adb,
+                &adb_args(serial, &["shell", &format!("mkdir -p {}", sh_quote(dir))]),
+            )
+            .await;
+        }
+    }
+    if let Err(error) = adb_text(adb, &adb_args(serial, &["push", &local, &part])).await {
+        let _ = adb_text(
+            adb,
+            &adb_args(serial, &["shell", &format!("rm -f {}", sh_quote(&part))]),
+        )
+        .await;
+        return Err(format!("transfer failed: {error}"));
+    }
+    let finish = format!("mv -f {} {}", sh_quote(&part), sh_quote(&target));
+    if let Err(error) = adb_text(adb, &adb_args(serial, &["shell", &finish])).await {
+        let _ = adb_text(
+            adb,
+            &adb_args(serial, &["shell", &format!("rm -f {}", sh_quote(&part))]),
+        )
+        .await;
+        return Err(format!("could not finish the transfer: {error}"));
+    }
+    Ok(match media_scan(adb, serial, &target).await {
+        Ok(_) => format!("{target} (indexed for Gallery)"),
+        Err(error) => format!("{target} (saved; Gallery index skipped: {error})"),
+    })
+}
+
+/// One row of `ls -lAp --time-style=+%s` (toybox/busybox): `name\tdir\tsize\tmtime`.
+pub fn parse_ls_detail(output: &str) -> String {
+    let mut rows = Vec::new();
+    for line in output.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        // perms links owner group size mtime name...
+        if parts.len() < 7 || parts[0].len() < 10 || line.starts_with("total") {
+            continue;
+        }
+        // The name is everything after the sixth whitespace-separated field.
+        let mut rest = line.trim_start();
+        for _ in 0..6 {
+            rest = rest.trim_start_matches(|c: char| !c.is_whitespace()).trim_start();
+        }
+        let name = rest;
+        let name = name.split(" -> ").next().unwrap_or(name);
+        let dir = parts[0].starts_with('d') || name.ends_with('/');
+        let name = name.trim_end_matches('/');
+        if name.is_empty() {
+            continue;
+        }
+        rows.push(format!(
+            "{name}\t{}\t{}\t{}",
+            u8::from(dir),
+            parts[4],
+            parts[5]
+        ));
+    }
+    rows.join("\n")
 }
 
 pub async fn adb_pull(adb: &Path, serial: &str, remote: &str, local: &Path) -> Result<(), String> {
@@ -776,6 +933,30 @@ async fn launch_app(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn numbered_names_keep_the_extension() {
+        assert_eq!(super::numbered_name("a.jpg", 1), "a (1).jpg");
+        assert_eq!(super::numbered_name("a.tar.gz", 2), "a.tar (2).gz");
+        assert_eq!(super::numbered_name(".hidden", 1), ".hidden (1)");
+        assert_eq!(super::numbered_name("README", 3), "README (3)");
+    }
+
+    #[test]
+    fn conflict_policy_parses_with_rename_default() {
+        use super::Conflict;
+        assert_eq!(Conflict::parse("overwrite"), Conflict::Overwrite);
+        assert_eq!(Conflict::parse("skip"), Conflict::Skip);
+        assert_eq!(Conflict::parse(""), Conflict::Rename);
+    }
+
+    #[test]
+    fn ls_detail_rows_have_name_kind_size_time() {
+        let out = "total 8\ndrwxrwx--x 2 u0_a1 media_rw 4096 1790000000 My Photos/\n-rw-rw---- 1 u0_a1 media_rw 482113 1790000100 IMG 1.jpg\nlrwxrwxrwx 1 root root 4 1790000100 link -> /x\n";
+        assert_eq!(
+            super::parse_ls_detail(out),
+            "My Photos\t1\t4096\t1790000000\nIMG 1.jpg\t0\t482113\t1790000100\nlink\t0\t4\t1790000100"
+        );
+    }
     #[test]
     fn media_volume_and_mute_args() {
         let raw = "[V] will get volume\n[V] Connecting to AudioService\n[V] volume is 7 in range [0..15]\n";

@@ -89,7 +89,12 @@ export interface DevicesClient {
   deleteHostFile(path: string): Promise<void>;
   /** Download a host file with the API token in a header (never in the URL). */
   fetchHostFile(path: string): Promise<Blob>;
-  pushToDevices(targets: Device[], file: File, dest: string): Promise<DeviceCommandResponse>;
+  pushToDevices(
+    targets: Device[],
+    file: File,
+    dest: string,
+    conflict?: "overwrite" | "rename" | "skip",
+  ): Promise<DeviceCommandResponse>;
   pullFromDevice(deviceId: string, path: string): Promise<Blob>;
   hostFileOp(
     op: "mkdir" | "rename" | "move" | "copy",
@@ -593,7 +598,7 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
       return res.blob();
     },
 
-    async pushToDevices(targets, file, dest) {
+    async pushToDevices(targets, file, dest, conflict) {
       const upload = await stageUpload(base, file);
       const res = await agentFetch(`${base}/api/device/push`, {
         method: "POST",
@@ -601,6 +606,7 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
           "X-Adboard-Targets": targets.map((t) => t.id).join(","),
           "X-Adboard-Filename": file.name,
           "X-Adboard-Dest": dest,
+          ...(conflict ? { "X-Adboard-Conflict": conflict } : {}),
           ...upload.headers,
         },
         body: upload.body,
