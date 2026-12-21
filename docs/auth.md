@@ -201,6 +201,17 @@ curl -si -b jar -H 'Range: bytes=10-19' 'http://HOST:3848/api/host/files/raw?pat
 
 The same checks run as tests in `crates/adboard-agent/src/api/auth_tests.rs` (`cargo test -p adboard-agent auth_tests`), including a full passkey registration and sign-in with a software authenticator.
 
+## Checking users and access by hand
+
+Run these once after upgrading; each takes a minute. You need a Global Admin, and three test accounts you can sign in to in separate browsers or private windows: one with **View Only** on a phone, one with **Control**, one that is **Full Admin of one phone**. (Create them on **Users → Add user**, then **Phone access**.)
+
+1. **View Only.** Sign in as the View Only person and open that phone: the picture plays smoothly and stays smooth for a few minutes, and a small "View only" label shows on it. Touch, drag, type, press Back/Home/Recent/Power and use Shot, Rec, APK, and the phone menu: nothing reaches the phone, and the controls are greyed. In the browser's network tab no `/api/input/*` request is sent; if you send one by hand (`curl -H "x-adboard-token: <their token>" -X POST …/api/input/tap -d '{"targetIds":["<id>"],…}'`) the answer is `403` with `"have":"view"`. Recorded videos and files are not part of a Standard User's access, so seeking in a file is a Global Admin check: open a recording in **Files** as a Global Admin and drag the slider (the file route answers `206` with the right `Content-Range`).
+2. **Hidden phones.** As the Control person, the phone they have no access to is absent from the phone list, the count in the top bar, the group filter and the Manage targets. Open `/api/sessions/<its id>` and `/ws/devices/<its serial>/video` directly: both answer `404 No such phone`, exactly as for an id that never existed.
+3. **Groups and overrides.** Put two phones in a group and give a person View Only on the group: both appear, read-only. Give the same person Control on one phone: that phone becomes controllable, the other stays View Only. Give them No Access on the other phone: it disappears although the group still includes it. In **Users → Phone access** each row says where its level came from.
+4. **Taking access away while someone is connected.** With the View Only person watching, lower them to No Access, or disable them: the picture stops and the phone leaves their list within a second, and a disabled person is on the sign-in page within a few seconds. A person lowered from Control to View Only sees the label appear without reloading.
+5. **Phone and group Full Admins are not Global Admins.** The Full Admin of one phone can open that phone's **Details and access** (rename, notes, groups, who may use it), Manage and Apps for that phone, but there is no **Users**, **Settings**, **Hosts**, **Storage** or **Events**, and `GET /api/users`, `POST /api/users` and `GET /api/auth/log` answer `403`.
+6. **Nothing else changed.** Passkey sign-in still works (with several accounts you type the username first); the sign-in log shows real client addresses behind your proxy; the direct visit from the ADBoard computer still needs no sign-in and a proxied request is still asked to sign in; the theme looks the same in light and dark; live video starts as fast and plays as smoothly for a Global Admin as before.
+
 ## Not covered
 
 - Passkeys were exercised with Chromium's virtual authenticator and a software authenticator, not with a phone, Windows Hello, Touch ID or a hardware key.
