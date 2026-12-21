@@ -1144,13 +1144,6 @@ pub(super) fn http_to_ws_device_url(http_base: &str, serial: &str, channel: &str
     format!("{ws}/ws/devices/{serial}/{channel}")
 }
 
-pub(super) async fn send_event(
-    sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
-    event: &ServerEvent,
-) -> Result<(), ()> {
-    send_json(sender, event).await
-}
-
 pub(super) async fn send_json<T: serde::Serialize>(
     sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
     value: &T,

@@ -238,6 +238,7 @@ struct LegacyAccount {
 }
 
 impl UserStore {
+    #[cfg(test)]
     pub fn memory() -> Self {
         Self { file: None, users: RwLock::new(Vec::new()) }
     }
@@ -276,6 +277,7 @@ impl UserStore {
         store
     }
 
+    #[cfg(test)]
     pub fn path(&self) -> Option<&Path> {
         self.file.as_deref()
     }
@@ -320,6 +322,7 @@ impl UserStore {
             .cloned()
     }
 
+    #[cfg(test)]
     pub fn active_admin_count(&self) -> usize {
         self.users.read().unwrap_or_else(|e| e.into_inner()).iter().filter(|u| u.is_global_admin() && u.is_active()).count()
     }

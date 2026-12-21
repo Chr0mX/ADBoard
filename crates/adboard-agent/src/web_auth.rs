@@ -24,9 +24,10 @@ use crate::passkeys::PasskeyStore;
 use crate::principal::{Principal, UserRef};
 use crate::proxy::ProxyConfig;
 use crate::rate_limit::RateLimiter;
-use crate::users::{self, NewUser, Role, Status, User, UserPatch, UserStore};
+use crate::users::{self, User, UserPatch, UserStore};
+#[cfg(test)]
+use crate::users::{NewUser, Role, Status};
 
-pub use crate::users::MIN_PASSWORD_LEN;
 
 pub const SESSION_COOKIE: &str = "adboard_session";
 pub const DEFAULT_USERNAME: &str = "admin";
@@ -70,7 +71,7 @@ struct TokenRec {
 pub enum Login {
     Ok(User),
     Wrong,
-    Disabled(User),
+    Disabled,
 }
 
 pub struct WebAuth {
@@ -300,7 +301,7 @@ impl WebAuth {
         if user.password.is_legacy() {
             self.users.upgrade_hash(&user.id, password);
         }
-        if user.is_active() { Login::Ok(user) } else { Login::Disabled(user) }
+        if user.is_active() { Login::Ok(user) } else { Login::Disabled }
     }
 
     /// Check a user name and password off the async workers: hashing takes tens of milliseconds and would otherwise
@@ -497,11 +498,6 @@ impl WebAuth {
         }
     }
 
-    /// The principal of a cookie session or a direct local visit (what the media routes use instead of a token).
-    pub fn principal_of_session(&self, session: &SessionView) -> Option<Principal> {
-        self.user_ref(&session.user_id).map(Principal::User)
-    }
-
     // ---- access changes ----
 
     /// Tell live sockets that somebody's access may have changed.
@@ -519,7 +515,8 @@ impl WebAuth {
         self.bump_access();
     }
 
-    /// Create a Global Admin / Standard account (used by the admin API and tests).
+    /// Create a Global Admin / Standard account (tests; the admin API goes through the store).
+    #[cfg(test)]
     pub fn create_user(&self, new: NewUser) -> Result<(User, Option<String>), String> {
         self.users.create(new)
     }
@@ -529,14 +526,6 @@ impl WebAuth {
         self.passkeys.remove_user(user_id);
         self.access.forget_user(user_id);
         self.revoke_user(user_id);
-    }
-
-    pub fn is_status_active(status: Status) -> bool {
-        status == Status::Active
-    }
-
-    pub fn is_admin_role(role: Role) -> bool {
-        role == Role::GlobalAdmin
     }
 }
 
@@ -679,7 +668,7 @@ mod tests {
         let (user, _) = auth.create_user(standard("sleepy")).unwrap();
         assert!(matches!(auth.check("sleepy", "a good password"), Login::Ok(_)));
         auth.users().update(&user.id, UserPatch { status: Some(Status::Disabled), ..UserPatch::default() }).unwrap();
-        assert!(matches!(auth.check("sleepy", "a good password"), Login::Disabled(_)));
+        assert!(matches!(auth.check("sleepy", "a good password"), Login::Disabled));
         assert!(matches!(auth.check("sleepy", "wrong"), Login::Wrong), "a wrong guess learns nothing about the status");
         assert!(matches!(auth.check("nobody", "a good password"), Login::Wrong));
     }

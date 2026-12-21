@@ -5,6 +5,7 @@ mod virtual_display;
 mod wireless;
 mod macros;
 mod account;
+mod admin;
 mod auth;
 mod guard;
 mod live;
@@ -186,7 +187,38 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
             axum::routing::patch(passkey_rename).delete(passkey_remove),
         )
         .route("/api/account/sessions/revoke-others", post(revoke_other_sessions))
+        .route("/api/login/setup", post(login_setup))
         .route("/api/auth/log", get(auth_log_list))
+        .route("/api/users", get(admin::users_list).post(admin::user_create))
+        .route("/api/users/directory", get(admin::users_directory))
+        .route(
+            "/api/users/{id}",
+            axum::routing::patch(admin::user_update).delete(admin::user_delete),
+        )
+        .route("/api/users/{id}/password", post(admin::user_reset_password))
+        .route("/api/users/{id}/setup-link", post(admin::user_setup_link))
+        .route("/api/users/{id}/passkeys", get(admin::user_passkeys))
+        .route(
+            "/api/users/{id}/passkeys/{passkey}",
+            axum::routing::delete(admin::user_passkey_revoke),
+        )
+        .route("/api/users/{id}/access", get(admin::user_access))
+        .route("/api/groups", get(admin::groups_list).post(admin::group_create))
+        .route(
+            "/api/groups/{id}",
+            axum::routing::patch(admin::group_update).delete(admin::group_delete),
+        )
+        .route("/api/groups/{id}/members", axum::routing::put(admin::group_members))
+        .route(
+            "/api/groups/{id}/access",
+            get(admin::group_access).put(admin::group_grant),
+        )
+        .route(
+            "/api/phones/{id}/access",
+            get(admin::phone_access).put(admin::phone_grant),
+        )
+        .route("/api/phones/{id}/meta", axum::routing::put(admin::phone_meta))
+        .route("/api/phones/{id}/groups", axum::routing::put(admin::phone_groups))
         .route("/api/auth/settings", get(access_settings_get).put(access_settings_put))
         .route("/api/devices", get(list_devices))
         .route(

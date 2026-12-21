@@ -92,7 +92,13 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
         ["", "api", "store", "macros"] => if get { AnyUser } else { Admin },
         ["", "api", "store", ..] => Admin,
 
-        ["", "api", "users", ..] | ["", "api", "groups", ..] | ["", "api", "phones", ..] | ["", "api", "access", ..] => SelfAuthorizing,
+        // Account management is the Global Admin's alone. Refusing here, before a body is read, means a Standard User
+        // always gets the same clean 403 (and the denial is logged) whatever they send.
+        ["", "api", "users", "directory"] => SelfAuthorizing,
+        ["", "api", "users", ..] => Admin,
+        ["", "api", "groups"] if !get => Admin,
+        ["", "api", "groups", _] if method == Method::DELETE => Admin,
+        ["", "api", "groups", ..] | ["", "api", "phones", ..] | ["", "api", "access", ..] => SelfAuthorizing,
         _ => Unclassified,
     }
 }
@@ -129,7 +135,7 @@ pub(crate) struct Ctx {
     pub auth: Arc<WebAuth>,
     pub principal: Principal,
     pub client: crate::proxy::ClientInfo,
-    agent: Option<HeaderValue>,
+    pub(super) agent: Option<HeaderValue>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Ctx {
@@ -210,17 +216,6 @@ impl Ctx {
 
     pub async fn phone(&self, state: &AppState, key: &str, need: Level, action: &str) -> Result<(), Response> {
         self.phones(state, std::slice::from_ref(&key.to_string()), need, action).await
-    }
-
-    /// The level this user has on a phone right now (`None` if the phone is unknown).
-    pub async fn level_of(&self, state: &AppState, key: &str) -> Level {
-        if self.is_admin() {
-            return Level::Admin;
-        }
-        match state.phone_id(key).await {
-            Some(id) => self.snapshot().level(&self.principal, &id),
-            None => Level::None,
-        }
     }
 }
 

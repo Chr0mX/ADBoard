@@ -283,6 +283,7 @@ pub struct AccessStore {
 }
 
 impl AccessStore {
+    #[cfg(test)]
     pub fn memory() -> Self {
         Self { file: None, data: Mutex::new(AccessData::default()), snapshot: RwLock::new(Arc::new(Snapshot::default())) }
     }
@@ -328,6 +329,7 @@ impl AccessStore {
         self.data.lock().unwrap_or_else(|e| e.into_inner()).grants.clone()
     }
 
+    #[cfg(test)]
     pub fn phones(&self) -> HashMap<String, PhoneMeta> {
         self.data.lock().unwrap_or_else(|e| e.into_inner()).phones.clone()
     }

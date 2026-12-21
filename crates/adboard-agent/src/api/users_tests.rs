@@ -31,12 +31,18 @@ fn standard(name: &str) -> NewUser {
 }
 
 fn world() -> World {
+    world_with(None)
+}
+
+fn world_with(proxy: Option<crate::proxy::ProxyConfig>) -> World {
     let state = AppState::new(Role::Controller, "users-e2e".into(), "users-e2e".into(), 0, None);
     let server = state.api_token().to_string();
     let log = std::env::temp_dir().join(format!("adboard-users-e2e-{}.jsonl", uuid::Uuid::new_v4().simple()));
-    let auth = Arc::new(
-        WebAuth::new(Some("admin password".into()), false).with_log(AuthLog::with(Some(log.clone()), 1 << 20, 3, Duration::from_secs(600))),
-    );
+    let mut web_auth = WebAuth::new(Some("admin password".into()), false);
+    if let Some(proxy) = proxy {
+        web_auth = web_auth.with_proxy(proxy);
+    }
+    let auth = Arc::new(web_auth.with_log(AuthLog::with(Some(log.clone()), 1 << 20, 3, Duration::from_secs(600))));
     let app = router_with_shared_auth(state.clone(), Arc::clone(&auth));
     World { app, auth, state, server, log }
 }
@@ -564,4 +570,538 @@ async fn existing_no_account_installs_still_work_exactly_as_before() {
     let mut tap = Request::builder().method("POST").uri("/api/input/tap").header(TOKEN_HEADER, &token).header("content-type", "application/json").body(Body::from(TAP().to_string())).unwrap();
     tap.extensions_mut().insert(ConnectInfo(SocketAddr::new("192.168.1.9".parse().unwrap(), 5000)));
     assert!(allowed(app.oneshot(tap).await.unwrap().status()));
+}
+
+// ---- Users, groups and grants: the admin API ----
+
+fn lines_with(w: &World, event: &str, target_contains: &str) -> Vec<serde_json::Value> {
+    w.log_lines(event).into_iter().filter(|l| l["target"].as_str().unwrap_or("").contains(target_contains)).collect()
+}
+
+#[tokio::test]
+async fn only_a_global_admin_manages_users_and_the_log() {
+    let w = world();
+    let (_, alice) = w.user("alice", UserRole::Standard);
+    let (alice2_id, _) = w.user("alice2", UserRole::Standard);
+    w.auth.access.set_grant(&alice2_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    let alice2 = w.auth.token_for(&alice2_id);
+    for token in [&alice, &alice2] {
+        for (method, path) in [
+            ("GET", "/api/users"),
+            ("POST", "/api/users"),
+            ("PATCH", "/api/users/abc"),
+            ("DELETE", "/api/users/abc"),
+            ("POST", "/api/users/abc/password"),
+            ("POST", "/api/users/abc/setup-link"),
+            ("GET", "/api/users/abc/passkeys"),
+            ("DELETE", "/api/users/abc/passkeys/p1"),
+            ("GET", "/api/users/abc/access"),
+            ("POST", "/api/groups"),
+            ("DELETE", "/api/groups/g_x"),
+        ] {
+            let r = w.send(method, path, token, &[], Some(serde_json::json!({}))).await;
+            assert!(r.status() == StatusCode::FORBIDDEN || r.status() == StatusCode::NOT_FOUND && path.contains("g_x"), "{method} {path} -> {}", r.status());
+        }
+        // The full audit log is a Global Admin's alone, however much of a phone she administers.
+        for path in ["/api/auth/log", "/api/auth/settings"] {
+            let r = w.send("GET", path, token, &[], None).await;
+            assert!(r.status() == StatusCode::FORBIDDEN || r.status() == StatusCode::UNAUTHORIZED, "{path} -> {}", r.status());
+        }
+    }
+    // The directory is names only, and only for people who administer something.
+    assert_eq!(w.send("GET", "/api/users/directory", &alice, &[], None).await.status(), StatusCode::FORBIDDEN);
+    let dir = json(w.send("GET", "/api/users/directory", &alice2, &[], None).await).await;
+    assert!(dir["users"].as_array().unwrap().iter().all(|u| u.get("role").is_none() && u.get("lastLogin").is_none() && u.get("notes").is_none()));
+    let names: Vec<&str> = dir["users"].as_array().unwrap().iter().map(|u| u["username"].as_str().unwrap()).collect();
+    assert!(names.contains(&"alice") && !names.contains(&"admin"), "Global Admins are not listed: {names:?}");
+}
+
+#[tokio::test]
+async fn an_admin_creates_edits_resets_disables_and_deletes_users_and_every_step_is_logged() {
+    let w = world();
+    let admin = &w.server;
+    // Create with an initial password that must be changed.
+    let created = w
+        .send("POST", "/api/users", admin, &[("user-agent", "AdminBrowser/2")], Some(serde_json::json!({
+            "username": "Carol", "displayName": "Carol C.", "notes": "night shift", "role": "standard", "password": "first password 1", "mustChangePassword": true
+        })))
+        .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let carol = json(created).await;
+    let id = carol["id"].as_str().unwrap().to_string();
+    assert!(carol.get("setupToken").is_none() && carol["hasPassword"] == true && carol["mustChangePassword"] == true);
+    assert!(!carol.to_string().contains("first password"), "no password material comes back");
+    // A duplicate name (ignoring case) is refused.
+    assert_eq!(w.send("POST", "/api/users", admin, &[], Some(serde_json::json!({ "username": "carol", "password": "another pass 1" }))).await.status(), StatusCode::BAD_REQUEST);
+
+    // She signs in; the server tells her she must choose a new password first.
+    let login = |name: &str, pw: &str| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/login")
+            .header("content-type", "application/json")
+            .header("host", "adboard.example.com")
+            .body(Body::from(serde_json::json!({ "username": name, "password": pw }).to_string()))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.77".parse().unwrap(), 4000)));
+        request
+    };
+    let signed = w.app.clone().oneshot(login("carol", "first password 1")).await.unwrap();
+    assert_eq!(signed.status(), StatusCode::OK);
+    let cookie = signed.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(json(signed).await["mustChangePassword"], true);
+    let mut boot = Request::builder().uri("/api/bootstrap").header("cookie", &cookie).header("host", "adboard.example.com").body(Body::empty()).unwrap();
+    boot.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.77".parse().unwrap(), 4000)));
+    let boot = w.app.clone().oneshot(boot).await.unwrap();
+    assert_eq!(boot.status(), StatusCode::FORBIDDEN, "no API token until the password is changed");
+    assert_eq!(json(boot).await["mustChangePassword"], true);
+    // The last-login time and address are recorded.
+    let listed = json(w.send("GET", "/api/users", admin, &[], None).await).await;
+    let row = listed["users"].as_array().unwrap().iter().find(|u| u["id"] == id).unwrap();
+    assert_eq!(row["lastLogin"]["ip"], "203.0.113.77");
+    assert!(row["lastLogin"]["ts"].as_str().unwrap().ends_with('Z'));
+
+    // Edit the profile and promote.
+    let edited = w.send("PATCH", &format!("/api/users/{id}"), admin, &[], Some(serde_json::json!({ "displayName": "Carol Chen", "role": "global_admin", "mustChangePassword": false }))).await;
+    assert_eq!(json(edited).await["role"], "global_admin");
+    // Reset the password: the old sign-in dies, the new one works.
+    let reset = w.send("POST", &format!("/api/users/{id}/password"), admin, &[], Some(serde_json::json!({ "password": "reset password 2", "mustChange": false }))).await;
+    assert_eq!(reset.status(), StatusCode::OK);
+    assert!(!w.auth.users().get(&id).unwrap().password.verify("first password 1"));
+    assert_eq!(w.app.clone().oneshot(login("carol", "first password 1")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    let again = w.app.clone().oneshot(login("carol", "reset password 2")).await.unwrap();
+    assert_eq!(again.status(), StatusCode::OK);
+    // Disable: signed out, cannot come back, and it reads like any wrong password.
+    let token = w.auth.token_for(&id);
+    assert_eq!(w.send("GET", "/api/devices", &token, &[], None).await.status(), StatusCode::OK);
+    w.send("PATCH", &format!("/api/users/{id}"), admin, &[], Some(serde_json::json!({ "status": "disabled" }))).await;
+    assert_eq!(w.send("GET", "/api/devices", &token, &[], None).await.status(), StatusCode::UNAUTHORIZED);
+    let refused = w.app.clone().oneshot(login("carol", "reset password 2")).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json(refused).await["error"], "Wrong username or password.");
+    w.send("PATCH", &format!("/api/users/{id}"), admin, &[], Some(serde_json::json!({ "status": "active" }))).await;
+    assert_eq!(w.app.clone().oneshot(login("carol", "reset password 2")).await.unwrap().status(), StatusCode::OK);
+    // Delete: gone for good, along with everything that was hers.
+    assert_eq!(w.send("DELETE", &format!("/api/users/{id}"), admin, &[], None).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(w.app.clone().oneshot(login("carol", "reset password 2")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(w.send("DELETE", &format!("/api/users/{id}"), admin, &[], None).await.status(), StatusCode::NOT_FOUND);
+
+    // Every step is in the audit log with who did it, what it was done to and from where.
+    for (event, reason_has) in [
+        (auth_log::USER_CREATED, "Standard"),
+        (auth_log::USER_UPDATED, "Global Admin"),
+        (auth_log::PASSWORD_RESET, "set by an admin"),
+        (auth_log::USER_DISABLED, "disabled"),
+        (auth_log::USER_ENABLED, "enabled"),
+        (auth_log::USER_DELETED, "removed"),
+    ] {
+        let lines = w.log_lines(event);
+        assert!(!lines.is_empty(), "{event} was not logged");
+        let first = &lines[0];
+        assert_eq!((first["username"].as_str(), first["actor"].as_str(), first["client_ip"].as_str()), (Some("Carol"), Some("server"), Some("203.0.113.40")), "{event}");
+        assert!(first["reason"].as_str().unwrap().contains(reason_has), "{event}: {first}");
+    }
+    assert_eq!(w.log_lines(auth_log::USER_CREATED)[0]["user_agent"], "AdminBrowser/2");
+    assert!(!std::fs::read_to_string(&w.log).unwrap().contains("reset password 2"));
+}
+
+use crate::auth_log;
+
+#[tokio::test]
+async fn the_last_global_admin_cannot_be_deleted_disabled_or_demoted_even_by_themselves() {
+    let w = world();
+    let (root_id, root) = w.user("root", UserRole::GlobalAdmin);
+    let admin_id = w.auth.users().find("admin").unwrap().id;
+    // Two admins: one may step down.
+    assert_eq!(w.send("PATCH", &format!("/api/users/{admin_id}"), &root, &[], Some(serde_json::json!({ "status": "disabled" }))).await.status(), StatusCode::OK);
+    // Now root is the only active one: every way of removing the role is refused, by the server.
+    for (method, body) in [("PATCH", Some(serde_json::json!({ "status": "disabled" }))), ("PATCH", Some(serde_json::json!({ "role": "standard" }))), ("DELETE", None)] {
+        let r = w.send(method, &format!("/api/users/{root_id}"), &root, &[], body).await;
+        assert!(r.status() == StatusCode::BAD_REQUEST || r.status() == StatusCode::CONFLICT, "{method} -> {}", r.status());
+        assert!(json(r).await["error"].as_str().unwrap().contains("last active Global Admin"));
+    }
+    assert_eq!(w.auth.users().active_admin_count(), 1);
+    assert_eq!(w.send("GET", "/api/devices", &root, &[], None).await.status(), StatusCode::OK, "still signed in and still an admin");
+}
+
+#[tokio::test]
+async fn a_new_user_without_a_password_gets_a_one_time_setup_link() {
+    let w = world();
+    let created = json(w.send("POST", "/api/users", &w.server, &[], Some(serde_json::json!({ "username": "dave", "role": "standard" }))).await).await;
+    let token = created["setupToken"].as_str().unwrap().to_string();
+    assert_eq!((created["hasPassword"].as_bool(), created["setupPending"].as_bool()), (Some(false), Some(true)));
+    let setup = |token: &str, pw: &str| {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/api/login/setup")
+            .header("content-type", "application/json")
+            .header("host", "adboard.example.com")
+            .body(Body::from(serde_json::json!({ "token": token, "password": pw }).to_string()))
+            .unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.88".parse().unwrap(), 4000)));
+        request
+    };
+    // A wrong link, a too-short password: nothing happens, and the link survives.
+    assert_eq!(w.app.clone().oneshot(setup("nope", "long enough pw")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(w.app.clone().oneshot(setup(&token, "short")).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    let ok = w.app.clone().oneshot(setup(&token, "my own password")).await.unwrap();
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert!(ok.headers().contains_key(header::SET_COOKIE));
+    // The link is used up.
+    assert_eq!(w.app.clone().oneshot(setup(&token, "another one 123")).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert!(w.auth.check_login("dave", "my own password"));
+    // An admin can issue a fresh link later (for a forgotten password).
+    let id = created["id"].as_str().unwrap();
+    let fresh = json(w.send("POST", &format!("/api/users/{id}/setup-link"), &w.server, &[], None).await).await;
+    assert!(fresh["setupToken"].as_str().unwrap().len() >= 32);
+}
+
+#[tokio::test]
+async fn a_phone_admin_manages_only_their_phone_and_cannot_hand_out_more_than_they_have() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    let (bob_id, bob) = w.user("bob", UserRole::Standard);
+    let (_, carol) = w.user("carol", UserRole::Standard);
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    w.auth.access.set_grant(&bob_id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
+    let lab = w.auth.access.create_group("Lab", None).unwrap();
+
+    // Her phone's access screen lists the people (names only) with what each has and why.
+    let screen = json(w.send("GET", "/api/phones/s24/access", &alice, &[], None).await).await;
+    let bob_row = screen["users"].as_array().unwrap().iter().find(|u| u["username"] == "bob").unwrap();
+    assert_eq!((bob_row["override"].as_str(), bob_row["effective"]["level"].as_str(), bob_row["effective"]["source"]["kind"].as_str()), (Some("control"), Some("control"), Some("phone")));
+    // Another phone's screen is closed to her (and does not even admit the phone exists).
+    assert_eq!(w.send("GET", "/api/phones/s23/access", &alice, &[], None).await.status(), StatusCode::NOT_FOUND);
+    // Control is not enough to see or change the list.
+    assert_eq!(w.send("GET", "/api/phones/s24/access", &bob, &[], None).await.status(), StatusCode::FORBIDDEN);
+
+    // She grants carol View, raises it, takes it back; each is its own log entry with her as the actor.
+    for (level, expect_event) in [(serde_json::json!("view"), auth_log::PERMISSION_GRANTED), (serde_json::json!("control"), auth_log::PERMISSION_CHANGED), (serde_json::Value::Null, auth_log::PERMISSION_REVOKED)] {
+        let carol_id = w.auth.users().find("carol").unwrap().id;
+        let r = w.send("PUT", "/api/phones/s24/access", &alice, &[("user-agent", "Alice/1")], Some(serde_json::json!({ "userId": carol_id, "level": level }))).await;
+        assert_eq!(r.status(), StatusCode::OK, "{level}");
+        let line = lines_with(&w, expect_event, "s24").pop().unwrap_or_else(|| panic!("no {expect_event}"));
+        assert_eq!((line["username"].as_str(), line["actor"].as_str()), (Some("carol"), Some("alice")), "{expect_event}");
+    }
+    assert!(w.log_lines(auth_log::PERMISSION_GRANTED)[0]["reason"].as_str().unwrap().contains("View Only"));
+    assert!(w.log_lines(auth_log::PERMISSION_CHANGED)[0]["reason"].as_str().unwrap().contains("View Only -> Control"));
+    // An explicit No Access is a grant like any other (it overrides groups).
+    let carol_id = w.auth.users().find("carol").unwrap().id;
+    w.send("PUT", "/api/phones/s24/access", &alice, &[], Some(serde_json::json!({ "userId": carol_id, "level": "none" }))).await;
+    assert_eq!(w.auth.access.snapshot().level_user(&carol_id, "s24"), Level::None);
+    assert_eq!(w.auth.access.grants().iter().filter(|g| g.user_id == carol_id).count(), 1);
+    // What she must not be able to do:
+    let to = |target: &str, body: serde_json::Value| (target.to_string(), body);
+    for (path, body) in [
+        to("/api/phones/s23/access", serde_json::json!({ "userId": bob_id, "level": "view" })),            // a phone she cannot see
+        to(&format!("/api/groups/{}/access", lab.id), serde_json::json!({ "userId": bob_id, "level": "view" })), // a group she does not administer
+        to("/api/phones/s24/access", serde_json::json!({ "userId": w.auth.users().find("admin").unwrap().id, "level": "none" })), // a Global Admin
+    ] {
+        let r = w.send("PUT", &path, &alice, &[], Some(body)).await;
+        assert!(matches!(r.status(), StatusCode::NOT_FOUND | StatusCode::FORBIDDEN | StatusCode::BAD_REQUEST), "{path} -> {}", r.status());
+    }
+    assert_eq!(w.auth.access.snapshot().level_user(&bob_id, "s23"), Level::None);
+    // Name, notes and groups of her phone: hers to change; a Control user cannot.
+    let meta = w.send("PUT", "/api/phones/s24/meta", &alice, &[], Some(serde_json::json!({ "name": "Front desk", "notes": "shelf 2" }))).await;
+    assert_eq!(meta.status(), StatusCode::OK);
+    assert_eq!(w.send("PUT", "/api/phones/s24/meta", &bob, &[], Some(serde_json::json!({ "name": "Mine" }))).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.send("PUT", "/api/phones/s24/groups", &bob, &[], Some(serde_json::json!({ "groupIds": [] }))).await.status(), StatusCode::FORBIDDEN);
+    let put = w.send("PUT", "/api/phones/s24/groups", &alice, &[], Some(serde_json::json!({ "groupIds": [lab.id] }))).await;
+    assert_eq!(put.status(), StatusCode::OK);
+    assert_eq!(lines_with(&w, auth_log::PHONE_GROUP_ADDED, "s24").len(), 1);
+    assert_eq!(lines_with(&w, auth_log::PHONE_UPDATED, "s24").len(), 1);
+    // Her own phone list shows the new name for everyone, and the group badge.
+    let list = json(w.send("GET", "/api/devices", &bob, &[], None).await).await;
+    assert_eq!((list[0]["name"].as_str(), list[0]["groups"][0]["name"].as_str()), (Some("Front desk"), Some("Lab")));
+    // She cannot create or delete groups, or see users' details.
+    assert_eq!(w.send("POST", "/api/groups", &alice, &[], Some(serde_json::json!({ "name": "Mine" }))).await.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_group_admin_manages_their_group_its_members_and_its_access_list() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    let (bob_id, _) = w.user("bob", UserRole::Standard);
+    let lab = w.auth.access.create_group("Lab", Some("#4aa3ff")).unwrap();
+    let office = w.auth.access.create_group("Office", None).unwrap();
+    w.auth.access.set_grant(&alice_id, Target::Group(lab.id.clone()), Some(Level::Admin)).unwrap();
+    w.auth.access.set_grant(&alice_id, Target::Phone("s23".into()), Some(Level::Control)).unwrap();
+    w.auth.access.change_members(&lab.id, &["s24".into()], &[]).unwrap();
+    let caps = |w: &World, token: &str| {
+        let mut request = Request::builder().uri("/api/session").header(TOKEN_HEADER, token).body(Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.5".parse().unwrap(), 1)));
+        let app = w.app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    let _ = caps(&w, &alice).await;
+
+    // She sees and can run the group her admin grant covers; the other group is not hers.
+    let list = json(w.send("GET", "/api/groups", &alice, &[], None).await).await;
+    assert_eq!(list["groups"].as_array().unwrap().len(), 1);
+    assert_eq!(list["groups"][0]["name"], "Lab");
+    assert_eq!(list["directory"].as_array().unwrap().len(), 2, "every group's name and colour is there to pick from");
+    for (method, path, body) in [
+        ("PATCH", format!("/api/groups/{}", office.id), serde_json::json!({ "name": "Hacked" })),
+        ("PUT", format!("/api/groups/{}/members", office.id), serde_json::json!({ "add": ["s23"] })),
+        ("PUT", format!("/api/groups/{}/access", office.id), serde_json::json!({ "userId": bob_id, "level": "view" })),
+        ("GET", format!("/api/groups/{}/access", office.id), serde_json::Value::Null),
+    ] {
+        assert_eq!(w.send(method, &path, &alice, &[], Some(body)).await.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    // Her own group: rename, recolour, add a phone she can see, grant a user, remove a member.
+    let renamed = w.send("PATCH", &format!("/api/groups/{}", lab.id), &alice, &[], Some(serde_json::json!({ "name": "Test lab", "color": "#ff9f43" }))).await;
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert_eq!(w.auth.access.groups().iter().find(|g| g.id == lab.id).unwrap().name, "Test lab");
+    let add = w.send("PUT", &format!("/api/groups/{}/members", lab.id), &alice, &[], Some(serde_json::json!({ "add": ["s23"] }))).await;
+    assert_eq!(add.status(), StatusCode::OK);
+    // A phone she cannot see cannot be pulled into her group.
+    assert_eq!(w.send("PUT", &format!("/api/groups/{}/members", lab.id), &alice, &[], Some(serde_json::json!({ "add": ["pixel"] }))).await.status(), StatusCode::NOT_FOUND);
+    let grant = w.send("PUT", &format!("/api/groups/{}/access", lab.id), &alice, &[], Some(serde_json::json!({ "userId": bob_id, "level": "view" }))).await;
+    assert_eq!(grant.status(), StatusCode::OK);
+    assert_eq!(w.auth.access.snapshot().level_user(&bob_id, "s23"), Level::View, "the group's access reaches its members");
+    w.send("PUT", &format!("/api/groups/{}/members", lab.id), &alice, &[], Some(serde_json::json!({ "remove": ["s23"] }))).await;
+    assert_eq!(w.auth.access.snapshot().level_user(&bob_id, "s23"), Level::None);
+    // But creating and deleting groups stays with the Global Admin.
+    assert_eq!(w.send("POST", "/api/groups", &alice, &[], Some(serde_json::json!({ "name": "New" }))).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.send("DELETE", &format!("/api/groups/{}", lab.id), &alice, &[], None).await.status(), StatusCode::FORBIDDEN);
+    let denied = w.log_lines(auth_log::ACCESS_DENIED);
+    assert!(!denied.is_empty());
+    assert!(!lines_with(&w, auth_log::GROUP_UPDATED, "Test lab").is_empty() && !lines_with(&w, auth_log::PHONE_GROUP_ADDED, "s23").is_empty() && !lines_with(&w, auth_log::PHONE_GROUP_REMOVED, "s23").is_empty());
+    assert!(!lines_with(&w, auth_log::PERMISSION_GRANTED, "group Test lab").is_empty());
+}
+
+#[tokio::test]
+async fn a_global_admin_runs_groups_and_sees_each_users_effective_access_with_its_source() {
+    let w = world();
+    let (alice_id, _) = w.user("alice", UserRole::Standard);
+    let admin = &w.server;
+    let lab = json(w.send("POST", "/api/groups", admin, &[], Some(serde_json::json!({ "name": "Lab", "color": "#4aa3ff" }))).await).await;
+    let gid = lab["id"].as_str().unwrap().to_string();
+    assert_eq!(w.send("POST", "/api/groups", admin, &[], Some(serde_json::json!({ "name": "lab" }))).await.status(), StatusCode::BAD_REQUEST, "unique names");
+    let members = json(w.send("PUT", &format!("/api/groups/{gid}/members"), admin, &[], Some(serde_json::json!({ "add": ["s24", "s23"] }))).await).await;
+    assert_eq!(members["added"].as_array().unwrap().len(), 2);
+    w.send("PUT", &format!("/api/groups/{gid}/access"), admin, &[], Some(serde_json::json!({ "userId": alice_id, "level": "control" }))).await;
+    w.send("PUT", "/api/phones/s23/access", admin, &[], Some(serde_json::json!({ "userId": alice_id, "level": "none" }))).await;
+
+    let matrix = json(w.send("GET", &format!("/api/users/{alice_id}/access"), admin, &[], None).await).await;
+    let row = |id: &str| matrix["phones"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone();
+    assert_eq!((row("s24")["effective"]["level"].as_str(), row("s24")["effective"]["source"]["kind"].as_str()), (Some("control"), Some("groups")));
+    assert_eq!(row("s24")["effective"]["source"]["groups"][0]["name"], "Lab", "where it came from");
+    assert_eq!((row("s23")["effective"]["level"].as_str(), row("s23")["override"].as_str()), (Some("none"), Some("none")), "an explicit No Access override");
+    assert_eq!(row("pixel")["effective"]["level"], "none");
+    assert_eq!(matrix["groupGrants"][0]["level"], "control");
+    // Renaming and recolouring, then deleting, are all logged; deleting removes the access it gave.
+    w.send("PATCH", &format!("/api/groups/{gid}"), admin, &[], Some(serde_json::json!({ "name": "Test lab" }))).await;
+    assert_eq!(w.send("DELETE", &format!("/api/groups/{gid}"), admin, &[], None).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(w.auth.access.snapshot().level_user(&alice_id, "s24"), Level::None);
+    for event in [auth_log::GROUP_CREATED, auth_log::GROUP_UPDATED, auth_log::GROUP_DELETED] {
+        assert!(!w.log_lines(event).is_empty(), "{event}");
+    }
+}
+
+#[tokio::test]
+async fn the_session_tells_the_page_what_the_person_may_open() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    let (_, root) = w.user("root", UserRole::GlobalAdmin);
+    let session = |token: String| {
+        let mut request = Request::builder().uri("/api/session").header("cookie", "").body(Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.5".parse().unwrap(), 1)));
+        let _ = token;
+        request
+    };
+    let _ = session(String::new());
+    // /api/session is cookie-based: use a real cookie session for each person.
+    let cookie_for = |user_id: &str| {
+        let (cookie, _) = w.auth.create_session_for(user_id, "password");
+        format!("{}={}", crate::web_auth::SESSION_COOKIE, cookie)
+    };
+    let get = |cookie: String| {
+        let mut request = Request::builder().uri("/api/session").header("cookie", cookie).header("host", "adboard.example.com").body(Body::empty()).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.5".parse().unwrap(), 1)));
+        let app = w.app.clone();
+        async move { json(app.oneshot(request).await.unwrap()).await }
+    };
+    let a = get(cookie_for(&alice_id)).await;
+    assert_eq!((a["role"].as_str(), a["isGlobalAdmin"].as_bool()), (Some("standard"), Some(false)));
+    assert_eq!(a["capabilities"], serde_json::json!({ "manageUsers": false, "viewAuditLog": false, "manageSettings": false, "manageGroups": false, "administersPhones": false }));
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    assert_eq!(get(cookie_for(&alice_id)).await["capabilities"]["administersPhones"], true, "a phone's Full Admin gets the access screens, nothing else");
+    assert_eq!(get(cookie_for(&alice_id)).await["capabilities"]["manageUsers"], false);
+    let root_id = w.auth.users().find("root").unwrap().id;
+    let r = get(cookie_for(&root_id)).await;
+    assert_eq!(r["capabilities"], serde_json::json!({ "manageUsers": true, "viewAuditLog": true, "manageSettings": true, "manageGroups": true, "administersPhones": true }));
+    let _ = (alice, root);
+}
+
+// ---- passkeys per account ----
+
+use webauthn_authenticator_rs::{softpasskey::SoftPasskey, WebauthnAuthenticator};
+
+const RP: &str = "https://adboard.example.com";
+
+/// Register a software passkey for `user_id` straight into the store (the browser ceremony has its own tests).
+fn register_passkey(store: &crate::passkeys::PasskeyStore, user_id: &str, username: &str, authenticator: &mut SoftPasskey) -> String {
+    let webauthn = crate::passkeys::build("adboard.example.com", RP).unwrap();
+    let origin = webauthn_rs::prelude::Url::parse(RP).unwrap();
+    let (challenge, options) = store.start_registration(&webauthn, user_id, username, "session-hash").unwrap();
+    let credential = authenticator.do_registration(origin, options).expect("software authenticator registers");
+    store.finish_registration(&webauthn, &challenge, "session-hash", "Laptop", &credential).unwrap().id
+}
+
+#[tokio::test]
+async fn an_admin_sees_and_revokes_each_users_passkeys_and_a_passkey_only_signs_in_its_owner() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    let (bob_id, _) = w.user("bob", UserRole::Standard);
+    let (mut alice_key, mut bob_key) = (SoftPasskey::new(true), SoftPasskey::new(true));
+    let alice_pk = register_passkey(&w.auth.passkeys, &alice_id, "alice", &mut alice_key);
+    let bob_pk = register_passkey(&w.auth.passkeys, &bob_id, "bob", &mut bob_key);
+
+    // Passkeys are listed per person, and only a Global Admin may look.
+    let listed = json(w.send("GET", &format!("/api/users/{alice_id}/passkeys"), &w.server, &[], None).await).await;
+    assert_eq!(listed["passkeys"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["passkeys"][0]["name"], "Laptop");
+    assert!(!listed.to_string().contains("credential") && !listed.to_string().contains("public_key"), "no key material is returned");
+    assert_eq!(w.send("GET", &format!("/api/users/{alice_id}/passkeys"), &alice, &[], None).await.status(), StatusCode::FORBIDDEN, "not even your own: that is the account screen");
+    // The row list tells the table who has passkeys.
+    let table = json(w.send("GET", "/api/users", &w.server, &[], None).await).await;
+    let count = |name: &str| table["users"].as_array().unwrap().iter().find(|u| u["username"] == name).unwrap()["passkeys"].as_u64();
+    assert_eq!((count("alice"), count("bob"), count("admin")), (Some(1), Some(1), Some(0)));
+
+    // Bob's passkey cannot be revoked through Alice's page, and nothing unknown is revoked.
+    assert_eq!(w.send("DELETE", &format!("/api/users/{alice_id}/passkeys/{bob_pk}"), &w.server, &[], None).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(w.auth.passkeys.count(&bob_id), 1);
+
+    // Each person's passkey answers only their own sign-in challenge.
+    let webauthn = crate::passkeys::build("adboard.example.com", RP).unwrap();
+    let origin = webauthn_rs::prelude::Url::parse(RP).unwrap();
+    let (challenge, options) = w.auth.passkeys.start_login(&webauthn, &alice_id).unwrap();
+    assert!(bob_key.do_authentication(origin.clone(), options.clone()).is_err(), "Bob's authenticator does not hold a key Alice's challenge allows");
+    let assertion = alice_key.do_authentication(origin, options).expect("Alice's authenticator signs");
+    let (who, _) = w.auth.passkeys.finish_login(&webauthn, &challenge, &assertion).unwrap();
+    assert_eq!(who, alice_id);
+    assert!(w.auth.passkeys.start_login(&webauthn, &w.auth.users().find("admin").unwrap().id).is_err(), "no passkey, no challenge");
+
+    // Revoking is logged against the person it was taken from, by whom, from where.
+    assert_eq!(w.send("DELETE", &format!("/api/users/{alice_id}/passkeys/{alice_pk}"), &w.server, &[("user-agent", "AdminBrowser/2")], None).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(w.auth.passkeys.count(&alice_id), 0);
+    let revoked = &w.log_lines(auth_log::PASSKEY_REVOKED)[0];
+    assert_eq!((revoked["username"].as_str(), revoked["actor"].as_str(), revoked["client_ip"].as_str(), revoked["user_agent"].as_str()), (Some("alice"), Some("server"), Some("203.0.113.40"), Some("AdminBrowser/2")));
+    assert!(!std::fs::read_to_string(&w.log).unwrap().contains("clientDataJSON"));
+
+    // Deleting a person takes their passkeys with them.
+    assert_eq!(w.send("DELETE", &format!("/api/users/{bob_id}"), &w.server, &[], None).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(w.auth.passkeys.count(&bob_id), 0);
+    assert!(w.auth.passkeys.users_with_passkeys().is_empty());
+}
+
+#[test]
+fn passkeys_from_before_there_were_accounts_move_to_the_first_global_admin_with_their_handle() {
+    let dir = std::env::temp_dir().join(format!("adboard-pk-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (current, legacy) = (dir.join("current.json"), dir.join("legacy.json"));
+    // Make real passkey material with the current store, then write it the way the single-account version did.
+    let store = crate::passkeys::PasskeyStore::with(Some(current.clone()), None);
+    let mut authenticator = SoftPasskey::new(true);
+    register_passkey(&store, "somebody", "somebody", &mut authenticator);
+    let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&current).unwrap()).unwrap();
+    let handle = saved["users"]["somebody"]["handle"].clone();
+    std::fs::write(&legacy, serde_json::json!({ "user_id": handle, "passkeys": saved["users"]["somebody"]["passkeys"] }).to_string()).unwrap();
+
+    let migrated = crate::passkeys::PasskeyStore::with(Some(legacy.clone()), Some("first-admin"));
+    assert_eq!(migrated.list("first-admin").len(), 1, "the passkey is now the first admin's");
+    assert_eq!(migrated.users_with_passkeys(), vec!["first-admin".to_string()]);
+    // It is saved in the new shape with the WebAuthn user handle unchanged (otherwise browsers would not recognise the key).
+    let after: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&legacy).unwrap()).unwrap();
+    assert_eq!(after["users"]["first-admin"]["handle"], handle);
+    assert!(after.get("passkeys").is_none() || after["passkeys"].as_array().is_none_or(|a| a.is_empty()));
+    // Reading it again changes nothing.
+    let again = crate::passkeys::PasskeyStore::with(Some(legacy), Some("someone-else"));
+    assert_eq!(again.list("first-admin").len(), 1);
+    assert!(again.list("someone-else").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn a_denial_is_logged_once_per_person_phone_and_action_however_often_it_repeats() {
+    let w = world();
+    let (_, alice) = w.user("alice", UserRole::Standard);
+    for _ in 0..25 {
+        assert_eq!(w.send("POST", "/api/input/tap", &alice, &[], Some(serde_json::json!({ "targetIds": ["s24"], "x": 1, "y": 1 }))).await.status(), StatusCode::NOT_FOUND);
+    }
+    for _ in 0..25 {
+        assert_eq!(w.send("GET", "/api/users", &alice, &[], None).await.status(), StatusCode::FORBIDDEN);
+    }
+    let denied = w.log_lines(auth_log::ACCESS_DENIED);
+    assert_eq!(denied.len(), 2, "one for the hidden phone, one for the admin page: {denied:?}");
+    assert!(denied.iter().all(|d| d["username"] == "alice" && d["client_ip"] == "203.0.113.40"));
+    // Another action on the same phone is a new entry.
+    w.send("POST", "/api/input/key", &alice, &[], Some(serde_json::json!({ "targetIds": ["s24"], "key": "HOME" }))).await;
+    assert_eq!(w.log_lines(auth_log::ACCESS_DENIED).len(), 3);
+}
+
+#[tokio::test]
+async fn with_several_accounts_a_passkey_sign_in_asks_whose_and_answers_alike_for_everyone_without_one() {
+    let w = world_with(Some(crate::proxy::ProxyConfig {
+        public_origin: crate::proxy::PublicOrigin::parse(RP),
+        ..crate::proxy::ProxyConfig::default()
+    }));
+    let admin_id = w.auth.users().find("admin").unwrap().id;
+    let (alice_id, _) = w.user("alice", UserRole::Standard);
+    let (_, _) = w.user("bob", UserRole::Standard);
+    let (_, _) = w.user("dormant", UserRole::Standard);
+    w.send("PATCH", &format!("/api/users/{}", w.auth.users().find("dormant").unwrap().id), &w.server, &[], Some(serde_json::json!({ "status": "disabled" }))).await;
+    let mut alice_key = SoftPasskey::new(true);
+    register_passkey(&w.auth.passkeys, &alice_id, "alice", &mut alice_key);
+
+    let post = |path: &str, body: serde_json::Value| {
+        let mut request = Request::builder().method("POST").uri(path.to_string()).header("content-type", "application/json").header("host", "adboard.example.com").body(Body::from(body.to_string())).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.61".parse().unwrap(), 4000)));
+        let app = w.app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    // The page is told that a passkey exists and that it must ask for a name.
+    let mut probe = Request::builder().uri("/api/session").header("host", "adboard.example.com").body(Body::empty()).unwrap();
+    probe.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.61".parse().unwrap(), 4000)));
+    let session = json(w.app.clone().oneshot(probe).await.unwrap()).await;
+    assert_eq!((session["passkeyAvailable"].as_bool(), session["singleAccount"].as_bool()), (Some(true), Some(false)));
+    // With an unknown name, a name with no passkey, or a disabled account, the answer is the same.
+    let nameless = post("/api/login/passkey/options", serde_json::json!({})).await;
+    let unknown = post("/api/login/passkey/options", serde_json::json!({ "username": "nobody" })).await;
+    let without = post("/api/login/passkey/options", serde_json::json!({ "username": "bob" })).await;
+    let disabled = post("/api/login/passkey/options", serde_json::json!({ "username": "dormant" })).await;
+    let admin_name = w.auth.users().get(&admin_id).unwrap().username;
+    let admin_without = post("/api/login/passkey/options", serde_json::json!({ "username": admin_name })).await;
+    // With several accounts, no name at all just asks for one (it says nothing about any account).
+    assert_eq!(nameless.status(), StatusCode::BAD_REQUEST);
+    assert!(json(nameless).await["error"].as_str().unwrap().contains("username"));
+    let mut bodies = Vec::new();
+    for response in [unknown, without, disabled, admin_without] {
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        bodies.push(json(response).await);
+    }
+    assert!(bodies.windows(2).all(|pair| pair[0] == pair[1]), "indistinguishable: {bodies:?}");
+    // Alice, by name (any capitalisation), gets a challenge; her authenticator signs it and the session is hers.
+    let challenge = post("/api/login/passkey/options", serde_json::json!({ "username": "ALICE" })).await;
+    assert_eq!(challenge.status(), StatusCode::OK);
+    let challenge = json(challenge).await;
+    let options: webauthn_rs::prelude::RequestChallengeResponse = serde_json::from_value(challenge["options"].clone()).unwrap();
+    let origin = webauthn_rs::prelude::Url::parse(RP).unwrap();
+    let assertion = alice_key.do_authentication(origin, options).expect("software authenticator signs");
+    let verify = post("/api/login/passkey/verify", serde_json::json!({ "challengeId": challenge["challengeId"], "credential": assertion })).await;
+    assert_eq!(verify.status(), StatusCode::OK);
+    let cookie = verify.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    assert_eq!(json(verify).await["role"], "standard");
+    let mut who = Request::builder().uri("/api/session").header("cookie", cookie.clone()).header("host", "adboard.example.com").body(Body::empty()).unwrap();
+    who.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.61".parse().unwrap(), 4000)));
+    let who = json(w.app.clone().oneshot(who).await.unwrap()).await;
+    assert_eq!((who["username"].as_str(), who["method"].as_str(), who["isGlobalAdmin"].as_bool()), (Some("alice"), Some("passkey"), Some(false)));
+    let mut boot = Request::builder().uri("/api/bootstrap").header("cookie", cookie).header("host", "adboard.example.com").body(Body::empty()).unwrap();
+    boot.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.61".parse().unwrap(), 4000)));
+    let boot = json(w.app.clone().oneshot(boot).await.unwrap()).await;
+    assert_ne!(boot["token"].as_str(), Some(w.server.as_str()), "a person gets their own token, never the shared one");
+    // The sign-in log names her and where she came from.
+    let ok = &w.log_lines("passkey_login_success")[0];
+    assert_eq!((ok["username"].as_str(), ok["client_ip"].as_str()), (Some("alice"), Some("203.0.113.61")));
 }

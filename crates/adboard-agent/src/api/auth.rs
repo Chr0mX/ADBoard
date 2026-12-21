@@ -5,7 +5,7 @@ use super::*;
 use crate::auth_log::{self, Entry};
 use crate::proxy::{self, ClientInfo};
 use crate::principal::{Principal, UserRef};
-use crate::users::{Role, Status, User};
+use crate::users::{Role, User};
 use crate::web_auth::{Login, SessionView};
 use axum::extract::ConnectInfo;
 use std::net::SocketAddr;
@@ -388,11 +388,6 @@ impl Actor {
     pub fn is_global_admin(&self) -> bool {
         self.principal().is_global_admin()
     }
-
-    /// Who to name in the log.
-    pub fn name(&self) -> String {
-        self.principal().name()
-    }
 }
 
 /// The account an actor's own-account actions apply to: their own, or (a direct local visit) the first Global Admin.
@@ -539,6 +534,20 @@ pub(super) struct SessionBody {
     passkey_available: bool,
     /// Only one account exists, so sign-in needs no user name for a passkey.
     single_account: bool,
+    /// What this person may open: who sees the Users, Groups and sign-in log pages.
+    capabilities: Capabilities,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Capabilities {
+    manage_users: bool,
+    view_audit_log: bool,
+    manage_settings: bool,
+    /// Global Admin, or Full Admin on at least one group.
+    manage_groups: bool,
+    /// Global Admin, or Full Admin on at least one phone or group (so they get the access screens).
+    administers_phones: bool,
 }
 
 pub(super) async fn session_status(
@@ -574,6 +583,21 @@ pub(super) async fn session_status(
         csrf,
         passkey_available: auth_required && !auth.passkeys.users_with_passkeys().is_empty(),
         single_account: auth.users().list().len() == 1,
+        capabilities: {
+            let admin = authenticated && ra.principal.as_ref().is_some_and(Principal::is_global_admin);
+            let snap = auth.access.snapshot();
+            let user = match &ra.principal {
+                Some(Principal::User(u)) if authenticated => Some(u.id.clone()),
+                _ => None,
+            };
+            Capabilities {
+                manage_users: admin,
+                view_audit_log: admin,
+                manage_settings: admin,
+                manage_groups: admin || user.as_deref().is_some_and(|id| snap.manages_any_group(id)),
+                administers_phones: admin || user.as_deref().is_some_and(|id| snap.admins_any(id)),
+            }
+        },
     })
 }
 
@@ -640,7 +664,7 @@ pub(super) async fn login(
             for key in &keys {
                 auth.limiter.failure(key);
             }
-            let reason = if matches!(outcome, Login::Disabled(_)) { "account is disabled" } else { "wrong username or password" };
+            let reason = if matches!(outcome, Login::Disabled) { "account is disabled" } else { "wrong username or password" };
             auth.log.record(Entry::new(auth_log::LOGIN_FAILED, "password", &username, &ra.client).agent(&headers).why(reason));
             warn!(proxied = ra.client.forwarded_present, "failed sign-in");
             // The person is only ever told "wrong username or password", whichever it was.
