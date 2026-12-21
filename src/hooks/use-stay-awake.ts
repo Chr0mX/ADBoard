@@ -1,5 +1,6 @@
 "use client";
 
+import { canAdminister } from "@/lib/access/access-core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
@@ -34,7 +35,8 @@ async function readStatus(online: Device[], key: string) {
 }
 
 export function useStayAwake(targets: Device[]) {
-  const online = targets.filter((d) => d.status === "online");
+  // Only a phone's Full Admin may change or read this setting.
+  const online = targets.filter((d) => d.status === "online" && canAdminister(d));
   const key = keyFor(online);
   const on = useSyncExternalStore(
     (onChange) => {

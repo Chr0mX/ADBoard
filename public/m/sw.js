@@ -2,10 +2,10 @@
    Own cache prefix: never deletes or reads the desktop worker's caches, and
    never answers with the desktop shell. */
 const CACHE_PREFIX = "adboard-m-";
-const CACHE_VERSION = "adboard-m-v60";
+const CACHE_VERSION = "adboard-m-v61";
 const SCOPE = "/m/";
 const SCREENS = ["control", "devices", "macros", "more"].concat(
-  ["manage", "apps", "files", "automate", "developer", "hosts", "events", "storage", "settings"].map((id) => "more/" + id),
+  ["manage", "apps", "files", "automate", "developer", "hosts", "events", "storage", "users", "groups", "settings"].map((id) => "more/" + id),
 );
 const SHELL = ["/m/"]
   .concat(SCREENS.map((id) => "/m/" + id + "/"))

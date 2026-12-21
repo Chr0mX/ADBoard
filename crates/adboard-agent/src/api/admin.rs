@@ -117,6 +117,7 @@ pub(super) async fn user_create(ctx: Ctx, Json(body): Json<CreateUserBody>) -> R
             if let (Some(map), Some(token)) = (value.as_object_mut(), setup_token) {
                 // Shown once; only a hash is kept.
                 map.insert("setupToken".into(), serde_json::json!(token));
+                map.insert("setupHours".into(), serde_json::json!(crate::users::SETUP_LINK_HOURS));
             }
             (StatusCode::CREATED, Json(value)).into_response()
         }

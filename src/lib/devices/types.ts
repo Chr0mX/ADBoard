@@ -1,3 +1,5 @@
+import type { PhoneAccess } from "@/lib/access/access-core";
+
 /** Absent means Android (older agents do not send it). */
 export type Platform = "android" | "ios";
 export type ConnectionType = "usb" | "network";
@@ -16,7 +18,7 @@ export interface DeviceResolution {
   height: number;
 }
 
-export interface Device {
+export interface Device extends PhoneAccess {
   id: string;
   name: string;
   model: string;

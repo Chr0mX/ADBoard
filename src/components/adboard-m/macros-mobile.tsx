@@ -19,6 +19,7 @@ import { FolderHint } from "@/components/adboard/desk/data-storage";
 import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
 import { formatMs } from "@/components/adboard/macros/fields";
 import { ImportDialog } from "@/components/adboard/macros/import-dialog";
+import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { QueueCard, ScheduleCard } from "@/components/adboard/macros/automation-cards";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
 import { LivePreview, MacroPreview, type FingerEnd } from "@/components/adboard/macros/preview";
@@ -71,6 +72,8 @@ function parseCollapsed(raw: string | null): Set<string> {
 const btn = "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] px-3 text-sm text-[var(--pc-ink)] disabled:opacity-50";
 
 export function MacrosMobile() {
+  // Only a Global Admin edits the library; everyone else runs macros on phones they control.
+  const runOnly = !useAgentSessionInfo().isGlobalAdmin;
   const workspace = useMacroWorkspace();
   useRunVersion();
   const desk = useDesk();
@@ -116,6 +119,7 @@ export function MacrosMobile() {
           onBack={() => setView("list")}
           onNotice={setNotice}
           onDelete={() => setConfirmDelete(active)}
+          runOnly={runOnly}
         />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-2" data-m-macros-list>
@@ -145,9 +149,11 @@ export function MacrosMobile() {
                 <option value="recent">Recently edited</option>
               </select>
             </label>
-            <button type="button" onClick={create} disabled={tabs.length >= MAX_TABS} className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--pc-accent)] disabled:opacity-50" data-macro-new-tab>
-              <Plus className="size-4" aria-hidden /> New
-            </button>
+            {!runOnly && (
+              <button type="button" onClick={create} disabled={tabs.length >= MAX_TABS} className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--pc-accent)] disabled:opacity-50" data-macro-new-tab>
+                <Plus className="size-4" aria-hidden /> New
+              </button>
+            )}
           </div>
           {notice && (
             <p role="status" className="flex items-center justify-between gap-2 rounded-xl bg-[var(--pc-accent-soft)] px-3 py-2 text-xs text-[var(--pc-ink)]">
@@ -220,15 +226,21 @@ export function MacrosMobile() {
             );
           })}
 
-          <div className="flex flex-col gap-1.5">
-            <h3 className="px-1 text-xs font-semibold text-[var(--pc-muted)]">Library</h3>
-            <div className="flex flex-wrap items-center gap-2">
-              <ImportButton onImportFile={(name, text) => setPendingImport({ name, text })} onNotice={setNotice} />
-              <VersionsMenu onNotice={setNotice} />
-              <ExportMenu tabs={tabs} active={active} onNotice={setNotice} />
+          {runOnly ? (
+            <p className="px-1 text-xs text-[var(--pc-muted)]" data-macro-run-only>
+              You can run these macros on phones you control. A Global Admin edits the library.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1.5">
+              <h3 className="px-1 text-xs font-semibold text-[var(--pc-muted)]">Library</h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <ImportButton onImportFile={(name, text) => setPendingImport({ name, text })} onNotice={setNotice} />
+                <VersionsMenu onNotice={setNotice} />
+                <ExportMenu tabs={tabs} active={active} onNotice={setNotice} />
+              </div>
+              <MacroSyncNote />
             </div>
-            <MacroSyncNote />
-          </div>
+          )}
         </div>
       )}
 
@@ -306,6 +318,7 @@ function Editor({
   onBack,
   onNotice,
   onDelete,
+  runOnly,
 }: {
   tab: MacroTab;
   tabs: MacroTab[];
@@ -315,9 +328,12 @@ function Editor({
   onBack: () => void;
   onNotice: (message: string) => void;
   onDelete: () => void;
+  /** Run and stop only: no renaming, editing, queue or schedule. */
+  runOnly: boolean;
 }) {
   useRunVersion();
-  const [section, setSection] = useState<Section>("steps");
+  const [pickedSection, setSection] = useState<Section>("steps");
+  const section: Section = runOnly ? "run" : pickedSection;
   const [menuOpen, setMenuOpen] = useState(false);
   const running = isRunning(tab.id);
   const snapshot = runFor(tab.id);
@@ -367,6 +383,11 @@ function Editor({
           <ChevronLeft className="size-5" aria-hidden />
         </button>
         <div className="min-w-0 flex-1">
+          {runOnly ? (
+            <h3 className="px-1 font-display text-lg font-semibold text-[var(--pc-ink)]" data-macro-name>
+              {tab.name}
+            </h3>
+          ) : (
           <input
             aria-label="Macro name"
             value={draft}
@@ -383,14 +404,17 @@ function Editor({
             className="h-11 w-full rounded-lg border border-transparent bg-transparent px-1 font-display text-lg font-semibold text-[var(--pc-ink)] outline-none focus:border-[var(--pc-accent)]"
             data-macro-name
           />
+          )}
           <p className="px-1 text-xs text-[var(--pc-muted)]">
             {tab.group ? `${tab.group} · ` : ""}
             {tab.reference.width}×{tab.reference.height} · {tab.steps.length} step{tab.steps.length === 1 ? "" : "s"} · ≈ {formatMs(cycleMs(tab))}
           </p>
         </div>
-        <button type="button" onClick={() => setMenuOpen(true)} aria-label="More actions" className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-[var(--pc-line)] text-[var(--pc-ink)]" data-m-macro-more>
-          <MoreHorizontal className="size-5" aria-hidden />
-        </button>
+        {!runOnly && (
+          <button type="button" onClick={() => setMenuOpen(true)} aria-label="More actions" className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl border border-[var(--pc-line)] text-[var(--pc-ink)]" data-m-macro-more>
+            <MoreHorizontal className="size-5" aria-hidden />
+          </button>
+        )}
       </header>
 
       <div className="flex items-center gap-2" data-m-macro-run>
@@ -423,6 +447,7 @@ function Editor({
         </p>
       )}
 
+      {!runOnly && (
       <div role="tablist" aria-label="Macro sections" className="-mx-3 flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--pc-line)] px-3" data-m-macro-sections>
         {SECTIONS.map(([id, label]) => (
           <button
@@ -441,6 +466,7 @@ function Editor({
           </button>
         ))}
       </div>
+      )}
 
       {section === "steps" && <Steps tab={tab} devices={devices} activeDevice={activeDevice} />}
       {section === "run" && <RunCard tab={tab} devices={devices} targets={targets} />}

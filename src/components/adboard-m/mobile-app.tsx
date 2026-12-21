@@ -16,11 +16,14 @@ import { EventsPanel } from "@/components/adboard/desk/events-panel";
 import { FilesPanel } from "@/components/adboard/desk/files-panel";
 import { HostsPanel } from "@/components/adboard/desk/hosts-panel";
 import { ManagePanel } from "@/components/adboard/desk/manage-panel";
+import { EmptyState } from "@/components/adboard/desk/bits";
 import { SettingsPanel } from "@/components/adboard/desk/settings-panel";
 import { StoragePanel } from "@/components/adboard/desk/storage-panel";
 import { MacrosMobile } from "@/components/adboard-m/macros-mobile";
 import { MacroDock } from "@/components/adboard/macros/macro-dock";
-import { DESK_SECTIONS, DeskProvider, asSection, type DeskSection } from "@/components/adboard/desk/desk-context";
+import { AdminPhonesOnly, DESK_SECTIONS, DeskProvider, asSection, useSectionAllowed, useVisibleSections, type DeskSection } from "@/components/adboard/desk/desk-context";
+import { GroupsPanel } from "@/components/adboard/desk/groups-panel";
+import { UsersPanel } from "@/components/adboard/desk/users-panel";
 import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
 import { ConnectionBanner } from "@/components/adboard-m/connection-banner";
 import { UpdatePrompt } from "@/components/adboard-m/update-prompt";
@@ -52,7 +55,7 @@ export const MOBILE_KEYS = {
 } as const;
 
 /** The sections reached from "More" (Control, Macros and Phones have tabs). */
-const MORE_SECTIONS = DESK_SECTIONS.filter((item) => (MORE_SECTION_IDS as readonly string[]).includes(item.id));
+const ALL_MORE_SECTIONS = DESK_SECTIONS.filter((item) => (MORE_SECTION_IDS as readonly string[]).includes(item.id));
 
 /**
  * ADBoard Mobile: one phone-first UI for the browser and the installed app
@@ -100,6 +103,8 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   const [textSize, setTextSize] = useTextSize();
 
   const session = useAgentSessionInfo();
+  const visibleSections = useVisibleSections();
+  const moreSections = ALL_MORE_SECTIONS.filter((item) => visibleSections.some((v) => v.id === item.id));
   const alerts = useEventAlerts();
   const phones = usePhonePrefs();
   const feedback = useFeedback();
@@ -135,6 +140,8 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   };
   // The desk section on screen. "more" (the list) and "root" show none.
   const section = asSection(sectionOfRoute(route));
+  // A page typed into the address bar (or remembered) that this person may not open shows a plain notice.
+  const blocked = !useSectionAllowed(section);
   const listOpen = route.view === "more";
   const devicesOpen = route.view === "devices";
   const [storedMacroDock, setStoredMacroDock] = useStoredString(MOBILE_KEYS.macroDock);
@@ -194,7 +201,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     <DeskProvider
       value={{ section, focusTool, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
-      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v60">
+      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v61">
         <div className="pc-atmosphere" aria-hidden />
         <div data-m-top-cap aria-hidden />
         {showHeader && (
@@ -234,7 +241,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
           )}
           {!loading && listOpen && (
             <MoreScreen
-              sections={MORE_SECTIONS}
+              sections={moreSections}
               onOpen={(id) => open(id)}
               eventsUnseen={badge}
               eventsWorst={alerts.worst}
@@ -256,10 +263,23 @@ export function MobileApp({ children }: { children?: ReactNode }) {
               }}
             />
           )}
-          {!loading && !control && !listOpen && route.view !== "root" && (
+          {!loading && !control && !listOpen && route.view !== "root" && blocked && (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-4" data-no-access>
+              <EmptyState title="You do not have access to this page.">Ask a Global Admin if you need it.</EmptyState>
+            </div>
+          )}
+          {!loading && !control && !listOpen && route.view !== "root" && !blocked && (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 py-2">
-              {section === "manage" && <ManagePanel />}
-              {section === "apps" && <AppsPanelMobile />}
+              {section === "manage" && (
+                <AdminPhonesOnly>
+                  <ManagePanel />
+                </AdminPhonesOnly>
+              )}
+              {section === "apps" && (
+                <AdminPhonesOnly>
+                  <AppsPanelMobile />
+                </AdminPhonesOnly>
+              )}
               {section === "files" && <FilesPanel />}
               {section === "macros" && <MacrosMobile />}
               {section === "automate" && <AutomatePanel />}
@@ -267,6 +287,8 @@ export function MobileApp({ children }: { children?: ReactNode }) {
               {section === "hosts" && <HostsPanel />}
               {section === "events" && <EventsPanel />}
               {section === "storage" && <StoragePanel />}
+              {section === "users" && <UsersPanel />}
+              {section === "groups" && <GroupsPanel />}
               {section === "settings" && <SettingsPanel />}
             </div>
           )}

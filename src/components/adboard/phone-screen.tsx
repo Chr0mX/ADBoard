@@ -80,6 +80,7 @@ import { useDesktopShortcuts, useShortcutHint } from "@/hooks/use-desktop-shortc
 import { gestureStep, makeRecordedMacro, recordedMacros, replayGesture } from "@/lib/desk/gesture";
 import { updateLibrary, useLibrary } from "@/lib/desk/store";
 import type { GestureSample } from "@/lib/desk/store";
+import { canAdminister, canControl } from "@/lib/access/access-core";
 
 interface PhoneScreenProps {
   device: Device | null;
@@ -204,6 +205,11 @@ export function PhoneScreen({
     useDeviceVideo(gridView ? null : device?.serial, refreshToken);
 
   const offline = !device || device.status !== "online";
+  // Watching is not operating: a phone this person may only view shows its screen but takes no input (the agent refuses it too).
+  const readOnly = !!device && !canControl(device);
+  const noInput = offline || readOnly;
+  // Stream settings and installs are for a phone's Full Admin.
+  const noAdmin = offline || (!!device && !canAdminister(device));
   // An iPhone has no APKs, scrcpy options or restart/power-off from here; everything else works for it.
   const isIos = device?.platform === "ios";
   const controlGroup = controlGroupLabel(controlMode, broadcastTargets?.length ?? 0);
@@ -319,7 +325,7 @@ export function PhoneScreen({
   }, [moreOpen]);
 
   const navShortcut = (action: "back" | "home" | "recent") => () => {
-    if (!offline) onNav(action);
+    if (!noInput) onNav(action);
   };
   useDesktopShortcuts(showDockedChrome, {
     back: navShortcut("back"),
@@ -426,7 +432,7 @@ export function PhoneScreen({
   // tracking as the main screen; only the picture they are measured against differs.
   const pipPointer: PipPointer = (phase, event, rect) => {
     if (phase === "down") {
-      if (offline || !mouseOn || event.button !== 0 || replaying) return;
+      if (noInput || !mouseOn || event.button !== 0 || replaying) return;
       const tool: PointerTool = cursorMode ? "mouse" : event.pointerType === "touch" ? "finger" : "mouse";
       dragRef.current = { id: event.pointerId, lastX: event.clientX, lastY: event.clientY, lastSent: performance.now(), tool };
       emitPointer("down", event.clientX, event.clientY, tool, rect);
@@ -617,7 +623,7 @@ export function PhoneScreen({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (offline || !mouseOn || e.button !== 0 || replaying) return;
+    if (noInput || !mouseOn || e.button !== 0 || replaying) return;
     e.preventDefault();
     const tool: PointerTool = cursorMode ? "mouse" : e.pointerType === "touch" ? "finger" : "mouse";
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -644,7 +650,7 @@ export function PhoneScreen({
       emitPointer("move", e.clientX, e.clientY, drag.tool);
       return;
     }
-    if (offline || !mouseOn || e.pointerType === "touch" || e.buttons !== 0) return;
+    if (noInput || !mouseOn || e.pointerType === "touch" || e.buttons !== 0) return;
     const now = performance.now();
     if (now - hoverAt.current < 16) return;
     hoverAt.current = now;
@@ -652,7 +658,7 @@ export function PhoneScreen({
   };
 
   const handlePointerLeave = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current || offline || !mouseOn || e.pointerType === "touch") return;
+    if (dragRef.current || noInput || !mouseOn || e.pointerType === "touch") return;
     emitPointer("leave", e.clientX, e.clientY, "mouse");
   };
 
@@ -695,6 +701,7 @@ export function PhoneScreen({
             else stopRecording();
           }}
           aria-label={recording ? "Stop recording" : "Record touches"}
+          disabled={noInput && !recording}
           data-gesture-record
           className={recordClass}
         >
@@ -754,7 +761,7 @@ export function PhoneScreen({
                 key={action}
                 type="button"
                 variant="ghost"
-                disabled={offline}
+                disabled={noInput}
                 onClick={() => onNav(action)}
                 {...navHint(action, name)}
                 aria-label={
@@ -775,7 +782,7 @@ export function PhoneScreen({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={offline || refreshing}
+                disabled={noInput || refreshing}
                 onClick={() => void refreshVideo()}
                 aria-label="Refresh video"
                 data-video-refresh
@@ -796,13 +803,13 @@ export function PhoneScreen({
               </Toggle>
             )}
             {fillWindow && !isIos && (
-              <ApkFileButton disabled={offline || installing} onFile={pickApk} />
+              <ApkFileButton disabled={noAdmin || installing} onFile={pickApk} />
             )}
             {fillWindow && (
               <Button
                 type="button"
                 variant="ghost"
-                disabled={offline || capturing || captureTargets.length === 0}
+                disabled={noInput || capturing || captureTargets.length === 0}
                 onClick={() => void takeScreenshot()}
                 aria-label="Screenshot and download"
                 data-control-screenshot
@@ -815,7 +822,7 @@ export function PhoneScreen({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={offline || capturing || captureTargets.length === 0}
+                disabled={noInput || capturing || captureTargets.length === 0}
                 onClick={() => void toggleScreenRecord()}
                 aria-label={screenRecording ? "Stop screen record" : "Start screen record"}
                 data-control-screenrecord
@@ -930,7 +937,7 @@ export function PhoneScreen({
           <Button
             type="button"
             variant="ghost"
-            disabled={offline || capturing || captureTargets.length === 0}
+            disabled={noInput || capturing || captureTargets.length === 0}
             onClick={() => void takeScreenshot()}
             aria-label="Screenshot and download"
             data-control-screenshot
@@ -942,7 +949,7 @@ export function PhoneScreen({
           <Button
             type="button"
             variant="ghost"
-            disabled={offline || capturing || captureTargets.length === 0}
+            disabled={noInput || capturing || captureTargets.length === 0}
             onClick={() => void toggleScreenRecord()}
             aria-label={screenRecording ? "Stop screen record" : "Start screen record"}
             data-control-screenrecord
@@ -970,7 +977,7 @@ export function PhoneScreen({
           <Button
             type="button"
             variant="ghost"
-            disabled={offline || refreshing}
+            disabled={noInput || refreshing}
             onClick={() => void refreshVideo()}
             aria-label="Refresh video"
             data-video-refresh
@@ -981,7 +988,7 @@ export function PhoneScreen({
           </Button>
           {!isIos && (
             <ApkFileButton
-              disabled={offline || installing}
+              disabled={noAdmin || installing}
               onFile={pickApk}
               className={cn(toolControlClass, "text-meta leading-none lg:text-xs")}
             />
@@ -1103,7 +1110,7 @@ export function PhoneScreen({
           <ScrcpyOptions
             targetIds={targetIds}
             serial={device?.serial ?? null}
-            disabled={offline}
+            disabled={noAdmin}
             align={sideDock ? "start" : "center"}
           />
         )}
@@ -1129,7 +1136,7 @@ export function PhoneScreen({
             </Toggle>
           )}
           {!isIos && (
-            <button type="button" className="pc-toggle pc-toggle-md" disabled={offline || actions.busy} onClick={actions.restart} data-device-restart>
+            <button type="button" className="pc-toggle pc-toggle-md" disabled={noInput || actions.busy} onClick={actions.restart} data-device-restart>
               <RotateCcw className="size-4" />
               Restart device
             </button>
@@ -1147,7 +1154,7 @@ export function PhoneScreen({
           <button
             type="button"
             className="pc-toggle pc-toggle-md"
-            disabled={offline || actions.busy}
+            disabled={noInput || actions.busy}
             onClick={actions.rotate}
             title="Rotate the phone a quarter turn (needs the live screen)"
             data-device-rotate
@@ -1189,7 +1196,7 @@ export function PhoneScreen({
               type="button"
               title={item.hint}
               className={cn("pc-toggle pc-toggle-md", item.op === "shutdown" && "pc-toggle-warn")}
-              disabled={offline || actions.busy}
+              disabled={noInput || actions.busy}
               data-quick-action={item.op}
               onClick={() => actions.quick(item.op)}
             >
@@ -1282,7 +1289,7 @@ export function PhoneScreen({
                   key={action}
                   type="button"
                   variant="ghost"
-                  disabled={offline}
+                  disabled={noInput}
                   onClick={() => onNav(action)}
                   aria-label={action === "volume_up" ? "Volume up" : "Volume down"}
                   className={railClass}
@@ -1300,7 +1307,7 @@ export function PhoneScreen({
             data-video-frame={`${videoWidth}x${videoHeight}`}
             data-video-box={fitted.width > 0 ? `${fitted.width}x${fitted.height}` : ""}
             onPointerEnter={(e) => {
-              if (offline || !mouseOn || e.pointerType === "touch" || e.buttons !== 0) return;
+              if (noInput || !mouseOn || e.pointerType === "touch" || e.buttons !== 0) return;
               emitPointer("hover", e.clientX, e.clientY, "mouse");
             }}
             onPointerDown={handlePointerDown}
@@ -1311,7 +1318,7 @@ export function PhoneScreen({
             className={cn(
               "relative shrink-0 touch-none overflow-hidden select-none",
               recording && "ring-2 ring-[var(--pc-warn)]",
-              mouseOn && !offline ? "cursor-crosshair" : "cursor-default",
+              mouseOn && !noInput ? "cursor-crosshair" : "cursor-default",
             )}
             style={{
               width:
@@ -1325,6 +1332,15 @@ export function PhoneScreen({
                 : phoneWallpaper(device.wallpaperHue),
             }}
           >
+            {readOnly && !offline && (
+              <span
+                data-read-only
+                title="You can watch this phone but not control it."
+                className="pointer-events-none absolute left-2 top-2 z-30 rounded-full bg-black/60 px-2.5 py-1 text-meta text-white"
+              >
+                View only
+              </span>
+            )}
             {/* H264 canvas — always mounted when agent configured so decoder can paint */}
             {configured && !offline && (
               <canvas
@@ -1445,7 +1461,7 @@ export function PhoneScreen({
               <Button
                 type="button"
                 variant="ghost"
-                disabled={offline}
+                disabled={noInput}
                 onClick={() => onNav("power")}
                 aria-label="Power"
                 className={railClass}

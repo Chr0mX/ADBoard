@@ -1,5 +1,6 @@
 "use client";
 
+import { isGlobalAdminSession } from "@/lib/access/session-flags";
 import { useSyncExternalStore } from "react";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
 
@@ -234,6 +235,8 @@ function readSeen() {
 }
 
 async function poll() {
+  // The event log is a Global Admin's: nobody else is asked for it.
+  if (!isGlobalAdminSession()) return;
   try {
     const summary = await fetchSummary(Date.now() - 7 * 86_400_000);
     const seen = readSeen();

@@ -17,11 +17,15 @@ import { MultiDeviceToolbar } from "@/components/adboard/multi-device-toolbar";
 import { SettingsDesktop } from "@/components/adboard/desk/settings-desktop";
 import { StoragePanel } from "@/components/adboard/desk/storage-panel";
 import {
+  AdminPhonesOnly,
   DESK_SECTIONS,
   DeskProvider,
   asSection,
+  useSectionAllowed,
   type DeskSection,
 } from "@/components/adboard/desk/desk-context";
+import { GroupsPanel } from "@/components/adboard/desk/groups-panel";
+import { UsersPanel } from "@/components/adboard/desk/users-panel";
 import { DeveloperPanel } from "@/components/adboard/desk/developer-panel";
 import { FilesPanel } from "@/components/adboard/desk/files-panel";
 import { HostsPanel } from "@/components/adboard/desk/hosts-panel";
@@ -48,7 +52,10 @@ function subscribeWide(onChange: () => void) {
 
 export function ADBoardApp() {
   const [storedSection, setStoredSection] = useStoredString("adboard-section");
-  const section = asSection(storedSection);
+  // A page remembered from an earlier sign-in may not be one this person can open now.
+  const remembered = asSection(storedSection);
+  const rememberedAllowed = useSectionAllowed(remembered);
+  const section: DeskSection = rememberedAllowed ? remembered : "control";
   const {
     devices,
     loading,
@@ -217,7 +224,7 @@ export function ADBoardApp() {
     >
     <div
       className="pc-shell fixed flex flex-col overflow-hidden"
-      data-ui-build="pc-shell-v129"
+      data-ui-build="pc-shell-v130"
     >
       <div className="pc-atmosphere" aria-hidden />
       {/* Keyboard users: jump past the section bar. Visible only when focused. */}
@@ -255,8 +262,16 @@ export function ADBoardApp() {
 
         {!loading && section !== "control" && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {section === "manage" && <ManagePanel />}
-            {section === "apps" && <AppsPanel />}
+            {section === "manage" && (
+              <AdminPhonesOnly>
+                <ManagePanel />
+              </AdminPhonesOnly>
+            )}
+            {section === "apps" && (
+              <AdminPhonesOnly>
+                <AppsPanel />
+              </AdminPhonesOnly>
+            )}
             {section === "files" && <FilesPanel />}
             {section === "macros" && <MacrosDesktop />}
             {section === "automate" && <AutomatePanel />}
@@ -264,6 +279,8 @@ export function ADBoardApp() {
             {section === "hosts" && <HostsPanel desktop />}
             {section === "events" && <EventsPanel desktop />}
             {section === "storage" && <StoragePanel />}
+            {section === "users" && <UsersPanel />}
+            {section === "groups" && <GroupsPanel />}
             {section === "settings" && <SettingsDesktop />}
           </div>
         )}

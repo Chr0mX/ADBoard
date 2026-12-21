@@ -3,6 +3,8 @@
 import { allFailed } from "@/lib/ui/op-results";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useDeviceAudio } from "@/hooks/use-device-audio";
+import { useDeskOptional } from "@/components/adboard/desk/desk-context";
+import { canAdminister } from "@/lib/access/access-core";
 import {
   postScrcpyOptions,
   type ScrcpyOptionsPayload,
@@ -118,7 +120,10 @@ export function useScrcpyOptions({
   );
   const [note, setNote] = useState<string | null>(null);
   const audio = useDeviceAudio(serial, options.audio && !disabled);
-  const ids = targetIds.join(",");
+  const desk = useDeskOptional();
+  // Stream settings are for a phone's Full Admin: never ask the agent to change them on a phone this person may only watch or drive.
+  const adminIds = targetIds.filter((id) => canAdminister(desk?.devices.find((device) => device.id === id)));
+  const ids = adminIds.join(",");
   const syncedIds = useRef("");
 
   useEffect(() => {

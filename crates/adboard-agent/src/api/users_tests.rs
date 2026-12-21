@@ -1105,3 +1105,42 @@ async fn with_several_accounts_a_passkey_sign_in_asks_whose_and_answers_alike_fo
     let ok = &w.log_lines("passkey_login_success")[0];
     assert_eq!((ok["username"].as_str(), ok["client_ip"].as_str()), (Some("alice"), Some("203.0.113.61")));
 }
+
+#[tokio::test]
+async fn a_standard_user_changes_their_own_password_but_not_their_name_and_a_forced_change_is_cleared() {
+    let w = world();
+    let created = json(w.send("POST", "/api/users", &w.server, &[], Some(serde_json::json!({ "username": "erin", "password": "first password 1", "mustChangePassword": true }))).await).await;
+    let id = created["id"].as_str().unwrap().to_string();
+    let post = |path: &str, body: serde_json::Value, cookie: Option<String>| {
+        let mut builder = Request::builder().method("POST").uri(path.to_string()).header("content-type", "application/json").header("host", "adboard.example.com");
+        if let Some(cookie) = cookie {
+            builder = builder.header("cookie", cookie);
+        }
+        let mut request = builder.body(Body::from(body.to_string())).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.70".parse().unwrap(), 4000)));
+        let app = w.app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    let signed = post("/api/login", serde_json::json!({ "username": "erin", "password": "first password 1" }), None).await;
+    let cookie = signed.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let csrf = json(signed).await["csrf"].as_str().unwrap().to_string();
+    let change = |name: Option<&str>, cookie: &str, csrf: &str| {
+        let mut body = serde_json::json!({ "currentPassword": "first password 1", "newPassword": "my new password" });
+        if let Some(name) = name {
+            body["username"] = serde_json::json!(name);
+        }
+        let mut request = Request::builder().method("POST").uri("/api/account/password").header("content-type", "application/json").header("host", "adboard.example.com").header("cookie", cookie).header("x-adboard-csrf", csrf).body(Body::from(body.to_string())).unwrap();
+        request.extensions_mut().insert(ConnectInfo(SocketAddr::new("203.0.113.70".parse().unwrap(), 4000)));
+        let app = w.app.clone();
+        async move { app.oneshot(request).await.unwrap() }
+    };
+    // Renaming oneself is for Global Admins; nothing changes and the password stays.
+    assert_eq!(change(Some("erin2"), &cookie, &csrf).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.auth.users().get(&id).unwrap().username, "erin");
+    assert!(w.auth.users().get(&id).unwrap().must_change_password);
+    // The password change itself works and clears the requirement; the next sign-in is normal.
+    assert_eq!(change(None, &cookie, &csrf).await.status(), StatusCode::OK);
+    assert!(!w.auth.users().get(&id).unwrap().must_change_password);
+    let again = post("/api/login", serde_json::json!({ "username": "erin", "password": "my new password" }), None).await;
+    assert_eq!(json(again).await["mustChangePassword"], false);
+}

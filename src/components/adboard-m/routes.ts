@@ -8,7 +8,7 @@
  *   /m/more           the list of the other sections
  *   /m/more/<id>      one of those sections
  */
-export const MORE_SECTION_IDS = ["manage", "apps", "files", "automate", "developer", "hosts", "events", "storage", "settings"] as const;
+export const MORE_SECTION_IDS = ["manage", "apps", "files", "automate", "developer", "hosts", "events", "storage", "users", "groups", "settings"] as const;
 export type MoreSectionId = (typeof MORE_SECTION_IDS)[number];
 
 export type MobileRoute =

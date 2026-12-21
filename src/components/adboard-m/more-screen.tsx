@@ -18,6 +18,8 @@ import {
   SquareTerminal,
   Type,
   UserRound,
+  Users,
+  Tags,
   Vibrate,
   Volume2,
   Wrench,
@@ -45,6 +47,8 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
   hosts: Server,
   events: Bell,
   storage: HardDrive,
+  users: Users,
+  groups: Tags,
   settings: Settings,
 };
 
@@ -136,8 +140,8 @@ export function MoreScreen(props: MoreScreenProps) {
 
   return (
     <div className="m-more" data-m-more-list>
-      <Group title="Tools">{work.map(navRow)}</Group>
-      <Group title="System">{system.map(navRow)}</Group>
+      {work.length > 0 && <Group title="Tools">{work.map(navRow)}</Group>}
+      {system.length > 0 && <Group title="System">{system.map(navRow)}</Group>}
 
       <Group title="This device" footer="Standard text is larger and keeps pinch zoom on.">
         <button type="button" className="m-row" data-m-taskbar-open onClick={props.onCustomizeTaskbar}>

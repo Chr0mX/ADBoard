@@ -8,22 +8,27 @@ import { ConfirmDialog } from "@/components/adboard/desk/bits";
 import { useDeskOptional } from "@/components/adboard/desk/desk-context";
 import { VirtualDisplayDialog } from "@/components/adboard/virtual-display-dialog";
 import { isVirtualKey } from "@/lib/devices/virtual-display";
+import { agentBaseUrl } from "@/lib/api/auth";
+import { atLeast, levelOf, sectionAllowed, type Level } from "@/lib/access/access-core";
+import { PhoneDetailsDialog } from "@/components/adboard/desk/phone-details-dialog";
+import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 
-const ITEMS = [
-  { id: "reconnect", label: "Reconnect", run: true },
-  { id: "restartAdb", label: "Restart ADB", run: true },
-  { id: "reboot", label: "Reboot", confirm: "Reboot Device?" },
-  { id: "shutdown", label: "Shutdown", confirm: "Shut down device?" },
-  { id: "screenshot", label: "Screenshot", section: "manage" as const, tool: "screenshot" },
-  { id: "record", label: "Record", section: "manage" as const, tool: "record" },
-  { id: "install", label: "Install APK", section: "apps" as const, tool: "install" },
-  { id: "uninstall", label: "Uninstall APK", section: "apps" as const, tool: "packages" },
-  { id: "launch", label: "Launch App", section: "apps" as const, tool: "packages" },
-  { id: "forceStop", label: "Force Stop App", section: "apps" as const, tool: "packages" },
-  { id: "clearData", label: "Clear App Data", section: "apps" as const, tool: "packages" },
-  { id: "shell", label: "Open Shell", section: "developer" as const, tool: "shell" },
-  { id: "files", label: "File Manager", section: "files" as const },
-  { id: "info", label: "Device Information", section: "manage" as const, tool: "info" },
+/** `need`: the level a person must have on the phone (the agent checks the same rule on every request). */
+const ITEMS: Array<{ id: string; label: string; need: Level; run?: boolean; confirm?: string; section?: "manage" | "apps" | "developer" | "files"; tool?: string }> = [
+  { id: "reconnect", label: "Reconnect", run: true, need: "admin" },
+  { id: "restartAdb", label: "Restart ADB", run: true, need: "admin" },
+  { id: "reboot", label: "Reboot", confirm: "Reboot Device?", need: "admin" },
+  { id: "shutdown", label: "Shutdown", confirm: "Shut down device?", need: "admin" },
+  { id: "screenshot", label: "Screenshot", section: "manage", tool: "screenshot", need: "control" },
+  { id: "record", label: "Record", section: "manage", tool: "record", need: "control" },
+  { id: "install", label: "Install APK", section: "apps", tool: "install", need: "admin" },
+  { id: "uninstall", label: "Uninstall APK", section: "apps", tool: "packages", need: "admin" },
+  { id: "launch", label: "Launch App", section: "apps", tool: "packages", need: "control" },
+  { id: "forceStop", label: "Force Stop App", section: "apps", tool: "packages", need: "control" },
+  { id: "clearData", label: "Clear App Data", section: "apps", tool: "packages", need: "admin" },
+  { id: "shell", label: "Open Shell", section: "developer", tool: "shell", need: "admin" },
+  { id: "files", label: "File Manager", section: "files", need: "admin" },
+  { id: "info", label: "Device Information", section: "manage", tool: "info", need: "view" },
 ];
 
 /** What an iPhone's menu offers: what ADBoard can do to one (no adb, APKs, packages or shell). */
@@ -44,11 +49,16 @@ export function DeviceMenu({
   const [confirm, setConfirm] = useState<"reboot" | "shutdown" | null>(null);
   const [busy, setBusy] = useState(false);
   const [virtualOpen, setVirtualOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const session = useAgentSessionInfo();
+  const level = levelOf(device);
   const virtual = isVirtualKey(device.serial);
   const ios = device.platform === "ios";
 
   useEffect(() => {
     const onPointer = (event: PointerEvent) => {
+      // The details dialog is a sibling of the menu: a click inside it is not "outside".
+      if ((event.target as Element | null)?.closest?.("[data-access-dialog]")) return;
       if (!ref.current?.contains(event.target as Node)) onClose();
     };
     const onKey = (event: KeyboardEvent) => {
@@ -104,15 +114,22 @@ export function DeviceMenu({
   }
 
   return createPortal(
+    <>
     <div
       ref={ref}
       data-device-menu={device.id}
       role="menu"
       style={{ visibility: "hidden" }}
-      className="fixed z-50 max-h-[calc(100dvh-1rem)] w-56 overflow-y-auto rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-1 shadow-lg"
+      className={`fixed z-50 max-h-[calc(100dvh-1rem)] w-56 overflow-y-auto rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-1 shadow-lg${detailsOpen ? " hidden" : ""}`}
     >
       {!virtual &&
-        ITEMS.filter((item) => !ios || IOS_ITEM_IDS.has(item.id)).map((item) => (
+        ITEMS.filter(
+          (item) =>
+            (!ios || IOS_ITEM_IDS.has(item.id)) &&
+            atLeast(level, item.need) &&
+            // A page this person cannot open is not offered (Manage, Apps and the rest hold tools for Full Admins).
+            (!item.section || sectionAllowed(item.section, session.isGlobalAdmin, session.capabilities)),
+        ).map((item) => (
         <button
           key={item.id}
           type="button"
@@ -137,7 +154,7 @@ export function DeviceMenu({
           {item.label}
         </button>
       ))}
-      {!ios && (
+      {!ios && atLeast(level, "admin") && (
         <button
           type="button"
           role="menuitem"
@@ -147,6 +164,17 @@ export function DeviceMenu({
           data-virtual-display-item
         >
           {virtual ? "Virtual display" : "Add virtual display"}
+        </button>
+      )}
+      {agentBaseUrl() !== null && (
+        <button
+          type="button"
+          role="menuitem"
+          className="flex min-h-11 w-full items-center rounded-lg px-3 text-left text-sm leading-5 text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
+          onClick={() => setDetailsOpen(true)}
+          data-phone-details-item
+        >
+          {atLeast(level, "admin") ? "Details and access" : "Details"}
         </button>
       )}
       {virtualOpen && <VirtualDisplayDialog device={device} onClose={onClose} />}
@@ -161,7 +189,9 @@ export function DeviceMenu({
           onConfirm={() => void run(confirm)}
         />
       )}
-    </div>,
+    </div>
+    {detailsOpen && <PhoneDetailsDialog device={device} onClose={onClose} />}
+    </>,
     document.body,
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { sharedStoreReadable, sharedStoreWritable } from "@/lib/access/session-flags";
 import { useSyncExternalStore } from "react";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
 import { firstSyncAction } from "@/lib/sync/decide";
@@ -142,7 +143,7 @@ export function createAgentSync({ name, getLocal, applyRemote: applyRemoteRaw, i
   });
 
   const url = () => `${agentBaseUrl() ?? ""}/api/store/${name}`;
-  const enabled = () => typeof window !== "undefined" && agentBaseUrl() !== null;
+  const enabled = () => typeof window !== "undefined" && agentBaseUrl() !== null && sharedStoreReadable(name);
 
   async function fetchShared(): Promise<{ value: unknown; rev: number } | null> {
     try {
@@ -157,6 +158,11 @@ export function createAgentSync({ name, getLocal, applyRemote: applyRemoteRaw, i
   }
 
   async function upload() {
+    // A person who may only read this store keeps their edits in this browser.
+    if (!sharedStoreWritable()) {
+      dirty = false;
+      return;
+    }
     if (inflight) {
       dirty = true;
       return;
@@ -275,7 +281,7 @@ export function createAgentSync({ name, getLocal, applyRemote: applyRemoteRaw, i
     }, PULL_MS);
     // Leaving or reloading with an edit still waiting: send it now.
     window.addEventListener("pagehide", () => {
-      if (!pushTimer || !synced) return;
+      if (!pushTimer || !synced || !sharedStoreWritable()) return;
       clearTimeout(pushTimer);
       pushTimer = null;
       const local = getLocal();

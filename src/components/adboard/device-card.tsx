@@ -8,6 +8,9 @@ import { formatResolution } from "@/lib/devices/coords";
 import type { Device } from "@/lib/devices/types";
 import type { SelectionEvent } from "@/hooks/use-adboard";
 import { DeviceMenu } from "@/components/adboard/device-menu";
+import { Eye } from "lucide-react";
+import { groupsOf, isViewOnly } from "@/lib/access/access-core";
+import { GroupBadges } from "@/components/adboard/desk/access-ui";
 
 interface DeviceCardProps {
   device: Device;
@@ -94,6 +97,7 @@ export const DeviceCard = memo(function DeviceCard({
             <span data-card-name className="min-w-0 truncate t-device leading-5 text-[var(--pc-ink)]">
               {device.name}
             </span>
+            {isViewOnly(device) && <Eye data-card-view-only aria-label="View only" className="size-3.5 shrink-0 text-[var(--pc-muted)]" />}
             {device.battery != null && (
               <span data-card-battery className="ml-auto shrink-0 text-xs text-[var(--pc-muted)]">
                 {device.battery}%
@@ -103,6 +107,7 @@ export const DeviceCard = memo(function DeviceCard({
           <span data-card-model title={detail} className="truncate pl-3 text-xs leading-4 text-[var(--pc-muted)]">
             {detail}
           </span>
+          <GroupBadges groups={groupsOf(device)} className="pl-3 pt-0.5" />
         </button>
         <button
           ref={menuButtonRef}
@@ -169,6 +174,7 @@ export const DeviceCard = memo(function DeviceCard({
           <span data-card-name className="min-w-0 break-words t-device leading-5 text-[var(--pc-ink)]">
             {device.name}
           </span>
+          {isViewOnly(device) && <Eye data-card-view-only aria-label="View only" className="size-3.5 shrink-0 text-[var(--pc-muted)]" />}
         </span>
         <span className="mt-1 flex min-w-0 flex-col items-start gap-0.5 text-xs leading-4 text-[var(--pc-muted)]">
           <span
@@ -199,6 +205,7 @@ export const DeviceCard = memo(function DeviceCard({
           <span data-card-resolution className="max-w-full break-words font-mono text-meta">
             {formatResolution(device.resolution.width, device.resolution.height)}
           </span>
+          <GroupBadges groups={groupsOf(device)} />
           {(device.battery != null || device.temperatureC != null) && (
             <span className="flex flex-wrap gap-x-2">
               {device.battery != null && (

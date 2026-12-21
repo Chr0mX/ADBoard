@@ -6,6 +6,10 @@ import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import type { Device } from "@/lib/devices/types";
 import type { SelectionEvent } from "@/hooks/use-adboard";
 import { useMemo } from "react";
+import { useStoredString } from "@/hooks/use-stored-flag";
+import { NO_GROUP, groupChoices, matchesGroup } from "@/lib/access/access-core";
+import { fieldClass } from "@/components/adboard/desk/access-ui";
+import { cn } from "@/lib/utils";
 
 interface DeviceGridProps {
   devices: Device[];
@@ -30,7 +34,7 @@ function hostLabel(device: Device): string {
 }
 
 export function DeviceGrid({
-  devices,
+  devices: allDevices,
   activeId,
   selectedIds,
   onSelect,
@@ -39,6 +43,11 @@ export function DeviceGrid({
   hostsHeadingOnly = false,
   dense = false,
 }: DeviceGridProps) {
+  // Phones can be tagged with groups: when any are, a filter above the list narrows it to one group.
+  const [storedFilter, setStoredFilter] = useStoredString("adboard-group-filter");
+  const choices = useMemo(() => groupChoices(allDevices), [allDevices]);
+  const filter = storedFilter && (storedFilter === NO_GROUP || choices.some((choice) => choice.id === storedFilter)) ? storedFilter : "";
+  const devices = useMemo(() => allDevices.filter((device) => matchesGroup(device, filter)), [allDevices, filter]);
   const groups = useMemo(() => {
     if (!groupByHost) {
       return [{ key: "all", label: "DEVICES", devices }];
@@ -67,7 +76,25 @@ export function DeviceGrid({
           {multiHost ? "Hosts" : "Devices"}
         </h2>
       )}
+      {choices.length > 0 && (
+        <select
+          aria-label="Show phones in group"
+          data-group-filter
+          value={filter}
+          onChange={(event) => setStoredFilter(event.target.value)}
+          className={cn(fieldClass, "w-full px-2")}
+        >
+          <option value="">All phones</option>
+          {choices.map((choice) => (
+            <option key={choice.id} value={choice.id}>
+              {choice.name}
+            </option>
+          ))}
+          <option value={NO_GROUP}>No group</option>
+        </select>
+      )}
       <WirelessAdb />
+      {filter && devices.length === 0 && <p className="text-sm text-[var(--pc-muted)]">No phones in this group.</p>}
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-4 pr-2">
           {groups.map((group) => (

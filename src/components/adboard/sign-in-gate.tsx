@@ -11,17 +11,31 @@ import {
 } from "react";
 import { KeyRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { changePassword, fetchAgentSession, signIn, signInWithPasskey, signOut } from "@/lib/api/auth";
+import { SESSION_ENDED_EVENT, changePassword, fetchAgentSession, signIn, signInWithPasskey, signOut, type AgentSession } from "@/lib/api/auth";
+import { setGlobalAdminSession } from "@/lib/access/session-flags";
 import { loginUrl } from "@/lib/api/next-url";
 import { passkeyError, passkeyUnavailableReason } from "@/lib/api/passkeys";
 import { usePasskeysSupported } from "@/hooks/use-passkeys-supported";
-
-const MIN_PASSWORD = 8;
+import { SecurityBody } from "@/components/adboard/desk/security-panel";
+import {
+  NO_CAPABILITIES,
+  OPEN_CAPABILITIES,
+  MIN_PASSWORD,
+  type Capabilities,
+  type Role,
+} from "@/lib/access/access-core";
 
 interface SessionInfo {
   /** An account exists, so Account / Sign out make sense. */
   authRequired: boolean;
   username: string | null;
+  /** The name shown for the signed-in person (display name, else username). */
+  displayName: string | null;
+  role: Role | null;
+  /** Global Admins (and a direct visit from the ADBoard computer, or an install with no accounts) see everything. */
+  isGlobalAdmin: boolean;
+  /** What this person may open; the agent enforces the same rules whatever the page shows. */
+  capabilities: Capabilities;
   /** No account yet on a direct LAN visit: offer "Set password". */
   canSetPassword: boolean;
   /** Signed in only because this is a direct visit from the ADBoard computer (nothing to sign out of). */
@@ -33,6 +47,10 @@ interface SessionInfo {
 const SessionContext = createContext<SessionInfo>({
   authRequired: false,
   username: null,
+  displayName: null,
+  role: null,
+  isGlobalAdmin: true,
+  capabilities: OPEN_CAPABILITIES,
   canSetPassword: false,
   viaBypass: false,
   signOut: () => {},
@@ -43,16 +61,61 @@ export function useAgentSessionInfo() {
   return useContext(SessionContext);
 }
 
-type GateState =
-  | { kind: "checking" }
-  | { kind: "ready"; authRequired: boolean; username: string | null; canSetPassword: boolean; viaBypass: boolean }
-  | { kind: "redirecting" }
-  | { kind: "blocked" };
+interface ReadyState {
+  kind: "ready";
+  authRequired: boolean;
+  username: string | null;
+  displayName: string | null;
+  role: Role | null;
+  isGlobalAdmin: boolean;
+  capabilities: Capabilities;
+  mustChangePassword: boolean;
+  canSetPassword: boolean;
+  viaBypass: boolean;
+}
+
+type GateState = { kind: "checking" } | ReadyState | { kind: "redirecting" } | { kind: "blocked" };
+
+/** The open state: no accounts, an older agent, or an agent that cannot be reached (the app shows its own error). */
+const OPEN_STATE: ReadyState = {
+  kind: "ready",
+  authRequired: false,
+  username: null,
+  displayName: null,
+  role: null,
+  isGlobalAdmin: true,
+  capabilities: OPEN_CAPABILITIES,
+  mustChangePassword: false,
+  canSetPassword: false,
+  viaBypass: false,
+};
+
+function readyFrom(session: AgentSession): ReadyState {
+  if (!session.authRequired) return { ...OPEN_STATE, canSetPassword: Boolean(session.canSetPassword) };
+  // An agent from before accounts sends neither field: it restricts nothing.
+  const legacy = session.isGlobalAdmin === undefined && !session.capabilities;
+  const isGlobalAdmin = legacy ? true : Boolean(session.isGlobalAdmin);
+  return {
+    kind: "ready",
+    authRequired: true,
+    username: session.username ?? null,
+    displayName: session.displayName ?? session.username ?? null,
+    role: session.role ?? (isGlobalAdmin ? "global_admin" : "standard"),
+    isGlobalAdmin,
+    capabilities: session.capabilities ?? (isGlobalAdmin ? OPEN_CAPABILITIES : NO_CAPABILITIES),
+    mustChangePassword: Boolean(session.mustChangePassword),
+    canSetPassword: Boolean(session.canSetPassword),
+    viaBypass: Boolean(session.viaBypass),
+  };
+}
+
+/** How often a page left open asks whether it is still signed in and what the person may still open. */
+const SESSION_RECHECK_MS = 30_000;
 
 /**
  * Sends the browser to the login page when the agent has an account and this browser is not signed in
  * (a page opened from a bookmark is redirected by the agent already; this catches a session that ended while
- * the app was open), otherwise renders the app straight away.
+ * the app was open, such as an account an admin just disabled), otherwise renders the app straight away.
  */
 export function SignInGate({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GateState>({ kind: "checking" });
@@ -60,29 +123,46 @@ export function SignInGate({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    fetchAgentSession()
-      .then((session) => {
-        if (cancelled) return;
-        if (!session) setState({ kind: "ready", authRequired: false, username: null, canSetPassword: false, viaBypass: false });
-        else if (session.proxyBlocked) setState({ kind: "blocked" });
-        else if (session.authRequired && !session.authenticated) {
-          setState({ kind: "redirecting" });
-          window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
-        } else
-          setState({
-            kind: "ready",
-            authRequired: session.authRequired,
-            username: session.username ?? null,
-            canSetPassword: Boolean(session.canSetPassword),
-            viaBypass: Boolean(session.viaBypass),
-          });
-      })
-      .catch(() => {
-        // Agent unreachable: let the app show its own connection error.
-        if (!cancelled) setState({ kind: "ready", authRequired: false, username: null, canSetPassword: false, viaBypass: false });
-      });
+    const check = (first: boolean) =>
+      fetchAgentSession()
+        .then((session) => {
+          if (cancelled) return;
+          if (!session) {
+            setGlobalAdminSession(true);
+            setState(OPEN_STATE);
+          }
+          else if (session.proxyBlocked) setState({ kind: "blocked" });
+          else if (session.authRequired && !session.authenticated) {
+            setState({ kind: "redirecting" });
+            window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
+          } else {
+            const next = readyFrom(session);
+            // Code outside React (the shared-store sync, the event poll) asks this; set it before the app mounts.
+            setGlobalAdminSession(next.isGlobalAdmin);
+            // Only replace the state when something the page shows has changed (a re-check must not re-render the app).
+            setState((current) => (current.kind === "ready" && sameReady(current, next) ? current : next));
+          }
+        })
+        .catch(() => {
+          // Agent unreachable: let the app show its own connection error.
+          if (!cancelled && first) setState(OPEN_STATE);
+        });
+    void check(true);
+    const timer = window.setInterval(() => void check(false), SESSION_RECHECK_MS);
+    // A burst of refused calls asks once.
+    let last = 0;
+    const onFocus = () => {
+      if (Date.now() - last < 1500) return;
+      last = Date.now();
+      void check(false);
+    };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener(SESSION_ENDED_EVENT, onFocus);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener(SESSION_ENDED_EVENT, onFocus);
     };
   }, []);
 
@@ -92,10 +172,29 @@ export function SignInGate({ children }: { children: ReactNode }) {
   if (state.kind === "blocked") {
     return <ProxyBlocked />;
   }
+  if (state.mustChangePassword) {
+    // Nothing of the app is loaded until the person has chosen their own password.
+    return (
+      <Screen>
+        <AccountDialog
+          hasAccount
+          forced
+          canRename={false}
+          username={state.username}
+          onClose={() => {}}
+          onSaved={() => window.location.reload()}
+        />
+      </Screen>
+    );
+  }
 
   const info: SessionInfo = {
     authRequired: state.authRequired,
     username: state.username,
+    displayName: state.displayName,
+    role: state.role,
+    isGlobalAdmin: state.isGlobalAdmin,
+    capabilities: state.capabilities,
     canSetPassword: state.canSetPassword,
     viaBypass: state.viaBypass,
     signOut: () => {
@@ -109,15 +208,30 @@ export function SignInGate({ children }: { children: ReactNode }) {
       {accountOpen && (
         <AccountDialog
           hasAccount={state.authRequired}
+          canRename={state.isGlobalAdmin}
           username={state.username}
           onClose={() => setAccountOpen(false)}
           onSaved={(username) => {
             setAccountOpen(false);
-            setState({ kind: "ready", authRequired: true, username, canSetPassword: false, viaBypass: false });
+            setState({ ...state, authRequired: true, username, displayName: state.displayName ?? username, canSetPassword: false, viaBypass: false });
           }}
         />
       )}
     </SessionContext.Provider>
+  );
+}
+
+function sameReady(a: ReadyState, b: ReadyState): boolean {
+  return (
+    a.authRequired === b.authRequired &&
+    a.username === b.username &&
+    a.displayName === b.displayName &&
+    a.role === b.role &&
+    a.isGlobalAdmin === b.isGlobalAdmin &&
+    a.mustChangePassword === b.mustChangePassword &&
+    a.canSetPassword === b.canSetPassword &&
+    a.viaBypass === b.viaBypass &&
+    JSON.stringify(a.capabilities) === JSON.stringify(b.capabilities)
   );
 }
 
@@ -165,9 +279,12 @@ export function Field({ id, label, children }: { id: string; label: string; chil
  */
 export function SignInForm({
   passkeyAvailable,
+  singleAccount = true,
   onSignedIn,
 }: {
   passkeyAvailable: boolean;
+  /** With one account a passkey needs no name; with several the person says whose it is first. */
+  singleAccount?: boolean;
   onSignedIn: (username: string | null) => void;
 }) {
   const [username, setUsername] = useState("");
@@ -176,6 +293,7 @@ export function SignInForm({
   const [error, setError] = useState<string | null>(null);
   const [passkeyNote, setPasskeyNote] = useState<string | null>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const usernameRef = useRef<HTMLInputElement>(null);
   const supported = usePasskeysSupported();
   const unavailable = passkeyAvailable && !supported ? passkeyUnavailableReason() : null;
 
@@ -195,11 +313,16 @@ export function SignInForm({
 
   const usePasskey = async () => {
     if (busy) return;
+    if (!singleAccount && !username.trim()) {
+      setPasskeyNote("Enter your username first, then choose Sign in with a passkey.");
+      usernameRef.current?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     setPasskeyNote(null);
     try {
-      await signInWithPasskey();
+      await signInWithPasskey(singleAccount ? undefined : username);
       const session = await fetchAgentSession().catch(() => null);
       onSignedIn(session?.username ?? null);
     } catch (err) {
@@ -241,6 +364,7 @@ export function SignInForm({
           <Field id="adboard-username" label="Username">
             <input
               id="adboard-username"
+              ref={usernameRef}
               name="username"
               autoComplete="username webauthn"
               autoCapitalize="none"
@@ -281,11 +405,17 @@ function AccountDialog({
   username,
   onClose,
   onSaved,
+  forced = false,
+  canRename = true,
 }: {
   hasAccount: boolean;
   username: string | null;
   onClose: () => void;
   onSaved: (username: string) => void;
+  /** An admin set this password: it must be replaced before anything else (no cancel, no Escape). */
+  forced?: boolean;
+  /** Only a Global Admin changes a username. */
+  canRename?: boolean;
 }) {
   const [name, setName] = useState(username ?? "admin");
   const [current, setCurrent] = useState("");
@@ -295,6 +425,7 @@ function AccountDialog({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (forced) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
@@ -302,10 +433,10 @@ function AccountDialog({
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onClose, forced]);
 
   const problem =
-    !name.trim()
+    canRename && !name.trim()
       ? "Enter a username."
       : next.length < MIN_PASSWORD
         ? `Use at least ${MIN_PASSWORD} characters.`
@@ -326,10 +457,10 @@ function AccountDialog({
     try {
       await changePassword({
         currentPassword: hasAccount ? current : undefined,
-        username: name.trim(),
+        username: canRename ? name.trim() : undefined,
         newPassword: next,
       });
-      onSaved(name.trim());
+      onSaved(canRename ? name.trim() : (username ?? name.trim()));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the password.");
       setBusy(false);
@@ -343,13 +474,18 @@ function AccountDialog({
       aria-labelledby="adboard-account-title"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (!forced && event.target === event.currentTarget) onClose();
       }}
     >
-      <section className="flex w-full max-w-sm flex-col gap-4 rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-6 shadow-lg">
+      <section className="flex max-h-[calc(100dvh-2rem)] w-full max-w-sm flex-col gap-4 overflow-y-auto rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-6 shadow-lg">
         <h2 id="adboard-account-title" className="font-display text-xl font-semibold text-[var(--pc-ink)]">
-          {hasAccount ? "Change password" : "Set a password"}
+          {forced ? "Choose your own password" : hasAccount ? "Change password" : "Set a password"}
         </h2>
+        {forced && (
+          <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
+            An admin set the password you just used. Choose your own to continue.
+          </p>
+        )}
         {!hasAccount && (
           <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
             Required before ADBoard can be reached through a reverse proxy or Cloudflare. Anyone
@@ -357,16 +493,22 @@ function AccountDialog({
           </p>
         )}
         <form onSubmit={submit} className="flex flex-col gap-3" data-account-form>
-          <Field id="adboard-account-username" label="Username">
-            <input
-              id="adboard-account-username"
-              autoComplete="username"
-              autoCapitalize="none"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className={inputClass}
-            />
-          </Field>
+          {canRename ? (
+            <Field id="adboard-account-username" label="Username">
+              <input
+                id="adboard-account-username"
+                autoComplete="username"
+                autoCapitalize="none"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                className={inputClass}
+              />
+            </Field>
+          ) : (
+            <p className="text-sm text-[var(--pc-muted)]">
+              Signed in as <strong className="text-[var(--pc-ink)]">{username}</strong>
+            </p>
+          )}
           {hasAccount && (
             <Field id="adboard-current-password" label="Current password">
               <input
@@ -410,14 +552,27 @@ function AccountDialog({
             </p>
           )}
           <div className="flex gap-2">
-            <Button type="button" variant="ghost" onClick={onClose} className="h-11 flex-1 rounded-xl text-[var(--pc-ink)]">
-              Cancel
-            </Button>
+            {forced ? (
+              <Button type="button" variant="ghost" onClick={() => void signOut().finally(() => window.location.reload())} className="h-11 flex-1 rounded-xl text-[var(--pc-ink)]">
+                Sign out
+              </Button>
+            ) : (
+              <Button type="button" variant="ghost" onClick={onClose} className="h-11 flex-1 rounded-xl text-[var(--pc-ink)]">
+                Cancel
+              </Button>
+            )}
             <Button type="submit" disabled={busy} className={`${primaryClass} flex-1`}>
               {busy ? "Saving…" : hasAccount ? "Change password" : "Set password"}
             </Button>
           </div>
         </form>
+        {hasAccount && !forced && (
+          // Everyone manages their own passkeys here (Settings is for Global Admins).
+          <div className="flex flex-col gap-3 border-t border-[var(--pc-line)] pt-4">
+            <h3 className="font-display text-base font-semibold text-[var(--pc-ink)]">Passkeys and browsers</h3>
+            <SecurityBody />
+          </div>
+        )}
       </section>
     </div>
   );

@@ -19,6 +19,7 @@ import {
 } from "@/lib/devices/fleet-state";
 import { MOCK_DEVICES } from "@/lib/devices/mock-data";
 import { isAuthRefusal } from "@/lib/api/http-error";
+import { canControl } from "@/lib/access/access-core";
 import type {
   ControlMode,
   Device,
@@ -75,8 +76,9 @@ export type SelectionEvent = {
   metaKey: boolean;
 };
 
+/** Phones that take input: online, and this person may control them (a View Only phone is watched, never driven). */
 function controllable(devices: Device[]): Device[] {
-  return devices.filter((d) => d.status === "online");
+  return devices.filter((d) => d.status === "online" && canControl(d));
 }
 
 function initialActiveId(devices: Device[]): string | null {

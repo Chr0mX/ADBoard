@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, useEffect, useRef } from "react";
-import { DESK_SECTIONS, type DeskSection } from "@/components/adboard/desk/desk-context";
+import { useVisibleSections, type DeskSection } from "@/components/adboard/desk/desk-context";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { useEventAlerts } from "@/lib/events/client";
 import { BrandLogo } from "@/components/brand/brand-logo";
@@ -18,6 +18,7 @@ interface ControlHeaderProps {
 
 export function ControlHeader({ onlineCount, totalCount, section, onSection }: ControlHeaderProps) {
   const session = useAgentSessionInfo();
+  const sections = useVisibleSections();
   const alerts = useEventAlerts();
   const badge = section !== "events" && alerts.unseen > 0 ? alerts.unseen : 0;
   // If the tabs do not fit, the bar scrolls: keep the current tab in view.
@@ -46,7 +47,7 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
           onChange={(event) => onSection(event.target.value as DeskSection)}
           className="h-11 w-full min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] px-2.5 text-sm text-[var(--pc-ink)]"
         >
-          {DESK_SECTIONS.map((item) => (
+          {sections.map((item) => (
             <option key={item.id} value={item.id}>
               {item.label}
               {item.id === "events" && badge > 0 ? ` (${badge} new)` : ""}
@@ -61,7 +62,7 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
         data-section-nav
         className="hidden min-w-0 flex-1 gap-1 overflow-x-auto sm:flex"
       >
-        {DESK_SECTIONS.map((item) => (
+        {sections.map((item) => (
           <Fragment key={item.id}>
           {/* Work areas first, then the system pages (the order is unchanged). */}
           {item.id === SYSTEM_FROM && <span aria-hidden className="mx-1.5 my-2 w-px shrink-0 bg-[var(--pc-line)]" />}

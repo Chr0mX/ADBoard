@@ -755,6 +755,10 @@ pub(super) async fn change_password(
         return denied;
     }
     if let Some(name) = body.username.as_deref().map(str::trim).filter(|n| !n.is_empty() && *n != account.username) {
+        // Names are what the audit log and the access lists go by: only a Global Admin changes one.
+        if !account.is_global_admin() {
+            return auth_error(StatusCode::FORBIDDEN, "Only a Global Admin can change a username.");
+        }
         if let Err(message) = auth.users().update(&account.id, crate::users::UserPatch { username: Some(name.to_string()), ..Default::default() }) {
             return auth_error(StatusCode::BAD_REQUEST, &message);
         }

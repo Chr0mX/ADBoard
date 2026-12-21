@@ -23,6 +23,7 @@ import { ConfirmDialog, PanelFrame } from "@/components/adboard/desk/bits";
 import { FolderHint } from "@/components/adboard/desk/data-storage";
 import { formatMs } from "@/components/adboard/macros/fields";
 import { ImportDialog } from "@/components/adboard/macros/import-dialog";
+import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { QueueCard, ScheduleCard } from "@/components/adboard/macros/automation-cards";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
 import {
@@ -67,6 +68,8 @@ function parseCollapsed(raw: string | null): Set<string> {
 }
 
 export function MacrosDesktop() {
+  // Only a Global Admin edits the library, its queue and its schedules; everyone else runs macros on phones they control.
+  const runOnly = !useAgentSessionInfo().isGlobalAdmin;
   const workspace = useMacroWorkspace();
   useRunVersion();
   const desk = useDesk();
@@ -122,23 +125,33 @@ export function MacrosDesktop() {
             data-macro-search
           />
         </label>
-        <button
-          type="button"
-          onClick={create}
-          disabled={tabs.length >= TAB_LIMIT}
-          className="pc-toggle pc-toggle-sm"
-          data-macro-new-tab
-        >
-          <Plus className="size-3.5" aria-hidden /> New macro
-        </button>
-        <span className="ml-auto flex flex-wrap items-center gap-1.5">
-          <MacroSyncNote />
-          <ImportButton onImportFile={(name, text) => setPendingImport({ name, text })} onNotice={setNotice} />
-          <VersionsMenu onNotice={setNotice} />
-          <ExportMenu tabs={tabs} active={active} onNotice={setNotice} />
-        </span>
+        {!runOnly && (
+          <button
+            type="button"
+            onClick={create}
+            disabled={tabs.length >= TAB_LIMIT}
+            className="pc-toggle pc-toggle-sm"
+            data-macro-new-tab
+          >
+            <Plus className="size-3.5" aria-hidden /> New macro
+          </button>
+        )}
+        {!runOnly && (
+          <span className="ml-auto flex flex-wrap items-center gap-1.5">
+            <MacroSyncNote />
+            <ImportButton onImportFile={(name, text) => setPendingImport({ name, text })} onNotice={setNotice} />
+            <VersionsMenu onNotice={setNotice} />
+            <ExportMenu tabs={tabs} active={active} onNotice={setNotice} />
+          </span>
+        )}
       </div>
-      <FolderHint folder="macros" store="macros" itemId={active?.id ?? null} />
+      {runOnly ? (
+        <p className="text-xs text-[var(--pc-muted)]" data-macro-run-only>
+          You can run these macros on phones you control. A Global Admin edits the library.
+        </p>
+      ) : (
+        <FolderHint folder="macros" store="macros" itemId={active?.id ?? null} />
+      )}
       {notice && (
         <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-[var(--pc-accent-soft)] px-3 py-2 text-xs text-[var(--pc-ink)]">
           {notice}
@@ -175,13 +188,16 @@ export function MacrosDesktop() {
               onDelete={() => setConfirmDelete(active)}
               onFocusName={focusName}
               canReorder={sort === "manual" && !query.trim()}
+              runOnly={runOnly}
             />
           ) : (
             <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-[var(--pc-line)] p-6 text-sm text-[var(--pc-muted)]">
-              <p>No macros yet.</p>
-              <button type="button" className="pc-toggle pc-toggle-sm" onClick={create}>
-                <Plus className="size-3.5" aria-hidden /> New macro
-              </button>
+              <p>{runOnly ? "There are no macros to run yet." : "No macros yet."}</p>
+              {!runOnly && (
+                <button type="button" className="pc-toggle pc-toggle-sm" onClick={create}>
+                  <Plus className="size-3.5" aria-hidden /> New macro
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -424,6 +440,7 @@ function Editor({
   onDelete,
   onFocusName,
   canReorder,
+  runOnly,
 }: {
   tab: MacroTab;
   tabs: MacroTab[];
@@ -434,9 +451,12 @@ function Editor({
   onNotice: (message: string) => void;
   onDelete: () => void;
   canReorder: boolean;
+  /** Run and stop only: no renaming, editing, queue or schedule. */
+  runOnly: boolean;
 }) {
   useRunVersion();
-  const [section, setSection] = useState<Section>("steps");
+  const [pickedSection, setSection] = useState<Section>("steps");
+  const section: Section = runOnly ? "run" : pickedSection;
   const running = isRunning(tab.id);
   const index = tabs.indexOf(tab);
   const targets = devices.filter((d) => tab.targetIds.includes(d.id));
@@ -467,6 +487,11 @@ function Editor({
     <div className="flex min-w-0 flex-col gap-3" data-macro-editor={tab.name}>
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-1">
+          {runOnly ? (
+            <h3 className="px-1 font-display text-lg font-semibold text-[var(--pc-ink)]" data-macro-name>
+              {tab.name}
+            </h3>
+          ) : (
           <input
             ref={nameRef}
             aria-label="Macro name"
@@ -484,6 +509,7 @@ function Editor({
             className="w-full rounded-md border border-transparent bg-transparent px-1 font-display text-lg font-semibold text-[var(--pc-ink)] outline-none hover:border-[var(--pc-line)] focus:border-[var(--pc-accent)]"
             data-macro-name
           />
+          )}
           <p className="px-1 text-xs text-[var(--pc-muted)]">
             {tab.group ? `${tab.group} · ` : ""}
             {tab.reference.width}×{tab.reference.height} · {tab.steps.length} step{tab.steps.length === 1 ? "" : "s"} · cycle ≈ {formatMs(cycleMs(tab))}
@@ -515,6 +541,7 @@ function Editor({
               <Play className="size-3.5" aria-hidden /> {runLabel(tab, onlineTargets.length)}
             </button>
           )}
+          {!runOnly && (
           <details className="relative" data-macro-more>
             <summary
               aria-label="More actions"
@@ -547,9 +574,11 @@ function Editor({
               ))}
             </div>
           </details>
+          )}
         </div>
       </header>
 
+      {!runOnly && (
       <div role="tablist" aria-label="Macro sections" className="flex gap-1 border-b border-[var(--pc-line)]" data-macro-sections>
         {SECTIONS.map(([id, label]) => (
           <button
@@ -570,6 +599,7 @@ function Editor({
           </button>
         ))}
       </div>
+      )}
 
       {section === "steps" && <TabWorkspace tab={tab} devices={devices} activeDevice={activeDevice} part="steps" />}
       {section === "run" && (

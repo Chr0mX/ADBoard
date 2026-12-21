@@ -7,6 +7,7 @@
 import { httpErrorMessage } from "@/lib/api/http-error";
 import type { AccessState, AccessValues } from "@/lib/desk/access-settings-core";
 import { decodeCreationOptions, decodeRequestOptions, encodeAssertion, encodeRegistration } from "@/lib/api/passkeys";
+import type { Capabilities, Role } from "@/lib/access/access-core";
 
 let cachedToken: string | null = null;
 let tokenPromise: Promise<string> | null = null;
@@ -28,8 +29,14 @@ export function httpToWs(base: string): string {
   return base;
 }
 
+/** Fired on `window` when the agent says this browser is no longer signed in. The sign-in gate re-checks at once. */
+export const SESSION_ENDED_EVENT = "adboard:session-ended";
+
 /** Bootstrap answered 401: a password is set and this browser is not signed in. */
 export class SignInRequiredError extends Error {}
+
+/** Bootstrap answered 403 with `mustChangePassword`: the account has to choose a new password first. */
+export class PasswordChangeRequiredError extends Error {}
 
 export async function ensureAgentToken(): Promise<string | null> {
   const base = agentBaseUrl();
@@ -40,8 +47,11 @@ export async function ensureAgentToken(): Promise<string | null> {
     tokenPromise = fetch(`${base}/api/bootstrap`, { cache: "no-store", credentials: "include" })
       .then(async (res) => {
         if (!res.ok) {
-          const message = httpErrorMessage(res.status, await res.text(), `bootstrap failed: ${res.status}`);
-          throw res.status === 401 ? new SignInRequiredError(message) : new Error(message);
+          const text = await res.text();
+          const message = httpErrorMessage(res.status, text, `bootstrap failed: ${res.status}`);
+          if (res.status === 401) throw new SignInRequiredError(message);
+          if (res.status === 403 && /"mustChangePassword"\s*:\s*true/.test(text)) throw new PasswordChangeRequiredError(message);
+          throw new Error(message);
         }
         const body = (await res.json()) as { token?: string };
         if (!body.token) {
@@ -52,6 +62,10 @@ export async function ensureAgentToken(): Promise<string | null> {
       })
       .catch((error) => {
         tokenPromise = null;
+        // This browser's sign-in is over (an admin disabled the account, or the session ended): tell the page now.
+        if (error instanceof SignInRequiredError && cachedToken === null && typeof window !== "undefined") {
+          window.dispatchEvent(new Event(SESSION_ENDED_EVENT));
+        }
         throw error;
       });
   }
@@ -131,6 +145,16 @@ export interface AgentSession {
   /** Reached through a proxy while no password is configured. */
   proxyBlocked: boolean;
   username?: string | null;
+  displayName?: string | null;
+  /** `global_admin` or `standard`; a direct visit from the ADBoard computer is a Global Admin. */
+  role?: Role | null;
+  isGlobalAdmin?: boolean;
+  /** The account must choose a new password before anything else. */
+  mustChangePassword?: boolean;
+  /** Only one account exists, so a passkey sign-in needs no user name. */
+  singleAccount?: boolean;
+  /** What this person may open. Absent from older agents (which restrict nothing). */
+  capabilities?: Capabilities;
   /** No account yet and this is a direct LAN visit: offer "Set password". */
   canSetPassword?: boolean;
 }
@@ -147,7 +171,12 @@ export async function fetchAgentSession(): Promise<AgentSession | null> {
   return session;
 }
 
-export async function signIn(username: string, password: string): Promise<void> {
+/** What the sign-in answered besides "yes": the person may have to pick a new password before anything else. */
+export interface SignedIn {
+  mustChangePassword: boolean;
+}
+
+export async function signIn(username: string, password: string): Promise<SignedIn> {
   const base = agentBaseUrl() ?? "";
   const res = await fetch(`${base}/api/login`, {
     method: "POST",
@@ -156,9 +185,28 @@ export async function signIn(username: string, password: string): Promise<void> 
     body: JSON.stringify({ username, password }),
   });
   if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `sign-in failed: ${res.status}`));
-  csrfToken = ((await res.json().catch(() => ({}))) as { csrf?: string }).csrf ?? null;
+  const body = (await res.json().catch(() => ({}))) as { csrf?: string; mustChangePassword?: boolean };
+  csrfToken = body.csrf ?? null;
   cachedToken = null;
   tokenPromise = null;
+  return { mustChangePassword: Boolean(body.mustChangePassword) };
+}
+
+/** Choose a first password with the one-time link an admin gave out. Signs the person in. */
+export async function signInWithSetupLink(token: string, password: string): Promise<SignedIn> {
+  const base = agentBaseUrl() ?? "";
+  const res = await fetch(`${base}/api/login/setup`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, password }),
+  });
+  if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `setup failed: ${res.status}`));
+  const body = (await res.json().catch(() => ({}))) as { csrf?: string; mustChangePassword?: boolean };
+  csrfToken = body.csrf ?? null;
+  cachedToken = null;
+  tokenPromise = null;
+  return { mustChangePassword: Boolean(body.mustChangePassword) };
 }
 
 export async function signOut(): Promise<void> {
@@ -242,11 +290,11 @@ export async function removePasskey(id: string): Promise<void> {
 }
 
 /** Sign in with a registered passkey (browser prompt). Throws when it fails or is closed; the caller falls back to the password. */
-export async function signInWithPasskey(): Promise<void> {
+export async function signInWithPasskey(username?: string): Promise<void> {
   const base = agentBaseUrl() ?? "";
   const post = (path: string, body: unknown) =>
     fetch(`${base}${path}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const started = await post("/api/login/passkey/options", {});
+  const started = await post("/api/login/passkey/options", username?.trim() ? { username: username.trim() } : {});
   if (!started.ok) throw new Error(httpErrorMessage(started.status, await started.text(), `passkey sign-in failed: ${started.status}`));
   const { challengeId, options } = (await started.json()) as { challengeId: string; options: Parameters<typeof decodeRequestOptions>[0] };
   const credential = (await navigator.credentials.get({ publicKey: decodeRequestOptions(options) })) as PublicKeyCredential | null;
