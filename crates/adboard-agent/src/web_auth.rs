@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::access_settings::{self, AccessSettings, EnvSettings, Resolved};
+use crate::access::AccessStore;
 use crate::auth_log::AuthLog;
 use crate::passkeys::PasskeyStore;
 use crate::principal::{Principal, UserRef};
@@ -90,6 +91,8 @@ pub struct WebAuth {
     pub(crate) limiter: RateLimiter,
     pub(crate) log: AuthLog,
     pub(crate) passkeys: PasskeyStore,
+    /// Groups, grants and per-phone details (who may do what to which phone).
+    pub(crate) access: AccessStore,
     /// Bumped whenever a user's access may have changed (disable, delete, role, grants, groups). Live sockets watch it.
     access_version: tokio::sync::watch::Sender<u64>,
 }
@@ -106,7 +109,7 @@ fn session_key(id: &str) -> String {
 }
 
 impl WebAuth {
-    fn build(users: UserStore, passkeys: PasskeyStore, allow_proxy_without_password: bool) -> Self {
+    fn build(users: UserStore, passkeys: PasskeyStore, access: AccessStore, allow_proxy_without_password: bool) -> Self {
         Self {
             users,
             allow_proxy_without_password,
@@ -121,6 +124,7 @@ impl WebAuth {
             limiter: RateLimiter::default(),
             log: AuthLog::memory(),
             passkeys,
+            access,
             access_version: tokio::sync::watch::channel(0).0,
         }
     }
@@ -132,7 +136,7 @@ impl WebAuth {
         if let Some(password) = password.filter(|p| !p.is_empty()) {
             users.ensure_admin(DEFAULT_USERNAME, &password).expect("first account");
         }
-        Self::build(users, PasskeyStore::with(None, None), allow_proxy_without_password)
+        Self::build(users, PasskeyStore::with(None, None), AccessStore::memory(), allow_proxy_without_password)
     }
 
     /// A fixed proxy configuration (tests). The web UI settings are not consulted.
@@ -219,7 +223,8 @@ impl WebAuth {
             ),
             None => {}
         }
-        Self::build(users, passkeys, allow_proxy_without_password)
+        let access = AccessStore::open(file.with_extension("access.json"));
+        Self::build(users, passkeys, access, allow_proxy_without_password)
     }
 
     pub fn from_env() -> Self {
@@ -505,9 +510,10 @@ impl WebAuth {
         self.users.create(new)
     }
 
-    /// Passkeys and sessions of a user who no longer exists.
+    /// Passkeys, grants and sessions of a user who no longer exists.
     pub fn forget_user(&self, user_id: &str) {
         self.passkeys.remove_user(user_id);
+        self.access.forget_user(user_id);
         self.revoke_user(user_id);
     }
 
