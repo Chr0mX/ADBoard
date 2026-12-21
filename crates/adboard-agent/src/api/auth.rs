@@ -4,7 +4,9 @@
 use super::*;
 use crate::auth_log::{self, Entry};
 use crate::proxy::{self, ClientInfo};
-use crate::web_auth::SessionView;
+use crate::principal::{Principal, UserRef};
+use crate::users::{Role, Status, User};
+use crate::web_auth::{Login, SessionView};
 use axum::extract::ConnectInfo;
 use std::net::SocketAddr;
 
@@ -155,12 +157,15 @@ pub(crate) struct RequestAuth {
     pub client: ClientInfo,
     /// A direct visit from this computer (see `ProxyConfig::is_direct_loopback`).
     pub bypass: bool,
+    /// The cookie session of an account that is still active. Ignored on a direct local visit.
     pub session: Option<SessionView>,
+    /// The account behind the cookie, or the local admin; `None` means signed out.
+    pub principal: Option<Principal>,
 }
 
 impl RequestAuth {
     pub fn signed_in(&self) -> bool {
-        self.bypass || self.session.is_some()
+        self.principal.is_some()
     }
 }
 
@@ -176,16 +181,23 @@ pub(super) async fn auth_context(
     let proxy = auth.proxy();
     let client = proxy.resolve(peer, headers);
     let bypass = proxy.is_direct_loopback(peer, headers);
-    let session = if headers.contains_key(header::COOKIE) { auth.session_lookup(headers) } else { None };
-    if bypass && session.is_none() && auth.password_required() && !path_is_static_asset(request.uri().path()) {
-        let username = auth.username().unwrap_or_default();
+    // A direct visit from the ADBoard computer is the local admin whatever cookie the browser holds.
+    let session = if bypass || !headers.contains_key(header::COOKIE) { None } else { auth.session_lookup(headers) };
+    let user = session.as_ref().and_then(|s| auth.user_ref(&s.user_id));
+    let (session, principal) = match (session, user, bypass) {
+        (_, _, true) => (None, auth.password_required().then_some(Principal::LocalAdmin)),
+        (Some(session), Some(user), false) => (Some(session), Some(Principal::User(user))),
+        _ => (None, None),
+    };
+    if bypass && auth.password_required() && !path_is_static_asset(request.uri().path()) {
+        let username = auth.users().primary_admin().map(|u| u.username).unwrap_or_default();
         auth.log.record_bypass(
             Entry::new(auth_log::LOCALHOST_BYPASS, "localhost_bypass", &username, &client)
                 .agent(headers)
                 .why("direct request from this computer"),
         );
     }
-    request.extensions_mut().insert(RequestAuth { client, bypass, session });
+    request.extensions_mut().insert(RequestAuth { client, bypass, session, principal });
     next.run(request).await
 }
 
@@ -238,10 +250,13 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
+/// The gate for everything that is not a page or an open sign-in route. It works out **who** is calling: the shared
+/// server token is the Server principal, a browser's own token is its user, and a plain media link falls back to the
+/// cookie. The principal is stored with the request for the handlers.
 pub(super) async fn require_api_token(
     State(state): State<AppState>,
     Extension(auth): Extension<Arc<WebAuth>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Result<Response, Response> {
     let path = request.uri().path().to_string();
@@ -262,20 +277,27 @@ pub(super) async fn require_api_token(
         return Ok(next.run(request).await);
     }
     let provided = token_from_request(request.headers(), request.uri());
-    match provided {
-        Some(token) if tokens_match(&token, state.api_token()) => Ok(next.run(request).await),
-        // Plain <video>/<img>/download links cannot carry the token header: a signed-in browser's cookie is enough
-        // for these read-only media routes. Everything else still needs the token.
-        _ if is_media_get(request.method(), &path) && ra.as_ref().is_some_and(RequestAuth::signed_in) => {
+    let principal = match provided {
+        Some(token) if tokens_match(&token, state.api_token()) => Some(Principal::Server),
+        Some(token) => auth.token_principal(&token),
+        None => None,
+    }
+    // Plain <video>/<img>/download links cannot carry the token header: a signed-in browser's cookie is enough
+    // for these read-only media routes. Everything else still needs the token.
+    .or_else(|| {
+        if is_media_get(request.method(), &path) {
+            ra.as_ref().and_then(|ra| ra.principal.clone())
+        } else {
+            None
+        }
+    });
+    match principal {
+        Some(principal) => {
+            request.extensions_mut().insert(principal);
             Ok(next.run(request).await)
         }
-        _ => Err(StatusCode::UNAUTHORIZED.into_response()),
+        None => Err(StatusCode::UNAUTHORIZED.into_response()),
     }
-}
-
-#[derive(serde::Serialize)]
-pub(super) struct BootstrapBody {
-    token: String,
 }
 
 pub(super) const PROXY_NEEDS_PASSWORD: &str = "ADBoard is being reached through a reverse proxy without a password. Set ADBOARD_PASSWORD on the ADBoard host (or ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD=1 if Cloudflare Access or similar already protects it).";
@@ -335,7 +357,7 @@ pub(super) fn with_session_cookie(auth: &WebAuth, ra: &RequestAuth, id: &str, mu
 
 /// The signed-in party behind an account route.
 pub(super) enum Actor {
-    Session(SessionView),
+    Session(SessionView, Arc<UserRef>),
     /// Direct visit from this computer.
     Local,
 }
@@ -344,25 +366,49 @@ impl Actor {
     /// Key that ties a passkey ceremony to the browser that started it.
     pub fn owner(&self) -> String {
         match self {
-            Actor::Session(view) => view.key.clone(),
+            Actor::Session(view, _) => view.key.clone(),
             Actor::Local => "local".into(),
         }
     }
 
     pub fn csrf(&self) -> String {
         match self {
-            Actor::Session(view) => view.csrf.clone(),
+            Actor::Session(view, _) => view.csrf.clone(),
             Actor::Local => "local".into(),
         }
+    }
+
+    pub fn principal(&self) -> Principal {
+        match self {
+            Actor::Session(_, user) => Principal::User(Arc::clone(user)),
+            Actor::Local => Principal::LocalAdmin,
+        }
+    }
+
+    pub fn is_global_admin(&self) -> bool {
+        self.principal().is_global_admin()
+    }
+
+    /// Who to name in the log.
+    pub fn name(&self) -> String {
+        self.principal().name()
+    }
+}
+
+/// The account an actor's own-account actions apply to: their own, or (a direct local visit) the first Global Admin.
+pub(super) fn acting_user(auth: &WebAuth, actor: &Actor) -> Option<User> {
+    match actor {
+        Actor::Session(_, user) => auth.users().get(&user.id),
+        Actor::Local => auth.users().primary_admin(),
     }
 }
 
 /// Signed in (cookie, or direct local visit); for changes also a same-origin request carrying the CSRF header.
 pub(super) fn require_actor(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMap, change: bool) -> Result<Actor, Response> {
-    let actor = match (&ra.session, ra.bypass) {
-        (Some(view), _) => Actor::Session(view.clone()),
-        (None, true) => Actor::Local,
-        (None, false) => return Err(auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.")),
+    let actor = match (&ra.session, &ra.principal) {
+        (Some(view), Some(Principal::User(user))) => Actor::Session(view.clone(), Arc::clone(user)),
+        (None, Some(Principal::LocalAdmin)) => Actor::Local,
+        _ => return Err(auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.")),
     };
     if change {
         if !same_origin_ok(auth, ra, headers) {
@@ -376,6 +422,55 @@ pub(super) fn require_actor(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMa
     Ok(actor)
 }
 
+/// Like [`require_actor`], and the actor must be a Global Admin (or the local admin).
+pub(super) fn require_admin(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMap, change: bool) -> Result<Actor, Response> {
+    let actor = require_actor(auth, ra, headers, change)?;
+    if !actor.is_global_admin() {
+        return Err(auth_error(StatusCode::FORBIDDEN, "This needs a Global Admin."));
+    }
+    Ok(actor)
+}
+
+/// Re-ask for the password before a sensitive change: rate-limited, logged, and the same for every kind of visitor.
+/// A direct local visit proves the first Global Admin's password.
+pub(super) async fn verify_current_password(
+    auth: &Arc<WebAuth>,
+    ra: &RequestAuth,
+    headers: &HeaderMap,
+    account: &User,
+    password: &str,
+    what: &str,
+) -> Result<(), Response> {
+    let keys = rate_keys(ra, &account.username);
+    if let Some(wait) = blocked(auth, &keys) {
+        auth.log.record(
+            Entry::new(auth_log::RATE_LIMITED, "password", &account.username, &ra.client)
+                .agent(headers)
+                .why(what),
+        );
+        return Err(too_many(wait));
+    }
+    if !auth.verify_user_password(&account.id, password).await {
+        for key in &keys {
+            auth.limiter.failure(key);
+        }
+        auth.log.record(
+            Entry::new(auth_log::LOGIN_FAILED, "password", &account.username, &ra.client)
+                .agent(headers)
+                .why(&format!("wrong current password ({what})")),
+        );
+        return Err(auth_error(StatusCode::UNAUTHORIZED, "Current password is wrong."));
+    }
+    auth.limiter.success(&keys[1]);
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BootstrapBody {
+    token: String,
+}
+
 pub(super) async fn bootstrap(
     State(state): State<AppState>,
     Extension(auth): Extension<Arc<WebAuth>>,
@@ -383,15 +478,26 @@ pub(super) async fn bootstrap(
     headers: HeaderMap,
 ) -> Response {
     if !origin_allowed_for_bootstrap(&headers) {
-        return auth_error(
-            StatusCode::FORBIDDEN,
-            "This page's origin may not use ADBoard.",
-        );
+        return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
     if auth.password_required() {
-        if !ra.signed_in() {
-            return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
-        }
+        // Accounts exist: every browser gets its own token, tied to its session and user. The shared server token is
+        // never handed out.
+        let token = match (&ra.principal, &ra.session) {
+            (Some(Principal::LocalAdmin), _) => auth.issue_token_for_local_admin(),
+            (Some(Principal::User(user)), Some(session)) => {
+                if auth.users().get(&user.id).is_some_and(|u| u.must_change_password) {
+                    return (
+                        StatusCode::FORBIDDEN,
+                        Json(serde_json::json!({ "error": "Choose a new password first.", "mustChangePassword": true })),
+                    )
+                        .into_response();
+                }
+                auth.issue_token_for_user(&user.id, &session.key)
+            }
+            _ => return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard."),
+        };
+        return Json(BootstrapBody { token }).into_response();
     } else if auth.proxy_blocked(&headers) {
         return auth_error(StatusCode::FORBIDDEN, PROXY_NEEDS_PASSWORD);
     } else if !host_is_direct(&headers) {
@@ -403,10 +509,8 @@ pub(super) async fn bootstrap(
             "Use this computer's IP address, or add the name to ADBOARD_ALLOWED_HOSTS.",
         );
     }
-    Json(BootstrapBody {
-        token: state.api_token().to_string(),
-    })
-    .into_response()
+    // No accounts yet: ADBoard is open on the LAN, as it always was.
+    Json(BootstrapBody { token: state.api_token().to_string() }).into_response()
 }
 
 #[derive(serde::Serialize)]
@@ -417,9 +521,15 @@ pub(super) struct SessionBody {
     proxy_blocked: bool,
     /// Signed-in username (only when authenticated).
     username: Option<String>,
+    display_name: Option<String>,
+    /// `global_admin` or `standard` (a direct local visit is a Global Admin).
+    role: Option<Role>,
+    is_global_admin: bool,
+    /// The account must choose a new password before anything else.
+    must_change_password: bool,
     /// No account yet and this is a direct LAN request: the UI may offer "Set password".
     can_set_password: bool,
-    /// Signed in only because this is a direct visit from this computer.
+    /// Signed in only because this is a direct visit from the ADBoard computer.
     via_bypass: bool,
     /// `password` or `passkey` for a cookie session, `localhost_bypass` for a direct visit.
     method: Option<&'static str>,
@@ -427,6 +537,8 @@ pub(super) struct SessionBody {
     csrf: Option<String>,
     /// A passkey is registered, so the login page can offer it.
     passkey_available: bool,
+    /// Only one account exists, so sign-in needs no user name for a passkey.
+    single_account: bool,
 }
 
 pub(super) async fn session_status(
@@ -436,21 +548,32 @@ pub(super) async fn session_status(
 ) -> Json<SessionBody> {
     let auth_required = auth.password_required();
     let authenticated = auth_required && ra.signed_in();
+    let account = match &ra.principal {
+        Some(Principal::User(user)) => auth.users().get(&user.id),
+        Some(Principal::LocalAdmin) => auth.users().primary_admin(),
+        _ => None,
+    };
     let (method, csrf) = match (&ra.session, authenticated) {
         (Some(view), true) => (Some(view.method), Some(view.csrf.clone())),
         (None, true) => (Some("localhost_bypass"), Some("local".to_string())),
         _ => (None, None),
     };
+    let via_bypass = authenticated && ra.session.is_none();
     Json(SessionBody {
         auth_required,
         authenticated,
         proxy_blocked: auth.proxy_blocked(&headers),
-        username: if authenticated { auth.username() } else { None },
+        username: if authenticated { account.as_ref().map(|u| u.username.clone()) } else { None },
+        display_name: if authenticated { account.as_ref().map(|u| u.label().to_string()) } else { None },
+        role: if authenticated { Some(if via_bypass { Role::GlobalAdmin } else { account.as_ref().map(|u| u.role).unwrap_or_default() }) } else { None },
+        is_global_admin: authenticated && ra.principal.as_ref().is_some_and(Principal::is_global_admin),
+        must_change_password: authenticated && !via_bypass && account.as_ref().is_some_and(|u| u.must_change_password),
         can_set_password: !auth_required && !web_auth::is_proxied(&headers),
-        via_bypass: authenticated && ra.session.is_none(),
+        via_bypass,
         method,
         csrf,
-        passkey_available: auth_required && auth.passkeys.count() > 0,
+        passkey_available: auth_required && !auth.passkeys.users_with_passkeys().is_empty(),
+        single_account: auth.users().list().len() == 1,
     })
 }
 
@@ -461,6 +584,22 @@ pub(super) struct LoginBody {
     password: String,
 }
 
+/// The sign-in response: where the session stands, and whether the person must pick a new password first.
+pub(super) fn signed_in_response(auth: &WebAuth, ra: &RequestAuth, user: &User, method: &'static str, extra: serde_json::Value) -> Response {
+    let (id, csrf) = auth.create_session_for(&user.id, method);
+    auth.users().record_login(&user.id, &ra.client.ip_text());
+    let mut body = serde_json::json!({
+        "ok": true,
+        "csrf": csrf,
+        "mustChangePassword": user.must_change_password,
+        "role": user.role,
+    });
+    if let (Some(map), Some(more)) = (body.as_object_mut(), extra.as_object()) {
+        map.extend(more.clone());
+    }
+    with_session_cookie(auth, ra, &id, Json(body).into_response())
+}
+
 pub(super) async fn login(
     Extension(auth): Extension<Arc<WebAuth>>,
     Extension(ra): Extension<RequestAuth>,
@@ -468,23 +607,19 @@ pub(super) async fn login(
     Json(body): Json<LoginBody>,
 ) -> Response {
     if !same_origin_ok(&auth, &ra, &headers) {
-        return auth_error(
-            StatusCode::FORBIDDEN,
-            "This page's origin may not use ADBoard.",
-        );
+        return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
     if !auth.password_required() {
-        return auth_error(
-            StatusCode::BAD_REQUEST,
-            "No password is configured on this ADBoard host.",
-        );
+        return auth_error(StatusCode::BAD_REQUEST, "No password is configured on this ADBoard host.");
     }
+    let only = auth.users().list();
     let username = body
         .username
         .as_deref()
         .filter(|u| !u.trim().is_empty())
-        .unwrap_or(web_auth::DEFAULT_USERNAME)
-        .to_string();
+        .map(str::to_string)
+        // A single-account install has always signed in as "admin" by default; keep that working.
+        .unwrap_or_else(|| if only.len() == 1 { only[0].username.clone() } else { web_auth::DEFAULT_USERNAME.to_string() });
     let keys = rate_keys(&ra, &username);
     // Before any hashing: a blocked guesser costs nothing.
     if let Some(wait) = blocked(&auth, &keys) {
@@ -495,22 +630,57 @@ pub(super) async fn login(
         );
         return too_many(wait);
     }
-    if !auth.verify_login(&username, &body.password).await {
-        for key in &keys {
-            auth.limiter.failure(key);
+    match auth.authenticate(&username, &body.password).await {
+        Login::Ok(user) => {
+            auth.limiter.success(&keys[1]);
+            auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &user.username, &ra.client).agent(&headers));
+            signed_in_response(&auth, &ra, &user, "password", serde_json::Value::Null)
         }
-        auth.log.record(
-            Entry::new(auth_log::LOGIN_FAILED, "password", &username, &ra.client)
-                .agent(&headers)
-                .why("wrong username or password"),
-        );
-        warn!(proxied = ra.client.forwarded_present, "failed sign-in");
-        return auth_error(StatusCode::UNAUTHORIZED, "Wrong username or password.");
+        outcome => {
+            for key in &keys {
+                auth.limiter.failure(key);
+            }
+            let reason = if matches!(outcome, Login::Disabled(_)) { "account is disabled" } else { "wrong username or password" };
+            auth.log.record(Entry::new(auth_log::LOGIN_FAILED, "password", &username, &ra.client).agent(&headers).why(reason));
+            warn!(proxied = ra.client.forwarded_present, "failed sign-in");
+            // The person is only ever told "wrong username or password", whichever it was.
+            auth_error(StatusCode::UNAUTHORIZED, "Wrong username or password.")
+        }
     }
-    auth.limiter.success(&keys[1]);
-    auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &username, &ra.client).agent(&headers));
-    let (id, csrf) = auth.create_session_for("password");
-    with_session_cookie(&auth, &ra, &id, Json(serde_json::json!({ "ok": true, "csrf": csrf })).into_response())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SetupBody {
+    token: String,
+    password: String,
+}
+
+/// A new user opens their one-time setup link and chooses a password.
+pub(super) async fn login_setup(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<SetupBody>,
+) -> Response {
+    if !same_origin_ok(&auth, &ra, &headers) {
+        return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
+    }
+    let ip_key = format!("ip:{}", ra.client.ip_text());
+    if let Some(wait) = blocked(&auth, std::slice::from_ref(&ip_key)) {
+        return too_many(wait);
+    }
+    let Some(user) = auth.users().find_by_setup_token(body.token.trim()) else {
+        auth.limiter.failure(&ip_key);
+        auth.log.record(Entry::new(auth_log::LOGIN_FAILED, "password", "", &ra.client).agent(&headers).why("setup link is not valid"));
+        return auth_error(StatusCode::UNAUTHORIZED, "This setup link is not valid any more. Ask an admin for a new one.");
+    };
+    let user = match auth.users().set_password(&user.id, &body.password, false) {
+        Ok(user) => user,
+        Err(message) => return auth_error(StatusCode::BAD_REQUEST, &message),
+    };
+    auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &user.username, &ra.client).agent(&headers).why("chose a password from a setup link"));
+    signed_in_response(&auth, &ra, &user, "password", serde_json::Value::Null)
 }
 
 #[derive(serde::Deserialize)]
@@ -523,41 +693,8 @@ pub(super) struct ChangePasswordBody {
     new_password: String,
 }
 
-/// Re-ask for the password before a sensitive change: rate-limited, logged, and the same for every kind of visitor.
-pub(super) async fn verify_current_password(
-    auth: &Arc<WebAuth>,
-    ra: &RequestAuth,
-    headers: &HeaderMap,
-    user: &str,
-    password: &str,
-    what: &str,
-) -> Result<(), Response> {
-    let keys = rate_keys(ra, user);
-    if let Some(wait) = blocked(auth, &keys) {
-        auth.log.record(
-            Entry::new(auth_log::RATE_LIMITED, "password", user, &ra.client)
-                .agent(headers)
-                .why(what),
-        );
-        return Err(too_many(wait));
-    }
-    if !auth.verify_login(user, password).await {
-        for key in &keys {
-            auth.limiter.failure(key);
-        }
-        auth.log.record(
-            Entry::new(auth_log::LOGIN_FAILED, "password", user, &ra.client)
-                .agent(headers)
-                .why(&format!("wrong current password ({what})")),
-        );
-        return Err(auth_error(StatusCode::UNAUTHORIZED, "Current password is wrong."));
-    }
-    auth.limiter.success(&keys[1]);
-    Ok(())
-}
-
-/// Change the account password (signed in, with the current password), or set
-/// the first one from a direct LAN request. Ends every other session.
+/// Change your own password (signed in, with the current password), or set the first one from a direct LAN request.
+/// Ends your other sessions; other people's are not touched.
 pub(super) async fn change_password(
     Extension(auth): Extension<Arc<WebAuth>>,
     Extension(ra): Extension<RequestAuth>,
@@ -565,53 +702,55 @@ pub(super) async fn change_password(
     Json(body): Json<ChangePasswordBody>,
 ) -> Response {
     if !same_origin_ok(&auth, &ra, &headers) {
-        return auth_error(
-            StatusCode::FORBIDDEN,
-            "This page's origin may not use ADBoard.",
-        );
+        return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
-    let current_user = auth.username();
-    match &current_user {
-        Some(user) => {
-            if let Err(denied) = require_actor(&auth, &ra, &headers, true) {
-                return denied;
-            }
-            if let Err(denied) = verify_current_password(&auth, &ra, &headers, user, &body.current_password, "password change").await {
-                return denied;
-            }
+    if !auth.password_required() {
+        if web_auth::is_proxied(&headers) {
+            return auth_error(
+                StatusCode::FORBIDDEN,
+                "Set the first password on the ADBoard host's network, or with ADBOARD_PASSWORD.",
+            );
         }
-        None => {
-            if web_auth::is_proxied(&headers) {
-                return auth_error(
-                    StatusCode::FORBIDDEN,
-                    "Set the first password on the ADBoard host's network, or with ADBOARD_PASSWORD.",
-                );
-            }
+        let username = body.username.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or(web_auth::DEFAULT_USERNAME).to_string();
+        let user = match auth.set_credentials(&username, &body.new_password) {
+            Ok(user) => user,
+            Err(message) => return auth_error(StatusCode::BAD_REQUEST, &message),
+        };
+        info!(username = %user.username, "ADBoard first account created");
+        auth.log.record(Entry::new(auth_log::PASSWORD_CHANGED, "password", &user.username, &ra.client).agent(&headers).why("first account created"));
+        return signed_in_response(&auth, &ra, &user, "password", serde_json::json!({ "username": user.username }));
+    }
+    let actor = match require_actor(&auth, &ra, &headers, true) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
+    if let Err(denied) = verify_current_password(&auth, &ra, &headers, &account, &body.current_password, "password change").await {
+        return denied;
+    }
+    if let Some(name) = body.username.as_deref().map(str::trim).filter(|n| !n.is_empty() && *n != account.username) {
+        if let Err(message) = auth.users().update(&account.id, crate::users::UserPatch { username: Some(name.to_string()), ..Default::default() }) {
+            return auth_error(StatusCode::BAD_REQUEST, &message);
         }
     }
-    let username = body
-        .username
-        .as_deref()
-        .filter(|u| !u.trim().is_empty())
-        .map(str::to_string)
-        .or(current_user)
-        .unwrap_or_else(|| web_auth::DEFAULT_USERNAME.to_string());
-    if let Err(message) = auth.set_credentials(&username, &body.new_password) {
-        return auth_error(StatusCode::BAD_REQUEST, &message);
-    }
-    info!(%username, "ADBoard account password changed");
+    let user = match auth.users().set_password(&account.id, &body.new_password, false) {
+        Ok(user) => user,
+        Err(message) => return auth_error(StatusCode::BAD_REQUEST, &message),
+    };
+    auth.end_sessions_of(&user.id);
+    info!(username = %user.username, "ADBoard account password changed");
     auth.log.record(
-        Entry::new(auth_log::PASSWORD_CHANGED, "password", &username, &ra.client)
+        Entry::new(auth_log::PASSWORD_CHANGED, "password", &user.username, &ra.client)
             .agent(&headers)
-            .why("every other session was signed out"),
+            .why("every other session of this account was signed out"),
     );
-    let (id, csrf) = auth.create_session_for("password");
-    with_session_cookie(
-        &auth,
-        &ra,
-        &id,
-        Json(serde_json::json!({ "ok": true, "username": username, "csrf": csrf })).into_response(),
-    )
+    if matches!(actor, Actor::Local) {
+        // A direct local visit keeps its own access; no browser session is needed.
+        return Json(serde_json::json!({ "ok": true, "username": user.username, "csrf": "local" })).into_response();
+    }
+    signed_in_response(&auth, &ra, &user, "password", serde_json::json!({ "username": user.username }))
 }
 
 pub(super) async fn logout(
@@ -622,11 +761,8 @@ pub(super) async fn logout(
     if !same_origin_ok(&auth, &ra, &headers) {
         return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
-    if ra.session.is_some() {
-        auth.log.record(
-            Entry::new(auth_log::LOGOUT, ra.session.as_ref().map_or("password", |s| s.method), &auth.username().unwrap_or_default(), &ra.client)
-                .agent(&headers),
-        );
+    if let (Some(session), Some(principal)) = (ra.session.as_ref(), ra.principal.as_ref()) {
+        auth.log.record(Entry::new(auth_log::LOGOUT, session.method, &principal.name(), &ra.client).agent(&headers));
     }
     auth.end_session(&headers);
     let mut response = StatusCode::NO_CONTENT.into_response();

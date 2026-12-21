@@ -196,7 +196,11 @@ async fn a_direct_loopback_request_bypasses_the_sign_in() {
         let local = [("host", "127.0.0.1:3848")];
         let boot = rig.send(request("GET", "/api/bootstrap", peer, &local, None)).await;
         assert_eq!(boot.status(), StatusCode::OK, "{peer}");
-        assert!(text(boot).await.contains(&rig.token));
+        let body = text(boot).await;
+        assert!(!body.contains(&rig.token), "a local visit gets its own token, not the shared one");
+        let own = serde_json::from_str::<serde_json::Value>(&body).unwrap()["token"].as_str().unwrap().to_string();
+        let listed = rig.send(request("GET", "/api/devices", peer, &[("host", "127.0.0.1:3848"), (TOKEN_HEADER, own.as_str())], None)).await;
+        assert_eq!(listed.status(), StatusCode::OK, "{peer}");
         let session = json(rig.send(request("GET", "/api/session", peer, &local, None)).await).await;
         assert_eq!(session["authenticated"], true, "{peer}");
         assert_eq!((session["viaBypass"].as_bool(), session["method"].as_str(), session["csrf"].as_str()), (Some(true), Some("localhost_bypass"), Some("local")));

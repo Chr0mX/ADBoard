@@ -27,11 +27,23 @@ struct StoredPasskey {
     passkey: Passkey,
 }
 
+/// One account's passkeys, with the WebAuthn user handle they were made under.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct PasskeyFile {
-    /// Stable WebAuthn user handle for the account.
-    user_id: Uuid,
+struct UserPasskeys {
+    handle: Uuid,
     #[serde(default)]
+    passkeys: Vec<StoredPasskey>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct PasskeyFile {
+    /// Keyed by the account's id.
+    #[serde(default)]
+    users: HashMap<String, UserPasskeys>,
+    /// Files from before there were several accounts held one list; it is moved to the first Global Admin when read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_id: Option<Uuid>,
+    #[serde(default, skip_serializing)]
     passkeys: Vec<StoredPasskey>,
 }
 
@@ -51,8 +63,8 @@ impl From<&StoredPasskey> for PasskeyView {
 }
 
 enum Ceremony {
-    Register { state: PasskeyRegistration, owner: String },
-    Login { state: PasskeyAuthentication },
+    Register { state: PasskeyRegistration, owner: String, user_id: String },
+    Login { state: PasskeyAuthentication, user_id: String },
 }
 
 struct Pending {
@@ -84,20 +96,52 @@ fn random_id() -> String {
 }
 
 impl PasskeyStore {
-    pub fn with(file: Option<PathBuf>) -> Self {
-        let data = file
-            .as_deref()
-            .and_then(read_file)
-            .unwrap_or_else(|| PasskeyFile { user_id: Uuid::new_v4(), passkeys: Vec::new() });
-        Self { file, data: Mutex::new(data), pending: Mutex::new(HashMap::new()) }
+    /// `owner` is the account that inherits a pre-multi-user file's passkeys (the first Global Admin).
+    pub fn with(file: Option<PathBuf>, owner: Option<&str>) -> Self {
+        let mut data = file.as_deref().and_then(read_file).unwrap_or_default();
+        let mut migrated = false;
+        if let Some(owner) = owner {
+            if data.users.is_empty() && (!data.passkeys.is_empty() || data.user_id.is_some()) {
+                let handle = data.user_id.take().unwrap_or_else(Uuid::new_v4);
+                let passkeys = std::mem::take(&mut data.passkeys);
+                data.users.insert(owner.to_string(), UserPasskeys { handle, passkeys });
+                migrated = true;
+            }
+        }
+        let store = Self { file, data: Mutex::new(data), pending: Mutex::new(HashMap::new()) };
+        if migrated {
+            let data = store.data.lock().unwrap_or_else(|e| e.into_inner());
+            if let Err(error) = store.save(&data) {
+                tracing::warn!(%error, "could not store the migrated passkeys");
+            }
+        }
+        store
     }
 
-    pub fn list(&self) -> Vec<PasskeyView> {
-        self.data.lock().unwrap_or_else(|e| e.into_inner()).passkeys.iter().map(PasskeyView::from).collect()
+    pub fn list(&self, user_id: &str) -> Vec<PasskeyView> {
+        let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        data.users.get(user_id).map(|u| u.passkeys.iter().map(PasskeyView::from).collect()).unwrap_or_default()
     }
 
-    pub fn count(&self) -> usize {
-        self.data.lock().unwrap_or_else(|e| e.into_inner()).passkeys.len()
+    pub fn count(&self, user_id: &str) -> usize {
+        self.data.lock().unwrap_or_else(|e| e.into_inner()).users.get(user_id).map_or(0, |u| u.passkeys.len())
+    }
+
+    /// Passkeys registered across every account.
+    pub fn total(&self) -> usize {
+        self.data.lock().unwrap_or_else(|e| e.into_inner()).users.values().map(|u| u.passkeys.len()).sum()
+    }
+
+    /// Accounts that have at least one passkey.
+    pub fn users_with_passkeys(&self) -> Vec<String> {
+        self.data
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .users
+            .iter()
+            .filter(|(_, u)| !u.passkeys.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     fn save(&self, data: &PasskeyFile) -> Result<(), String> {
@@ -119,6 +163,15 @@ impl PasskeyStore {
         id
     }
 
+    /// Whose sign-in a pending challenge is for (without using it up), so a failed attempt can be logged by name.
+    pub fn pending_login_user(&self, id: &str) -> Option<String> {
+        let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        match &pending.get(id)?.ceremony {
+            Ceremony::Login { user_id, .. } => Some(user_id.clone()),
+            _ => None,
+        }
+    }
+
     fn take_pending(&self, id: &str) -> Option<Ceremony> {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         let entry = pending.remove(id)?;
@@ -129,21 +182,23 @@ impl PasskeyStore {
     pub fn start_registration(
         &self,
         webauthn: &Webauthn,
+        user_id: &str,
         username: &str,
         owner: &str,
     ) -> Result<(String, CreationChallengeResponse), String> {
-        let (user_id, exclude) = {
-            let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-            if data.passkeys.len() >= MAX_PASSKEYS {
+        let (handle, exclude) = {
+            let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+            let entry = data.users.entry(user_id.to_string()).or_insert_with(|| UserPasskeys { handle: Uuid::new_v4(), passkeys: Vec::new() });
+            if entry.passkeys.len() >= MAX_PASSKEYS {
                 return Err(format!("At most {MAX_PASSKEYS} passkeys can be registered."));
             }
-            let exclude: Vec<CredentialID> = data.passkeys.iter().map(|p| p.passkey.cred_id().clone()).collect();
-            (data.user_id, exclude)
+            let exclude: Vec<CredentialID> = entry.passkeys.iter().map(|p| p.passkey.cred_id().clone()).collect();
+            (entry.handle, exclude)
         };
         let (options, state) = webauthn
-            .start_passkey_registration(user_id, username, username, (!exclude.is_empty()).then_some(exclude))
+            .start_passkey_registration(handle, username, username, (!exclude.is_empty()).then_some(exclude))
             .map_err(|e| format!("Could not start the passkey registration: {e}"))?;
-        let id = self.put_pending(Ceremony::Register { state, owner: owner.to_string() });
+        let id = self.put_pending(Ceremony::Register { state, owner: owner.to_string(), user_id: user_id.to_string() });
         Ok((id, options))
     }
 
@@ -156,7 +211,7 @@ impl PasskeyStore {
         credential: &RegisterPublicKeyCredential,
     ) -> Result<PasskeyView, String> {
         let name = clean_name(name)?;
-        let Some(Ceremony::Register { state, owner: expected }) = self.take_pending(challenge_id) else {
+        let Some(Ceremony::Register { state, owner: expected, user_id }) = self.take_pending(challenge_id) else {
             return Err("This registration expired. Start again.".into());
         };
         if expected != owner {
@@ -166,20 +221,21 @@ impl PasskeyStore {
             .finish_passkey_registration(credential, &state)
             .map_err(|e| format!("The passkey was not accepted: {e}"))?;
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-        if data.passkeys.iter().any(|p| p.passkey.cred_id() == passkey.cred_id()) {
+        if data.users.values().any(|u| u.passkeys.iter().any(|p| p.passkey.cred_id() == passkey.cred_id())) {
             return Err("This passkey is already registered.".into());
         }
+        let entry = data.users.entry(user_id).or_insert_with(|| UserPasskeys { handle: Uuid::new_v4(), passkeys: Vec::new() });
         let stored = StoredPasskey { id: random_id()[..16].to_string(), name, created: now_text(), last_used: None, passkey };
         let view = PasskeyView::from(&stored);
-        data.passkeys.push(stored);
+        entry.passkeys.push(stored);
         self.save(&data)?;
         Ok(view)
     }
 
-    pub fn start_login(&self, webauthn: &Webauthn) -> Result<(String, RequestChallengeResponse), String> {
+    pub fn start_login(&self, webauthn: &Webauthn, user_id: &str) -> Result<(String, RequestChallengeResponse), String> {
         let keys: Vec<Passkey> = {
             let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-            data.passkeys.iter().map(|p| p.passkey.clone()).collect()
+            data.users.get(user_id).map(|u| u.passkeys.iter().map(|p| p.passkey.clone()).collect()).unwrap_or_default()
         };
         if keys.is_empty() {
             return Err("No passkey is registered for this account.".into());
@@ -187,20 +243,20 @@ impl PasskeyStore {
         let (options, state) = webauthn
             .start_passkey_authentication(&keys)
             .map_err(|e| format!("Could not start the passkey sign-in: {e}"))?;
-        let id = self.put_pending(Ceremony::Login { state });
+        let id = self.put_pending(Ceremony::Login { state, user_id: user_id.to_string() });
         Ok((id, options))
     }
 
-    /// On success the passkey's counter and last-used time are saved.
-    pub fn finish_login(&self, webauthn: &Webauthn, challenge_id: &str, credential: &PublicKeyCredential) -> Result<String, String> {
-        let Some(Ceremony::Login { state }) = self.take_pending(challenge_id) else {
+    /// On success the passkey's counter and last-used time are saved. Returns (account id, passkey name).
+    pub fn finish_login(&self, webauthn: &Webauthn, challenge_id: &str, credential: &PublicKeyCredential) -> Result<(String, String), String> {
+        let Some(Ceremony::Login { state, user_id }) = self.take_pending(challenge_id) else {
             return Err("This sign-in expired. Start again.".into());
         };
         let result = webauthn
             .finish_passkey_authentication(credential, &state)
             .map_err(|e| format!("The passkey was not accepted: {e}"))?;
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(stored) = data.passkeys.iter_mut().find(|p| p.passkey.cred_id() == result.cred_id()) else {
+        let Some(stored) = data.users.get_mut(&user_id).and_then(|u| u.passkeys.iter_mut().find(|p| p.passkey.cred_id() == result.cred_id())) else {
             return Err("This passkey is not registered any more.".into());
         };
         stored.passkey.update_credential(&result);
@@ -209,13 +265,13 @@ impl PasskeyStore {
         if let Err(error) = self.save(&data) {
             tracing::warn!(%error, "passkey counter not saved");
         }
-        Ok(name)
+        Ok((user_id, name))
     }
 
-    pub fn rename(&self, id: &str, name: &str) -> Result<PasskeyView, String> {
+    pub fn rename(&self, user_id: &str, id: &str, name: &str) -> Result<PasskeyView, String> {
         let name = clean_name(name)?;
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(stored) = data.passkeys.iter_mut().find(|p| p.id == id) else {
+        let Some(stored) = data.users.get_mut(user_id).and_then(|u| u.passkeys.iter_mut().find(|p| p.id == id)) else {
             return Err("No such passkey.".into());
         };
         stored.name = name;
@@ -225,14 +281,27 @@ impl PasskeyStore {
     }
 
     /// The removed passkey's name, for the log.
-    pub fn remove(&self, id: &str) -> Result<String, String> {
+    pub fn remove(&self, user_id: &str, id: &str) -> Result<String, String> {
         let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(index) = data.passkeys.iter().position(|p| p.id == id) else {
+        let Some(list) = data.users.get_mut(user_id) else {
             return Err("No such passkey.".into());
         };
-        let removed = data.passkeys.remove(index);
+        let Some(index) = list.passkeys.iter().position(|p| p.id == id) else {
+            return Err("No such passkey.".into());
+        };
+        let removed = list.passkeys.remove(index);
         self.save(&data)?;
         Ok(removed.name)
+    }
+
+    /// An account was deleted: its passkeys go with it.
+    pub fn remove_user(&self, user_id: &str) {
+        let mut data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        if data.users.remove(user_id).is_some() {
+            if let Err(error) = self.save(&data) {
+                tracing::warn!(%error, "could not remove a deleted account's passkeys");
+            }
+        }
     }
 }
 

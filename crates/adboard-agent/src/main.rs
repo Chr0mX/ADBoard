@@ -25,6 +25,7 @@ mod notify;
 mod ocr;
 mod passkeys;
 mod paths;
+mod principal;
 mod proxy;
 mod quiet_cycle;
 mod rate_limit;
@@ -42,6 +43,7 @@ mod video;
 #[allow(dead_code)]
 mod virtual_display;
 mod virtual_display_store;
+mod users;
 mod web_auth;
 
 use crate::adb::adb_binary;

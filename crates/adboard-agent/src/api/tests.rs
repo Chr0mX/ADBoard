@@ -635,7 +635,12 @@ async fn password_sign_in_flow() {
     with_cookie.push(("cookie", cookie.as_str()));
     let boot = app.clone().oneshot(get("/api/bootstrap", &with_cookie)).await.unwrap();
     assert_eq!(boot.status(), StatusCode::OK);
-    assert!(body_text(boot).await.contains(&token));
+    // The browser gets its own token, never the shared server one, and it works for this user.
+    let own: serde_json::Value = serde_json::from_str(&body_text(boot).await).unwrap();
+    let own = own["token"].as_str().unwrap().to_string();
+    assert_ne!(own, token);
+    let listed = app.clone().oneshot(get("/api/devices", &[(TOKEN_HEADER, own.as_str())])).await.unwrap();
+    assert_eq!(listed.status(), StatusCode::OK);
 
     let session = app.clone().oneshot(get("/api/session", &with_cookie)).await.unwrap();
     let text = body_text(session).await;
@@ -649,8 +654,11 @@ async fn password_sign_in_flow() {
     assert_eq!(out.status(), StatusCode::NO_CONTENT);
     assert!(out.headers()[header::SET_COOKIE].to_str().unwrap().contains("Max-Age=0"));
 
-    let after = app.oneshot(get("/api/bootstrap", &with_cookie)).await.unwrap();
+    let after = app.clone().oneshot(get("/api/bootstrap", &with_cookie)).await.unwrap();
     assert_eq!(after.status(), StatusCode::UNAUTHORIZED);
+    // Signing out ended the browser's token as well.
+    let dead = app.oneshot(get("/api/devices", &[(TOKEN_HEADER, own.as_str())])).await.unwrap();
+    assert_eq!(dead.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

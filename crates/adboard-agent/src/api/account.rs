@@ -21,18 +21,42 @@ fn options_burst(auth: &WebAuth, ra: &RequestAuth) -> Option<Response> {
         .map(too_many)
 }
 
-/// Public: the browser asks for a challenge before it shows the passkey prompt.
+#[derive(serde::Deserialize, Default)]
+pub(super) struct PasskeyOptionsBody {
+    #[serde(default)]
+    username: Option<String>,
+}
+
+/// Public: the browser asks for a challenge before it shows the passkey prompt. With several accounts the person names
+/// theirs first; with a single account no name is needed (as it always was).
 pub(super) async fn passkey_login_options(
     Extension(auth): Extension<Arc<WebAuth>>,
     Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
+    Json(body): Json<PasskeyOptionsBody>,
 ) -> Response {
     if !same_origin_ok(&auth, &ra, &headers) {
         return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
-    if !auth.password_required() || auth.passkeys.count() == 0 {
-        return auth_error(StatusCode::NOT_FOUND, "No passkey is registered. Use your password.");
+    let not_registered = || auth_error(StatusCode::NOT_FOUND, "No passkey is registered for this account. Use your password.");
+    if !auth.password_required() {
+        return not_registered();
     }
+    let account = match body.username.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => auth.users().find(name),
+        None => {
+            let all = auth.users().list();
+            if all.len() == 1 {
+                all.into_iter().next()
+            } else {
+                return auth_error(StatusCode::BAD_REQUEST, "Enter your username first, then use the passkey.");
+            }
+        }
+    };
+    // An unknown, disabled or passkey-less name all answer the same.
+    let Some(account) = account.filter(|u| u.is_active() && auth.passkeys.count(&u.id) > 0) else {
+        return not_registered();
+    };
     if let Some(limited) = options_burst(&auth, &ra) {
         return limited;
     }
@@ -40,7 +64,7 @@ pub(super) async fn passkey_login_options(
         Ok(w) => w,
         Err(response) => return response,
     };
-    match auth.passkeys.start_login(&webauthn) {
+    match auth.passkeys.start_login(&webauthn, &account.id) {
         Ok((challenge_id, options)) => Json(serde_json::json!({ "challengeId": challenge_id, "options": options })).into_response(),
         Err(message) => auth_error(StatusCode::BAD_REQUEST, &message),
     }
@@ -62,7 +86,8 @@ pub(super) async fn passkey_login_verify(
     if !same_origin_ok(&auth, &ra, &headers) {
         return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
-    let username = auth.username().unwrap_or_default();
+    let expected = auth.passkeys.pending_login_user(&body.challenge_id).and_then(|id| auth.users().get(&id));
+    let username = expected.as_ref().map(|u| u.username.clone()).unwrap_or_default();
     let ip_key = format!("ip:{}", ra.client.ip_text());
     if let Some(wait) = blocked(&auth, std::slice::from_ref(&ip_key)) {
         auth.log.record(
@@ -76,15 +101,21 @@ pub(super) async fn passkey_login_verify(
         Ok(w) => w,
         Err(response) => return response,
     };
-    match auth.passkeys.finish_login(&webauthn, &body.challenge_id, &body.credential) {
-        Ok(name) => {
+    let outcome = auth
+        .passkeys
+        .finish_login(&webauthn, &body.challenge_id, &body.credential)
+        .and_then(|(user_id, name)| match auth.users().get(&user_id) {
+            Some(user) if user.is_active() => Ok((user, name)),
+            _ => Err("This account is not available.".to_string()),
+        });
+    match outcome {
+        Ok((user, name)) => {
             auth.log.record(
-                Entry::new(auth_log::PASSKEY_LOGIN_SUCCESS, "passkey", &username, &ra.client)
+                Entry::new(auth_log::PASSKEY_LOGIN_SUCCESS, "passkey", &user.username, &ra.client)
                     .agent(&headers)
                     .why(&format!("passkey \"{name}\"")),
             );
-            let (id, csrf) = auth.create_session_for("passkey");
-            with_session_cookie(&auth, &ra, &id, Json(serde_json::json!({ "ok": true, "csrf": csrf })).into_response())
+            super::auth::signed_in_response(&auth, &ra, &user, "passkey", serde_json::Value::Null)
         }
         Err(reason) => {
             auth.limiter.failure(&ip_key);
@@ -103,13 +134,17 @@ pub(super) async fn passkeys_list(
     Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(denied) = require_actor(&auth, &ra, &headers, false) {
-        return denied;
-    }
+    let actor = match require_actor(&auth, &ra, &headers, false) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
     Json(serde_json::json!({
-        "passkeys": auth.passkeys.list(),
+        "passkeys": auth.passkeys.list(&account.id),
         "max": passkeys::MAX_PASSKEYS,
-        "sessions": auth.session_count(),
+        "sessions": auth.session_count_of(&account.id),
     }))
     .into_response()
 }
@@ -123,8 +158,8 @@ pub(super) async fn passkey_register_options(
         Ok(actor) => actor,
         Err(denied) => return denied,
     };
-    let Some(username) = auth.username() else {
-        return auth_error(StatusCode::BAD_REQUEST, "Set a password first; passkeys belong to the account.");
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::BAD_REQUEST, "Set a password first; passkeys belong to an account.");
     };
     if let Some(limited) = options_burst(&auth, &ra) {
         return limited;
@@ -133,7 +168,7 @@ pub(super) async fn passkey_register_options(
         Ok(w) => w,
         Err(response) => return response,
     };
-    match auth.passkeys.start_registration(&webauthn, &username, &actor.owner()) {
+    match auth.passkeys.start_registration(&webauthn, &account.id, &account.username, &actor.owner()) {
         Ok((challenge_id, options)) => Json(serde_json::json!({ "challengeId": challenge_id, "options": options })).into_response(),
         Err(message) => auth_error(StatusCode::BAD_REQUEST, &message),
     }
@@ -162,7 +197,7 @@ pub(super) async fn passkey_register_finish(
         Ok(w) => w,
         Err(response) => return response,
     };
-    let username = auth.username().unwrap_or_default();
+    let username = acting_user(&auth, &actor).map(|u| u.username).unwrap_or_default();
     match auth.passkeys.finish_registration(&webauthn, &body.challenge_id, &actor.owner(), &body.name, &body.credential) {
         Ok(view) => {
             auth.log.record(
@@ -188,10 +223,14 @@ pub(super) async fn passkey_rename(
     Path(id): Path<String>,
     Json(body): Json<RenameBody>,
 ) -> Response {
-    if let Err(denied) = require_actor(&auth, &ra, &headers, true) {
-        return denied;
-    }
-    match auth.passkeys.rename(&id, &body.name) {
+    let actor = match require_actor(&auth, &ra, &headers, true) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
+    match auth.passkeys.rename(&account.id, &id, &body.name) {
         Ok(view) => Json(view).into_response(),
         Err(message) => auth_error(StatusCode::BAD_REQUEST, &message),
     }
@@ -203,13 +242,17 @@ pub(super) async fn passkey_remove(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if let Err(denied) = require_actor(&auth, &ra, &headers, true) {
-        return denied;
-    }
-    match auth.passkeys.remove(&id) {
+    let actor = match require_actor(&auth, &ra, &headers, true) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
+    match auth.passkeys.remove(&account.id, &id) {
         Ok(name) => {
             auth.log.record(
-                Entry::new(auth_log::PASSKEY_REMOVED, "passkey", &auth.username().unwrap_or_default(), &ra.client)
+                Entry::new(auth_log::PASSKEY_REMOVED, "passkey", &account.username, &ra.client)
                     .agent(&headers)
                     .why(&format!("passkey \"{name}\"")),
             );
@@ -228,9 +271,13 @@ pub(super) async fn revoke_other_sessions(
         Ok(actor) => actor,
         Err(denied) => return denied,
     };
-    // A direct local visit has no session of its own, so every cookie session ends.
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
+    // A direct local visit has no session of its own, so every cookie session of the account ends.
     let keep = if matches!(actor, Actor::Local) { String::new() } else { actor.owner() };
-    let revoked = auth.revoke_others(&keep);
+    let revoked = auth.revoke_others(&account.id, &keep);
+    auth.bump_access();
     Json(serde_json::json!({ "revoked": revoked })).into_response()
 }
 
@@ -254,7 +301,7 @@ pub(super) async fn auth_log_list(
     headers: HeaderMap,
     Query(query): Query<LogQuery>,
 ) -> Response {
-    if let Err(denied) = require_actor(&auth, &ra, &headers, false) {
+    if let Err(denied) = require_admin(&auth, &ra, &headers, false) {
         return denied;
     }
     let page = auth.log.query(&auth_log::Query {
@@ -321,7 +368,7 @@ fn access_state(auth: &WebAuth, ra: &RequestAuth, extra: Vec<serde_json::Value>)
             "rpId": proxy.rp_id_for(client),
             "viaBypass": ra.bypass,
         },
-        "passkeys": auth.passkeys.count(),
+        "passkeys": auth.passkeys.total(),
         "warnings": warnings,
     })
 }
@@ -331,7 +378,7 @@ pub(super) async fn access_settings_get(
     Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
 ) -> Response {
-    if let Err(denied) = require_actor(&auth, &ra, &headers, false) {
+    if let Err(denied) = require_admin(&auth, &ra, &headers, false) {
         return denied;
     }
     Json(access_state(&auth, &ra, Vec::new())).into_response()
@@ -361,14 +408,15 @@ pub(super) async fn access_settings_put(
     headers: HeaderMap,
     Json(body): Json<AccessBody>,
 ) -> Response {
-    let actor = match require_actor(&auth, &ra, &headers, true) {
+    let actor = match require_admin(&auth, &ra, &headers, true) {
         Ok(actor) => actor,
         Err(denied) => return denied,
     };
-    let Some(user) = auth.username() else {
+    let Some(account) = acting_user(&auth, &actor) else {
         return auth_error(StatusCode::BAD_REQUEST, "Set a password first; these settings protect the account.");
     };
-    if let Err(denied) = verify_current_password(&auth, &ra, &headers, &user, &body.current_password, "access settings").await {
+    let user = account.username.clone();
+    if let Err(denied) = verify_current_password(&auth, &ra, &headers, &account, &body.current_password, "access settings").await {
         return denied;
     }
     let before = auth.resolved_access();
@@ -429,7 +477,7 @@ pub(super) async fn access_settings_put(
         );
     }
     let mut warnings = Vec::new();
-    if auth.passkeys.count() > 0 && auth.proxy().rp_id_for(&ra.client) != old_rp_id {
+    if auth.passkeys.total() > 0 && auth.proxy().rp_id_for(&ra.client) != old_rp_id {
         warnings.push(warning(
             "passkeys_domain_changed",
             "warn",
@@ -442,7 +490,7 @@ pub(super) async fn access_settings_put(
 
     // A local visit that just turned the skip-sign-in switch off is kept signed in: the password was just proven.
     if matches!(actor, Actor::Local) {
-        let (id, csrf) = auth.create_session_for("password");
+        let (id, csrf) = auth.create_session_for(&account.id, "password");
         state["csrf"] = serde_json::json!(csrf);
         return with_session_cookie(&auth, &ra, &id, Json(state).into_response());
     }
