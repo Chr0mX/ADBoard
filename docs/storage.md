@@ -36,8 +36,10 @@ ADBoard\
 │                    builder_state.json           Shell Automation / Macros editor state, per browser
 │                    macro_queue.json, macro_schedules.json, macro_assignments.json
 │                    wireless_devices.json        saved Wi-Fi ADB phones
-│                    auth.json                    sign-in account (Argon2id hash only)
-│                    auth.passkeys.json           registered passkeys (public keys only)
+│                    auth.json                    the single account of versions before users (left untouched after it was migrated)
+│                    auth.users.json              accounts: name, role, status, Argon2id hash, last sign-in
+│                    auth.access.json            groups, who has which level on which phone or group, phone names and notes
+│                    auth.passkeys.json           registered passkeys per account (public keys only)
 │                    auth.settings.json           proxy and skip-sign-in settings saved from the web page
 │                    monitoring.json              Discord webhook and notification rules, history limits (agent only, never sent to browsers)
 │                    migration.json               what was moved in from older versions

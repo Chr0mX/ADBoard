@@ -1144,3 +1144,62 @@ async fn a_standard_user_changes_their_own_password_but_not_their_name_and_a_for
     let again = post("/api/login", serde_json::json!({ "username": "erin", "password": "my new password" }), None).await;
     assert_eq!(json(again).await["mustChangePassword"], false);
 }
+
+#[tokio::test]
+async fn a_person_fetches_only_the_screenshots_and_recordings_of_phones_they_control() {
+    let w = world();
+    let (viewer_id, viewer) = w.user("vera", UserRole::Standard);
+    let (controller_id, controller) = w.user("carl", UserRole::Standard);
+    w.auth.access.set_grant(&viewer_id, Target::Phone("s24".into()), Some(Level::View)).unwrap();
+    w.auth.access.set_grant(&controller_id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
+    // A real file where a screenshot of s24 (serial R5CW90ABC1) lands, and one for s23 that Carl has no access to.
+    let root = crate::device_ops::files_root();
+    let unique = uuid::Uuid::new_v4().simple().to_string();
+    let (mine, theirs) = (format!("Screenshots/R5CW90ABC1/{unique}.png"), format!("Screenshots/R3CT50XYZ9/{unique}.png"));
+    for rel in [&mine, &theirs] {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"\x89PNG\r\n\x1a\nfake").unwrap();
+    }
+    let wr = &w;
+    let get = |token: &str, path: &str| {
+        let uri = format!("/api/host/files/raw?path={}", path.replace('/', "%2F"));
+        let token = token.to_string();
+        async move { wr.send("GET", &uri, &token, &[], None).await }
+    };
+    // Control: the screenshot of their phone, nothing else of the host's files.
+    assert_eq!(get(&controller, &mine).await.status(), StatusCode::OK);
+    assert_eq!(get(&controller, &format!("Screenshots/R5CW90ABC1/../R3CT50XYZ9/{unique}.png")).await.status(), StatusCode::FORBIDDEN, "no way out of the phone's folder");
+    assert_eq!(get(&controller, "Downloads/anything.bin").await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(get(&controller, "Screenshots").await.status(), StatusCode::FORBIDDEN);
+    // A phone Carl cannot see answers exactly like a phone that does not exist.
+    let hidden = get(&controller, &theirs).await;
+    let missing = get(&controller, "Screenshots/NO-SUCH-SERIAL/1.png").await;
+    assert_eq!((hidden.status(), missing.status()), (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND));
+    assert_eq!(json(hidden).await, json(missing).await);
+    // View Only can watch but not take (or fetch) captures; the listing and everything else of the Files folder stays admin-only.
+    assert_eq!(get(&viewer, &mine).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.send("GET", "/api/host/files", &controller, &[], None).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.send("DELETE", &format!("/api/host/files?path={}", mine.replace('/', "%2F")), &controller, &[], None).await.status(), StatusCode::FORBIDDEN);
+    // A Global Admin is unaffected.
+    assert_eq!(get(&w.server, &theirs).await.status(), StatusCode::OK);
+    for rel in [&mine, &theirs] {
+        let _ = std::fs::remove_file(root.join(rel));
+    }
+}
+
+#[test]
+fn the_first_account_must_be_an_active_global_admin() {
+    let store = crate::users::UserStore::memory();
+    let mut first = standard("first");
+    first.role = UserRole::Standard;
+    assert!(store.create(first).unwrap_err().contains("first account must be an active Global Admin"));
+    let mut disabled = standard("sleepy");
+    disabled.role = UserRole::GlobalAdmin;
+    disabled.status = Status::Disabled;
+    assert!(store.create(disabled).is_err());
+    let mut admin = standard("boss");
+    admin.role = UserRole::GlobalAdmin;
+    assert!(store.create(admin).is_ok());
+    assert!(store.create(standard("second")).is_ok(), "after that anyone may be added");
+}

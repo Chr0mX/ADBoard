@@ -37,6 +37,8 @@ pub(crate) enum Class {
     PhoneBody,
     /// Staging area for uploads: someone who administers at least one phone.
     UploadAdmin,
+    /// A file in the host Files folder: only the screenshots and recordings of a phone the person may control.
+    CaptureFile,
     /// The handler authorizes (the user, group and phone management routes).
     SelfAuthorizing,
     /// Nobody classified it: admin only.
@@ -85,6 +87,7 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
         ["", "api", "apps", "icon" | "meta"] => PhoneQuery("serial", Level::View),
 
         ["", "api", "events", ..] | ["", "api", "notifications", ..] | ["", "api", "quiet-cycle", ..] => Admin,
+        ["", "api", "host", "files", "raw"] if get => CaptureFile,
         ["", "api", "host", ..] | ["", "api", "system", ..] => Admin,
 
         // Shared stores hold server-wide state. Standard users may read the macro library (with phones they cannot see
@@ -219,6 +222,23 @@ impl Ctx {
     }
 }
 
+/// The phone a capture file belongs to: `Screenshots/<serial>/<file>` or `Recordings/<serial>/<file>`, exactly, with no
+/// way to wander out of that folder. Anything else is not a capture.
+fn capture_serial(path: &str) -> Option<String> {
+    if path.contains(['\\', '\0']) {
+        return None;
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    match parts.as_slice() {
+        ["Screenshots" | "Recordings", serial, file]
+            if !serial.is_empty() && !file.is_empty() && ![*serial, *file].iter().any(|p| *p == "." || *p == "..") =>
+        {
+            Some((*serial).to_string())
+        }
+        _ => None,
+    }
+}
+
 fn query_param(uri: &axum::http::Uri, name: &str) -> Option<String> {
     uri.query()?.split('&').find_map(|pair| {
         let (key, value) = pair.split_once('=')?;
@@ -258,6 +278,11 @@ pub(super) async fn authorize(State(state): State<AppState>, request: Request, n
         Class::PhoneQuery(name, need) => match query_param(request.uri(), name) {
             Some(key) if !key.is_empty() => ctx.phone(&state, &key, need, &action).await,
             _ => Err(ctx.hidden("", &action)),
+        },
+        Class::CaptureFile => match capture_serial(&query_param(request.uri(), "path").unwrap_or_default()) {
+            // Taking a screenshot or recording needs Control, and so does fetching what it produced.
+            Some(serial) => ctx.phone(&state, &serial, Level::Control, &action).await,
+            None => ctx.require_admin(&action),
         },
         Class::UploadAdmin => match &ctx.principal {
             Principal::User(user) if ctx.snapshot().admins_any(&user.id) => Ok(()),
@@ -483,7 +508,9 @@ mod tests {
         assert_eq!(c(Method::POST, "/api/sessions/s24/restart"), PhonePath(3, Level::Control));
         assert_eq!(c(Method::POST, "/api/input/tap"), PhoneBody);
         assert_eq!(c(Method::GET, "/api/device/pull"), PhoneQuery("deviceId", Level::Admin));
-        assert_eq!(c(Method::GET, "/api/host/files/raw"), Admin);
+        assert_eq!(c(Method::GET, "/api/host/files/raw"), CaptureFile);
+        assert_eq!(c(Method::GET, "/api/host/files"), Admin);
+        assert_eq!(c(Method::DELETE, "/api/host/files/raw"), Admin);
         assert_eq!(c(Method::GET, "/api/store/macros"), AnyUser);
         assert_eq!(c(Method::PUT, "/api/store/macros"), Admin);
         assert_eq!(c(Method::GET, "/api/store/desk"), Admin);
@@ -503,6 +530,19 @@ mod tests {
         }
         for op in ["shell", "uninstall", "clearData", "files", "mkdir", "delete", "rename", "displaySize", "push", "reboot", "shutdown", "restartAdb", "tweak", "intent", "stayAwake", "anythingNew"] {
             assert_eq!(op_level(op), Level::Admin, "{op}");
+        }
+    }
+
+    #[test]
+    fn only_a_phones_own_capture_files_name_a_phone() {
+        assert_eq!(capture_serial("Screenshots/R5CW90ABC1/1700000000.png").as_deref(), Some("R5CW90ABC1"));
+        assert_eq!(capture_serial("Recordings/R5CW90ABC1/1.mp4").as_deref(), Some("R5CW90ABC1"));
+        for bad in [
+            "", "Screenshots", "Screenshots/R5", "Screenshots/R5/", "Screenshots//a.png", "Screenshots/R5/a/b.png",
+            "Downloads/R5/a.png", "screenshots/R5/a.png", "/Screenshots/R5/a.png", "Screenshots/../x.png", "Screenshots/R5/..",
+            "Screenshots/./a.png", "Screenshots\\R5\\a.png", "Screenshots/R5/a\0.png", "APKs/x.apk",
+        ] {
+            assert_eq!(capture_serial(bad), None, "{bad:?}");
         }
     }
 }

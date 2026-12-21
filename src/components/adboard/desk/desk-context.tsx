@@ -64,14 +64,20 @@ export function useDeskOptional() {
 
 /** The pages this person may open: a Global Admin sees all of them, everyone else only what they can use. */
 export function useVisibleSections() {
-  const { isGlobalAdmin, capabilities } = useAgentSessionInfo();
-  return useMemo(() => DESK_SECTIONS.filter((item) => sectionAllowed(item.id, isGlobalAdmin, capabilities)), [isGlobalAdmin, capabilities]);
+  const { isGlobalAdmin, capabilities, authRequired } = useAgentSessionInfo();
+  return useMemo(
+    () => DESK_SECTIONS.filter((item) => sectionAllowed(item.id, isGlobalAdmin, capabilities) && (authRequired || !ACCOUNT_SECTIONS.has(item.id))),
+    [isGlobalAdmin, capabilities, authRequired],
+  );
 }
+
+/** Pages that mean nothing until accounts exist (set the first password to turn sign-in on). */
+const ACCOUNT_SECTIONS: ReadonlySet<string> = new Set(["users", "groups"]);
 
 /** Whether `section` may be shown to this person (a page remembered from an earlier sign-in may not be). */
 export function useSectionAllowed(section: string): boolean {
-  const { isGlobalAdmin, capabilities } = useAgentSessionInfo();
-  return sectionAllowed(section, isGlobalAdmin, capabilities);
+  const { isGlobalAdmin, capabilities, authRequired } = useAgentSessionInfo();
+  return sectionAllowed(section, isGlobalAdmin, capabilities) && (authRequired || !ACCOUNT_SECTIONS.has(section));
 }
 
 /**

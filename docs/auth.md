@@ -1,4 +1,4 @@
-# Sign-in: passwords, passkeys, proxies and the sign-in log
+# Sign-in, users, groups and access: passwords, passkeys, proxies and the sign-in log
 
 Back to the [README](../README.md). The set-up for publishing ADBoard (Nginx Proxy Manager, Cloudflare) is in [remote-access.md](./remote-access.md); this page is the reference for how sign-in decides who gets in.
 
@@ -27,7 +27,35 @@ Browsers only offer passkeys on **https://** addresses (or `localhost`), and the
 | `ADBOARD_PUBLIC_ORIGIN` (or the settings page) | The address people type, e.g. `https://adboard.example.com`. Used for the passkey origin and RP ID, the `Secure` cookie flag and redirects, whatever the request headers say |
 | `ADBOARD_WEBAUTHN_RP_ID` | Optional. Defaults to the host of the public origin. Use a parent domain (`example.com`) to share passkeys between subdomains. Changing it makes existing passkeys unusable |
 
-Passkeys are stored in `config/auth.passkeys.json` (owner-only permissions). They belong to the single ADBoard account.
+Passkeys are stored in `config/auth.passkeys.json` (owner-only permissions). Each belongs to one account. With one account the passkey button needs no name; with several, you type your username first and then choose "Sign in with a passkey". An unknown name, a disabled account and an account with no passkey all answer the same way. Everyone manages their own passkeys under their name in the top bar (Settings is for Global Admins); a Global Admin can also revoke anyone's from **Users**.
+
+## Users, groups and access
+
+ADBoard has several accounts. An account is either a **Global Admin** (the server's owner: everything, every phone, every page) or a **Standard User** (only what they are given). The first account, the one that existed before, became a Global Admin when this version first started; nothing else about it changed, and its old file is left as it was.
+
+**Who may do what** is set per person on **phones** and on **groups** of phones, at one of four levels:
+
+| Level | What the person can do |
+|---|---|
+| **No Access** (the default) | Nothing. The phone is hidden: it is not in the lists, not in search, not in the live feed, and its id answers exactly like an id that does not exist |
+| **View Only** | See the phone's status and details and watch its screen. No touch, typing, navigation, power, apps, screenshots or settings; every one of those is refused by the server, not just greyed out |
+| **Control** | Everything View Only allows, plus touch, typing, clipboard, navigation, power, volume, launching and stopping apps, screenshots and screen recordings, and running existing macros on that phone. Not settings, installs, files, shell, names or groups |
+| **Full Admin** (of that phone or group) | Everything Control allows, plus the phone's settings, name and notes, its groups, installs and uninstalls, clearing app data, files, shell, stream quality, virtual displays, and who else may use it |
+
+*Full Admin* on a phone or group is not the same as being a Global Admin: it never opens Users, the sign-in log, Settings, Hosts, Storage or the other server-wide pages.
+
+A group is also a tag: a phone can be in several, each with a name and a colour, and its badge shows wherever the phone is listed. Access can be given on a group (every phone in it) and on a single phone.
+
+- **Which level wins.** A level set on a phone for a person beats everything else, even when it is lower (an explicit No Access hides a phone that a group would show). Otherwise the **highest** level among the groups containing the phone applies, and with none, No Access. The Users page shows each phone's effective level and where it came from ("Set on this phone", "From group Lab").
+- **Who manages access.** Global Admins make, rename, colour and delete groups, create people and change anyone's access. A phone's Full Admin edits that phone's name, notes, groups and access list; a group's Full Admin edits that group's name, colour, phones and access list. Nobody can give more than they hold, and nobody but a Global Admin can change a Global Admin.
+- **Automation.** Standard Users run existing macros, and only on phones where they have Control. The macro library, shell scripts, schedules and queues (which run later with nobody present) are Global Admin only.
+- **Not shared with Standard Users.** The event history and notification settings, Hosts and wireless pairing, system storage and backup, the host Files folder, the sign-in log and the Settings pages. A Standard User can still fetch the screenshots and recordings of the phones they control.
+- **Disabling, deleting and lowering take effect at once.** The person's sessions end, their live video, audio and event connections close within a moment, and a lowered level drops the connections that needed the old one. Nothing is cached in the browser that outlives it.
+- **Lockout protection.** The last active Global Admin cannot be deleted, disabled or made a Standard User, by anyone, including themselves. `ADBOARD_RESET_PASSWORD=1` with `ADBOARD_PASSWORD` still recovers a forgotten admin password (it also re-activates that account and makes it a Global Admin).
+
+**Adding people.** On **Users → Add user** give a username (unique, ignoring case), an optional display name and notes, a role, and either an initial password (optionally "choose your own at first sign-in") or a **one-time setup link**: you get a link such as `https://adboard.example.com/login/?setup=…` to send them; it works once and expires after 24 hours, and only a hash of it is kept. Editing a person covers their profile, role, enable/disable, password reset (which signs them out everywhere), passkeys, and delete. The table shows each person's last sign-in time and address.
+
+**Every request is checked by the server.** Each browser gets its own API token, tied to its session and account; the shared server token is no longer given to browsers (it stays valid for ADBoard's own agents and scripts, so keep it secret). A route table classifies every API and WebSocket route as open, any signed-in person, a phone at a given level, or Global Admin only, and a test fails if a route is added without a class. A phone a person cannot see gets the same `404` as a phone that does not exist; a phone they can see but not operate gets a `403` that says what level they have and what is needed. These are JSON errors, never a redirect to the sign-in page. Permission lookups are a hash lookup on an in-memory snapshot (about a microsecond); streams are checked when they connect and again only when someone's access changes, so video is not slowed.
 
 ## Sessions and cookies
 
@@ -130,7 +158,9 @@ Changing the password from a local visit still asks for the current password.
 {"ts":"2026-12-21T04:27:13.412Z","event":"login_failed","method":"password","username":"admin","client_ip":"203.0.113.9","socket_ip":"127.0.0.1","forwarded":"203.0.113.9","proxy_trusted":true,"user_agent":"Mozilla/5.0 …","reason":"wrong username or password"}
 ```
 
-Events: `login_success`, `login_failed`, `logout`, `passkey_registered`, `passkey_removed`, `passkey_login_success`, `passkey_login_failed`, `password_changed`, `rate_limited`, `localhost_bypass`. `client_ip` is the address ADBoard acted on; `socket_ip` is who actually connected; `forwarded` is the header as received and `proxy_trusted` says whether it was believed. Passwords, hashes, session values and passkey data are never written. `localhost_bypass` is written once per address per window so a page of media requests is one line.
+Events: `login_success`, `login_failed`, `logout`, `passkey_registered`, `passkey_removed`, `passkey_login_success`, `passkey_login_failed`, `password_changed`, `rate_limited`, `localhost_bypass`, `settings_changed`, and the account events below. `client_ip` is the address ADBoard acted on; `socket_ip` is who actually connected; `forwarded` is the header as received and `proxy_trusted` says whether it was believed. Passwords, hashes, session values and passkey data are never written. `localhost_bypass` is written once per address per window so a page of media requests is one line.
+
+Account and access changes go in the same file and format, with two optional fields: `actor` (who did it) and `target` (the person, group or phone it was done to). Events: `user_created`, `user_updated`, `user_disabled`, `user_enabled`, `user_deleted`, `password_reset`, `passkey_revoked`, `group_created`, `group_updated`, `group_deleted`, `phone_group_added`, `phone_group_removed`, `phone_updated`, `permission_granted`, `permission_changed`, `permission_revoked`. A refused attempt is `access_denied` with the person, what they tried (`action`), the phone or page (`target`) and their address; repeats of the same attempt are written once a minute so a page that polls cannot fill the log. Only Global Admins see the log.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -175,4 +205,6 @@ The same checks run as tests in `crates/adboard-agent/src/api/auth_tests.rs` (`c
 
 - Passkeys were exercised with Chromium's virtual authenticator and a software authenticator, not with a phone, Windows Hello, Touch ID or a hardware key.
 - No real nginx, Caddy, Traefik or Cloudflare was in front during testing; the proxy behaviour is tested by sending the headers they send.
-- One account only. Sessions do not survive a restart.
+- Sessions do not survive a restart.
+- Real phones, a real remote ADBoard host over the mesh, and real passkey hardware were not available while this was built. Every rule was tested on the mock phone fleet (`cargo test -p adboard-agent users_tests`) and in Chromium at desktop and 390 px width with a Global Admin, a View Only, a Control and a phone-Full-Admin account.
+- Phones that belong to another ADBoard host reach a person through the same checks, but only the local mock fleet exercised them.

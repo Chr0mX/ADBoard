@@ -43,7 +43,7 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 | `ADBOARD_TOKEN` | unset | API token clients must send (`x-adboard-token`). Set it when the bind is not loopback |
 | `ADBOARD_PASSWORD` / `ADBOARD_USERNAME` | unset / `admin` | First account; see [Remote access](remote-access.md) |
 | `ADBOARD_RESET_PASSWORD` | unset | `1` with `ADBOARD_PASSWORD` replaces a forgotten password |
-| `ADBOARD_AUTH_FILE` | `config\auth.json` in the data folder | Where the account hash is stored |
+| `ADBOARD_AUTH_FILE` | `config\auth.json` in the data folder | Where the accounts are stored. `auth.users.json`, `auth.access.json` and `auth.passkeys.json` sit next to it and move with it |
 | `ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD` | unset | `1` skips the password requirement behind a proxy (for example Cloudflare Access) |
 | `ADBOARD_PUBLIC_ORIGIN` / `ADBOARD_WEBAUTHN_RP_ID` | unset | The public address (passkey origin and RP ID, `Secure` cookies, redirects); see [Sign-in](auth.md) |
 | `ADBOARD_TRUST_PROXY` | `off` | Whose `X-Forwarded-*` headers are believed: `off`, a number of proxies, or IPs/CIDRs (`loopback`) |

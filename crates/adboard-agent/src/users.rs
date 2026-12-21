@@ -371,6 +371,10 @@ impl UserStore {
         {
             let mut users = self.users.write().unwrap_or_else(|e| e.into_inner());
             Self::unique(&users, &username, None)?;
+            // Creating the first account turns sign-in on for everyone: it must be able to sign in and to manage the rest.
+            if users.is_empty() && !(user.is_global_admin() && user.is_active()) {
+                return Err("The first account must be an active Global Admin.".into());
+            }
             users.push(user.clone());
         }
         self.persist()?;
@@ -585,6 +589,7 @@ mod tests {
     #[test]
     fn usernames_are_unique_ignoring_case_and_tidy() {
         let store = UserStore::memory();
+        store.create(new_user("boss", Role::GlobalAdmin)).unwrap(); // sign-in needs an admin before anyone else
         let (alice, _) = store.create(new_user("  Alice ", Role::Standard)).unwrap();
         assert_eq!(alice.username, "Alice");
         assert!(store.create(new_user("alice", Role::Standard)).is_err());
@@ -599,6 +604,7 @@ mod tests {
     #[test]
     fn passwords_are_checked_for_length_and_stored_as_argon2id() {
         let store = UserStore::memory();
+        store.create(new_user("boss", Role::GlobalAdmin)).unwrap(); // sign-in needs an admin before anyone else
         let mut short = new_user("short", Role::Standard);
         short.password = Some("abc".into());
         assert!(store.create(short).is_err());
@@ -639,6 +645,7 @@ mod tests {
     #[test]
     fn a_setup_link_is_single_use_and_stored_hashed() {
         let store = UserStore::memory();
+        store.create(new_user("boss", Role::GlobalAdmin)).unwrap(); // sign-in needs an admin before anyone else
         let mut invited = new_user("invited", Role::Standard);
         invited.password = None;
         let (user, token) = store.create(invited).unwrap();
@@ -695,6 +702,7 @@ mod tests {
         let dir = temp_dir();
         let path = dir.join("auth.users.json");
         let store = UserStore::open(path.clone(), None);
+        store.create(new_user("boss", Role::GlobalAdmin)).unwrap(); // sign-in needs an admin before anyone else
         let (alice, _) = store.create(new_user("alice", Role::Standard)).unwrap();
         store.record_login(&alice.id, "203.0.113.9");
         store
