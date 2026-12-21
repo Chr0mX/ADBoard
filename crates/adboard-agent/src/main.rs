@@ -13,6 +13,7 @@ mod env;
 mod events;
 mod logcat;
 mod gesture;
+mod auth_log;
 mod host_files;
 mod ios;
 mod mesh;
@@ -21,8 +22,11 @@ mod mesh_client;
 mod mock;
 mod notify;
 mod ocr;
+mod passkeys;
 mod paths;
+mod proxy;
 mod quiet_cycle;
+mod rate_limit;
 mod scrcpy_control;
 mod scrcpy_video;
 mod session;
@@ -170,7 +174,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // clean stop: the history notes it, so the next start can tell a crash
     // from a normal exit.
     tokio::select! {
-        served = axum::serve(listener, app) => served?,
+        served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => served?,
         _ = stop_signal() => info!("stopping"),
     }
     events::shutdown();

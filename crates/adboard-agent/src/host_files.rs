@@ -127,24 +127,34 @@ pub async fn apply_op(
     }))
 }
 
+/// Download or play a file from the ADBoard files folder. Served by `ServeFile`, so `Range` requests get
+/// `206 Partial Content` with `Content-Range`, `Accept-Ranges`, `ETag` and `Last-Modified`, and the file is
+/// streamed from disk instead of being read into memory.
 pub async fn raw_file(
     Query(query): Query<HostPathQuery>,
+    request: axum::extract::Request,
 ) -> Result<Response, (StatusCode, String)> {
+    use tower::ServiceExt;
     let root = crate::device_ops::files_root();
     let path = crate::device_ops::host_path(&root, &query.path)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let bytes = tokio::fs::read(&path)
+    if !path.is_file() {
+        return Err((StatusCode::NOT_FOUND, "no such file".into()));
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file")
+        .replace(['"', '\\', '\r', '\n'], "_");
+    let mut response = tower_http::services::ServeFile::new(path)
+        .oneshot(request)
         .await
-        .map_err(|e| (StatusCode::NOT_FOUND, e.to_string()))?;
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    Response::builder()
-        .header("content-type", "application/octet-stream")
-        .header(
-            "content-disposition",
-            format!("attachment; filename=\"{name}\""),
-        )
-        .body(axum::body::Body::from(bytes))
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map(axum::body::Body::new);
+    if let Ok(value) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        response.headers_mut().insert(axum::http::header::CONTENT_DISPOSITION, value);
+    }
+    Ok(response)
 }
 
 fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {

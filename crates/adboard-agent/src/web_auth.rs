@@ -1,41 +1,70 @@
-//! Browser sign-in for remote access (reverse proxy / Cloudflare).
+//! Browser sign-in: the account, its sessions, and the services the sign-in routes share.
 //!
 //! The API token alone only stops other websites from driving ADBoard through
 //! a visitor's browser: `/api/bootstrap` hands it to any same-origin caller.
 //! That is fine on a LAN, not on a public hostname. Once an account exists,
-//! bootstrap requires a session cookie from `POST /api/login` (username and
-//! password form). Without an account, bootstrap refuses requests that
-//! arrived through a proxy unless `ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD=1`.
+//! bootstrap requires a session cookie from `POST /api/login` (password) or
+//! `POST /api/login/passkey/verify` (passkey), or a direct visit from this
+//! computer when `ADBOARD_AUTH_BYPASS_LOCALHOST` allows it. Without an account,
+//! bootstrap refuses requests that arrived through a proxy unless
+//! `ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD=1`.
 //!
-//! The account lives in `config/auth.json` in the ADBoard data folder (salted
-//! PBKDF2-SHA256) unless `ADBOARD_AUTH_FILE` says otherwise, so a password
-//! changed in the UI survives restarts. `ADBOARD_PASSWORD` creates the
-//! first account; `ADBOARD_RESET_PASSWORD=1` makes it overwrite the file
-//! (for a forgotten password).
+//! The account lives in `config/auth.json` in the ADBoard data folder (an
+//! Argon2id PHC string; hashes written by older versions, salted PBKDF2-SHA256,
+//! still verify and are upgraded on the next good sign-in) unless
+//! `ADBOARD_AUTH_FILE` says otherwise, so a password changed in the UI survives
+//! restarts. `ADBOARD_PASSWORD` creates the first account;
+//! `ADBOARD_RESET_PASSWORD=1` makes it overwrite the file (for a forgotten
+//! password). Sessions are kept in memory under a SHA-256 of the cookie value.
 
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{Algorithm, Argon2, Params, Version};
 use axum::http::{header, HeaderMap, HeaderValue};
 use ring::rand::SecureRandom;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::auth_log::AuthLog;
+use crate::passkeys::PasskeyStore;
+use crate::proxy::ProxyConfig;
+use crate::rate_limit::RateLimiter;
+
 pub const SESSION_COOKIE: &str = "adboard_session";
 pub const DEFAULT_USERNAME: &str = "admin";
 pub const MIN_PASSWORD_LEN: usize = 8;
-const SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_SESSIONS: usize = 1024;
-const PBKDF2_ITERATIONS: u32 = 210_000;
+/// Argon2id, OWASP's minimum profile (19 MiB, 2 passes, 1 lane).
+const ARGON2_MEMORY_KIB: u32 = 19 * 1024;
+const ARGON2_PASSES: u32 = 2;
+const ARGON2_LANES: u32 = 1;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Credentials {
     username: String,
-    /// Hex.
+    /// Argon2id PHC string (`$argon2id$v=19$m=19456,t=2,p=1$salt$hash`). Empty in files from older versions.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    phc: String,
+    /// Legacy PBKDF2 fields (hex), only read from files written by older versions.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     salt: String,
-    /// Hex PBKDF2-HMAC-SHA256 output.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     hash: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
     iterations: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn argon2() -> Argon2<'static> {
+    let params = Params::new(ARGON2_MEMORY_KIB, ARGON2_PASSES, ARGON2_LANES, None).expect("valid Argon2 parameters");
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
 }
 
 impl Credentials {
@@ -44,23 +73,33 @@ impl Credentials {
         ring::rand::SystemRandom::new()
             .fill(&mut salt)
             .expect("system randomness");
-        let mut hash = [0u8; 32];
-        ring::pbkdf2::derive(
-            ring::pbkdf2::PBKDF2_HMAC_SHA256,
-            NonZeroU32::new(PBKDF2_ITERATIONS).expect("non-zero"),
-            &salt,
-            password.as_bytes(),
-            &mut hash,
-        );
-        Self {
-            username: username.to_string(),
-            salt: to_hex(&salt),
-            hash: to_hex(&hash),
-            iterations: PBKDF2_ITERATIONS,
-        }
+        let salt = SaltString::encode_b64(&salt).expect("16 bytes is a valid salt");
+        let phc = argon2()
+            .hash_password(password.as_bytes(), &salt)
+            .expect("Argon2 hashing")
+            .to_string();
+        Self { username: username.to_string(), phc, salt: String::new(), hash: String::new(), iterations: 0 }
     }
 
+    fn is_legacy(&self) -> bool {
+        self.phc.is_empty()
+    }
+
+    /// (matches, needs a re-hash with the current parameters).
     fn verify(&self, username: &str, password: &str) -> bool {
+        let password_ok = if self.is_legacy() {
+            self.verify_legacy(password)
+        } else {
+            PasswordHash::new(&self.phc)
+                .map(|parsed| argon2().verify_password(password.as_bytes(), &parsed).is_ok())
+                .unwrap_or(false)
+        };
+        // Check both so timing does not reveal which one was wrong.
+        let user_ok = constant_time_eq(self.username.as_bytes(), username.as_bytes());
+        password_ok && user_ok
+    }
+
+    fn verify_legacy(&self, password: &str) -> bool {
         let (Some(salt), Some(hash), Some(iterations)) = (
             from_hex(&self.salt),
             from_hex(&self.hash),
@@ -68,45 +107,99 @@ impl Credentials {
         ) else {
             return false;
         };
-        let password_ok = ring::pbkdf2::verify(
-            ring::pbkdf2::PBKDF2_HMAC_SHA256,
-            iterations,
-            &salt,
-            password.as_bytes(),
-            &hash,
-        )
-        .is_ok();
-        // Check both so timing does not reveal which one was wrong.
-        let user_ok = constant_time_eq(self.username.as_bytes(), username.as_bytes());
-        password_ok && user_ok
+        ring::pbkdf2::verify(ring::pbkdf2::PBKDF2_HMAC_SHA256, iterations, &salt, password.as_bytes(), &hash).is_ok()
     }
+}
+
+/// A signed-in browser, as the routes see it.
+#[derive(Clone, Debug)]
+pub struct SessionView {
+    /// SHA-256 of the cookie value (never the value itself).
+    pub key: String,
+    /// Must come back in `x-adboard-csrf` on state-changing account routes.
+    pub csrf: String,
+    /// `password` or `passkey`.
+    pub method: &'static str,
+}
+
+struct SessionRec {
+    expires: Instant,
+    csrf: String,
+    method: &'static str,
 }
 
 pub struct WebAuth {
     credentials: RwLock<Option<Credentials>>,
     file: Option<PathBuf>,
     allow_proxy_without_password: bool,
-    sessions: Mutex<HashMap<String, Instant>>,
-    /// Bounds concurrent password checks: each one costs ~210k PBKDF2 rounds.
+    /// Keyed by the SHA-256 of the cookie value.
+    sessions: Mutex<HashMap<String, SessionRec>>,
+    session_ttl: Duration,
+    /// Bounds concurrent password checks: each one costs ~19 MiB and tens of milliseconds.
     login_slots: tokio::sync::Semaphore,
+    pub(crate) proxy: ProxyConfig,
+    pub(crate) limiter: RateLimiter,
+    pub(crate) log: AuthLog,
+    pub(crate) passkeys: PasskeyStore,
 }
 
 /// Password checks that may run at once. Extra sign-ins wait their turn.
 const LOGIN_SLOTS: usize = 4;
 
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    ring::rand::SystemRandom::new().fill(&mut buf).expect("system randomness");
+    to_hex(&buf)
+}
+
+fn session_key(id: &str) -> String {
+    to_hex(&Sha256::digest(id.as_bytes()))
+}
+
 impl WebAuth {
-    /// In-memory account (tests, or no writable location).
+    fn build(
+        credentials: Option<Credentials>,
+        file: Option<PathBuf>,
+        allow_proxy_without_password: bool,
+    ) -> Self {
+        let passkey_file = file.as_ref().map(|f| f.with_extension("passkeys.json"));
+        Self {
+            credentials: RwLock::new(credentials),
+            file,
+            allow_proxy_without_password,
+            sessions: Mutex::new(HashMap::new()),
+            session_ttl: DEFAULT_SESSION_TTL,
+            login_slots: tokio::sync::Semaphore::new(LOGIN_SLOTS),
+            proxy: ProxyConfig::default(),
+            limiter: RateLimiter::default(),
+            log: AuthLog::memory(),
+            passkeys: PasskeyStore::with(passkey_file),
+        }
+    }
+
+    /// In-memory account (tests).
+    #[cfg(test)]
     pub fn new(password: Option<String>, allow_proxy_without_password: bool) -> Self {
         let credentials = password
             .filter(|p| !p.is_empty())
             .map(|p| Credentials::new(DEFAULT_USERNAME, &p));
-        Self {
-            credentials: RwLock::new(credentials),
-            file: None,
-            allow_proxy_without_password,
-            sessions: Mutex::new(HashMap::new()),
-            login_slots: tokio::sync::Semaphore::new(LOGIN_SLOTS),
-        }
+        Self::build(credentials, None, allow_proxy_without_password)
+    }
+
+    pub fn with_proxy(mut self, proxy: ProxyConfig) -> Self {
+        self.proxy = proxy;
+        self
+    }
+
+    pub fn with_log(mut self, log: AuthLog) -> Self {
+        self.log = log;
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_session_ttl(mut self, ttl: Duration) -> Self {
+        self.session_ttl = ttl;
+        self
     }
 
     /// Account stored in `file`; env values seed it when the file is absent.
@@ -145,31 +238,34 @@ impl WebAuth {
             }
             (None, None) => None,
         };
-        Self {
-            credentials: RwLock::new(credentials),
-            file: Some(file),
-            allow_proxy_without_password,
-            sessions: Mutex::new(HashMap::new()),
-            login_slots: tokio::sync::Semaphore::new(LOGIN_SLOTS),
-        }
+        Self::build(credentials, Some(file), allow_proxy_without_password)
     }
 
     pub fn from_env() -> Self {
-        let allow = matches!(
-            crate::env::var("ALLOW_PROXY_WITHOUT_PASSWORD").as_deref(),
-            Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
-        );
-        let reset = matches!(
-            crate::env::var("RESET_PASSWORD").as_deref(),
-            Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
-        );
-        let auth = Self::with_file(
+        let flag = |name: &str| {
+            matches!(
+                crate::env::var(name).as_deref(),
+                Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
+            )
+        };
+        let allow = flag("ALLOW_PROXY_WITHOUT_PASSWORD");
+        let reset = flag("RESET_PASSWORD");
+        let ttl_hours = crate::env::var("SESSION_TTL_HOURS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|h| (1..=24 * 365).contains(h));
+        let mut auth = Self::with_file(
             auth_file_path(),
             crate::env::var("USERNAME").ok(),
             crate::env::var("PASSWORD").ok(),
             reset,
             allow,
-        );
+        )
+        .with_proxy(ProxyConfig::from_env())
+        .with_log(AuthLog::from_env());
+        if let Some(hours) = ttl_hours {
+            auth.session_ttl = Duration::from_secs(hours * 3600);
+        }
         if auth.password_required() {
             tracing::info!("ADBoard account configured — the browser UI requires sign-in");
         } else if !allow {
@@ -178,6 +274,10 @@ impl WebAuth {
             );
         }
         auth
+    }
+
+    pub fn session_ttl(&self) -> Duration {
+        self.session_ttl
     }
 
     pub fn password_required(&self) -> bool {
@@ -192,7 +292,7 @@ impl WebAuth {
             .map(|c| c.username.clone())
     }
 
-    /// `check_login` off the async workers: PBKDF2 takes tens of milliseconds
+    /// `check_login` off the async workers: hashing takes tens of milliseconds
     /// and would otherwise stall HTTP, video and input traffic.
     pub async fn verify_login(self: &Arc<Self>, username: &str, password: &str) -> bool {
         let Ok(_slot) = self.login_slots.acquire().await else {
@@ -206,16 +306,36 @@ impl WebAuth {
     }
 
     pub fn check_login(&self, username: &str, password: &str) -> bool {
-        match self.credentials.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            Some(credentials) => credentials.verify(username.trim(), password),
-            None => false,
+        let (ok, legacy) = match self.credentials.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(credentials) => (credentials.verify(username.trim(), password), credentials.is_legacy()),
+            None => return false,
+        };
+        if ok && legacy {
+            self.upgrade_hash(username.trim(), password);
+        }
+        ok
+    }
+
+    /// A good sign-in with an old PBKDF2 hash: store it again as Argon2id. Sessions stay.
+    fn upgrade_hash(&self, username: &str, password: &str) {
+        let fresh = Credentials::new(username, password);
+        if let Some(file) = &self.file {
+            if let Err(error) = write_credentials(file, &fresh) {
+                tracing::warn!(%error, "could not store the upgraded password hash; it stays as it was");
+                return;
+            }
+        }
+        let mut guard = self.credentials.write().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|c| c.is_legacy() && c.username == username) {
+            *guard = Some(fresh);
+            tracing::info!("password hash upgraded to Argon2id");
         }
     }
 
     /// Replace the account. Ends every session; the caller signs in afresh.
     pub fn set_credentials(&self, username: &str, password: &str) -> Result<(), String> {
         let username = username.trim();
-        if username.is_empty() || username.len() > 64 {
+        if username.is_empty() || username.len() > 64 || username.chars().any(char::is_control) {
             return Err("Username must be 1–64 characters.".into());
         }
         if password.chars().count() < MIN_PASSWORD_LEN {
@@ -236,37 +356,63 @@ impl WebAuth {
         !self.password_required() && !self.allow_proxy_without_password && is_proxied(headers)
     }
 
+    /// Start a session and return the cookie value (shown once; only its hash is kept).
+    #[cfg(test)]
     pub fn create_session(&self) -> String {
-        let id = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+        self.create_session_for("password").0
+    }
+
+    /// (cookie value, csrf token).
+    pub fn create_session_for(&self, method: &'static str) -> (String, String) {
+        let id = format!("{}{}", uuid::Uuid::new_v4().simple(), random_hex(16));
+        let csrf = random_hex(16);
         let now = Instant::now();
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, expires| *expires > now);
+        sessions.retain(|_, rec| rec.expires > now);
         if sessions.len() >= MAX_SESSIONS {
             if let Some(oldest) = sessions
                 .iter()
-                .min_by_key(|(_, expires)| **expires)
-                .map(|(id, _)| id.clone())
+                .min_by_key(|(_, rec)| rec.expires)
+                .map(|(key, _)| key.clone())
             {
                 sessions.remove(&oldest);
             }
         }
-        sessions.insert(id.clone(), now + SESSION_TTL);
-        id
+        sessions.insert(session_key(&id), SessionRec { expires: now + self.session_ttl, csrf: csrf.clone(), method });
+        (id, csrf)
     }
 
-    pub fn session_valid(&self, headers: &HeaderMap) -> bool {
-        let Some(id) = session_cookie(headers) else {
-            return false;
-        };
+    /// The live session behind the request's cookie, if any. A hash and a map lookup: cheap enough for every media request.
+    pub fn session_lookup(&self, headers: &HeaderMap) -> Option<SessionView> {
+        let id = session_cookie(headers)?;
+        let key = session_key(&id);
         let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.get(&id).is_some_and(|expires| *expires > Instant::now())
+        let rec = sessions.get(&key).filter(|rec| rec.expires > Instant::now())?;
+        Some(SessionView { key, csrf: rec.csrf.clone(), method: rec.method })
+    }
+
+    #[cfg(test)]
+    pub fn session_valid(&self, headers: &HeaderMap) -> bool {
+        self.session_lookup(headers).is_some()
     }
 
     pub fn end_session(&self, headers: &HeaderMap) {
         if let Some(id) = session_cookie(headers) {
-            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            sessions.remove(&id);
+            self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&session_key(&id));
         }
+    }
+
+    /// Sign every browser out except the one with this session key. Returns how many ended.
+    pub fn revoke_others(&self, keep: &str) -> usize {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let before = sessions.len();
+        sessions.retain(|key, _| key == keep);
+        before - sessions.len()
+    }
+
+    pub fn session_count(&self) -> usize {
+        let now = Instant::now();
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|r| r.expires > now).count()
     }
 }
 
@@ -316,32 +462,9 @@ fn write_or_warn(path: &Path, credentials: &Credentials) {
     }
 }
 
-/// True when a reverse proxy or Cloudflare forwarded the request.
+/// True when a reverse proxy or Cloudflare seems to have forwarded the request (any forwarding header).
 pub fn is_proxied(headers: &HeaderMap) -> bool {
-    [
-        "x-forwarded-for",
-        "x-real-ip",
-        "forwarded",
-        "cf-connecting-ip",
-        "cf-ray",
-    ]
-    .iter()
-    .any(|name| headers.contains_key(*name))
-}
-
-/// The visitor reached the proxy over HTTPS, so cookies can be `Secure`.
-pub fn is_https(headers: &HeaderMap) -> bool {
-    let forwarded_proto = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
-        .unwrap_or(false);
-    let cf_visitor = headers
-        .get("cf-visitor")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.contains("\"https\""))
-        .unwrap_or(false);
-    forwarded_proto || cf_visitor
+    crate::proxy::has_forwarding_headers(headers)
 }
 
 fn session_cookie(headers: &HeaderMap) -> Option<String> {
@@ -356,19 +479,27 @@ fn session_cookie(headers: &HeaderMap) -> Option<String> {
         })
 }
 
-pub fn session_set_cookie(id: &str, secure: bool) -> HeaderValue {
+fn cookie_path(path: &str) -> &str {
+    if path.is_empty() { "/" } else { path }
+}
+
+/// HttpOnly so scripts cannot read it, SameSite=Lax so it rides along on links and media requests from this
+/// site (and on a top-level visit from elsewhere) but not on cross-site POSTs; `Secure` when the visitor used HTTPS.
+pub fn session_set_cookie(id: &str, secure: bool, path: &str, max_age: Duration) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     let value = format!(
-        "{SESSION_COOKIE}={id}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
-        SESSION_TTL.as_secs()
+        "{SESSION_COOKIE}={id}; Path={}; HttpOnly; SameSite=Lax; Max-Age={}{secure}",
+        cookie_path(path),
+        max_age.as_secs()
     );
     HeaderValue::from_str(&value).expect("cookie is ASCII")
 }
 
-pub fn session_clear_cookie(secure: bool) -> HeaderValue {
+pub fn session_clear_cookie(secure: bool, path: &str) -> HeaderValue {
     let secure = if secure { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0{secure}"
+        "{SESSION_COOKIE}=; Path={}; HttpOnly; SameSite=Lax; Max-Age=0{secure}",
+        cookie_path(path)
     ))
     .expect("cookie is ASCII")
 }
@@ -413,14 +544,38 @@ mod tests {
         std::env::temp_dir().join(format!("adboard-auth-test-{}.json", uuid::Uuid::new_v4().simple()))
     }
 
+    /// What an older ADBoard wrote: salted PBKDF2-SHA256, 210 000 rounds.
+    fn legacy_file(username: &str, password: &str) -> String {
+        let salt = [7u8; 16];
+        let mut hash = [0u8; 32];
+        ring::pbkdf2::derive(
+            ring::pbkdf2::PBKDF2_HMAC_SHA256,
+            NonZeroU32::new(210_000).unwrap(),
+            &salt,
+            password.as_bytes(),
+            &mut hash,
+        );
+        format!(
+            r#"{{"username":"{username}","salt":"{}","hash":"{}","iterations":210000}}"#,
+            to_hex(&salt),
+            to_hex(&hash)
+        )
+    }
+
     #[test]
-    fn detects_proxy_and_https() {
+    fn detects_proxy_headers() {
         assert!(!is_proxied(&headers(&[("host", "127.0.0.1:3848")])));
         assert!(is_proxied(&headers(&[("x-forwarded-for", "1.2.3.4")])));
         assert!(is_proxied(&headers(&[("cf-connecting-ip", "1.2.3.4")])));
-        assert!(is_https(&headers(&[("x-forwarded-proto", "https")])));
-        assert!(is_https(&headers(&[("cf-visitor", r#"{"scheme":"https"}"#)])));
-        assert!(!is_https(&headers(&[("x-forwarded-proto", "http")])));
+        assert!(is_proxied(&headers(&[("x-forwarded-proto", "https")])));
+    }
+
+    #[test]
+    fn passwords_are_stored_as_argon2id() {
+        let auth = WebAuth::new(Some("hunter2!".into()), false);
+        let phc = auth.credentials.read().unwrap().as_ref().unwrap().phc.clone();
+        assert!(phc.starts_with("$argon2id$v=19$m=19456,t=2,p=1$"), "{phc}");
+        assert!(!phc.contains("hunter2"));
     }
 
     #[test]
@@ -436,6 +591,35 @@ mod tests {
         assert!(!auth.session_valid(&headers(&[("cookie", "adboard_session=nope")])));
         auth.end_session(&with);
         assert!(!auth.session_valid(&with));
+    }
+
+    #[test]
+    fn only_a_hash_of_the_session_id_is_kept() {
+        let auth = WebAuth::new(Some("hunter2!".into()), false);
+        let (id, csrf) = auth.create_session_for("passkey");
+        let keys: Vec<String> = auth.sessions.lock().unwrap().keys().cloned().collect();
+        assert_eq!(keys.len(), 1);
+        assert!(!keys[0].contains(&id) && keys[0].len() == 64);
+        let view = auth.session_lookup(&headers(&[("cookie", &format!("{SESSION_COOKIE}={id}"))])).unwrap();
+        assert_eq!((view.csrf, view.method), (csrf, "passkey"));
+    }
+
+    #[test]
+    fn sessions_expire_and_can_be_revoked() {
+        let auth = WebAuth::new(Some("hunter2!".into()), false).with_session_ttl(Duration::from_millis(30));
+        let id = auth.create_session();
+        let with = headers(&[("cookie", &format!("{SESSION_COOKIE}={id}"))]);
+        assert!(auth.session_valid(&with));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(!auth.session_valid(&with));
+
+        let auth = WebAuth::new(Some("hunter2!".into()), false);
+        let (mine, _) = auth.create_session_for("password");
+        let (other, _) = auth.create_session_for("password");
+        let keep = auth.session_lookup(&headers(&[("cookie", &format!("{SESSION_COOKIE}={mine}"))])).unwrap().key;
+        assert_eq!(auth.revoke_others(&keep), 1);
+        assert!(auth.session_valid(&headers(&[("cookie", &format!("{SESSION_COOKIE}={mine}"))])));
+        assert!(!auth.session_valid(&headers(&[("cookie", &format!("{SESSION_COOKIE}={other}"))])));
     }
 
     #[test]
@@ -466,6 +650,22 @@ mod tests {
     }
 
     #[test]
+    fn an_old_pbkdf2_account_still_signs_in_and_is_upgraded() {
+        let file = temp_file();
+        std::fs::write(&file, legacy_file("ops", "old-password")).unwrap();
+        let auth = WebAuth::with_file(file.clone(), None, None, false, false);
+        assert!(auth.credentials.read().unwrap().as_ref().unwrap().is_legacy());
+        assert!(!auth.check_login("ops", "wrong-password"));
+        assert!(auth.credentials.read().unwrap().as_ref().unwrap().is_legacy(), "a failed sign-in changes nothing");
+        assert!(auth.check_login("ops", "old-password"));
+        assert!(!auth.credentials.read().unwrap().as_ref().unwrap().is_legacy());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("$argon2id$") && !text.contains("\"hash\""), "{text}");
+        assert!(WebAuth::with_file(file.clone(), None, None, false, false).check_login("ops", "old-password"));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
     fn proxy_block_rules() {
         let proxied = headers(&[("x-forwarded-for", "1.2.3.4")]);
         assert!(WebAuth::new(None, false).proxy_blocked(&proxied));
@@ -477,9 +677,12 @@ mod tests {
 
     #[test]
     fn cookie_flags() {
-        let secure = session_set_cookie("abc", true);
+        let ttl = Duration::from_secs(3600);
+        let secure = session_set_cookie("abc", true, "", ttl);
         let s = secure.to_str().unwrap();
-        assert!(s.contains("HttpOnly") && s.contains("SameSite=Strict") && s.ends_with("Secure"));
-        assert!(!session_set_cookie("abc", false).to_str().unwrap().contains("Secure"));
+        assert!(s.contains("HttpOnly") && s.contains("SameSite=Lax") && s.contains("Path=/;") && s.contains("Max-Age=3600") && s.ends_with("Secure"));
+        assert!(!session_set_cookie("abc", false, "/adboard", ttl).to_str().unwrap().contains("Secure"));
+        assert!(session_set_cookie("abc", false, "/adboard", ttl).to_str().unwrap().contains("Path=/adboard;"));
+        assert!(session_clear_cookie(true, "").to_str().unwrap().contains("Max-Age=0"));
     }
 }

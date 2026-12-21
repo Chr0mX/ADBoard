@@ -1,5 +1,12 @@
-//! API token and password sign-in: token lookup from headers and the WebSocket subprotocol, the origin/host checks for bootstrap, and the login, logout, session and password routes.
+//! API token and sign-in: token lookup from headers and the WebSocket subprotocol, the per-request auth context
+//! (who is calling, from where, signed in or direct-local), the gate for pages and media, the origin/CSRF checks,
+//! and the login, logout, session and password routes. Passkeys and the auth log are in `account.rs`.
 use super::*;
+use crate::auth_log::{self, Entry};
+use crate::proxy::{self, ClientInfo};
+use crate::web_auth::SessionView;
+use axum::extract::ConnectInfo;
+use std::net::SocketAddr;
 
 /// Browsers cannot set headers on a WebSocket, so the UI offers the token as a
 /// subprotocol (`adboard-token.<hex>`) instead of `?token=`, which proxies and
@@ -74,7 +81,7 @@ pub(super) fn origin_allowed_for_bootstrap(headers: &HeaderMap) -> bool {
 }
 
 /// The host name from a `Host` header value, without the port or brackets.
-pub(super) fn host_name(host: &str) -> &str {
+pub(crate) fn host_name(host: &str) -> &str {
     if let Some(rest) = host.strip_prefix('[') {
         return rest.split(']').next().unwrap_or("");
     }
@@ -90,7 +97,7 @@ pub(super) fn host_name(host: &str) -> &str {
 /// `ADBOARD_ALLOWED_HOSTS`. Rebinding attacks send a domain name here. A
 /// request with no `Host` at all names no domain, and browsers always send
 /// one, so that is allowed; an unreadable `Host` is not.
-pub(super) fn host_is_direct(headers: &HeaderMap) -> bool {
+pub(crate) fn host_is_direct(headers: &HeaderMap) -> bool {
     let Some(value) = headers.get(header::HOST) else {
         return true;
     };
@@ -142,19 +149,126 @@ pub(super) fn tokens_match(provided: &str, expected: &str) -> bool {
     diff == 0
 }
 
+/// Who is calling, worked out once per request by [`auth_context`].
+#[derive(Clone, Debug)]
+pub(crate) struct RequestAuth {
+    pub client: ClientInfo,
+    /// A direct visit from this computer (see `ProxyConfig::is_direct_loopback`).
+    pub bypass: bool,
+    pub session: Option<SessionView>,
+}
+
+impl RequestAuth {
+    pub fn signed_in(&self) -> bool {
+        self.bypass || self.session.is_some()
+    }
+}
+
+/// Resolve the client, the localhost bypass and the session cookie, and note the bypass in the audit log.
+/// Never touches the body, so streaming responses and uploads pass through unchanged.
+pub(super) async fn auth_context(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
+    let headers = request.headers();
+    let client = auth.proxy.resolve(peer, headers);
+    let bypass = auth.proxy.is_direct_loopback(peer, headers);
+    let session = if headers.contains_key(header::COOKIE) { auth.session_lookup(headers) } else { None };
+    if bypass && session.is_none() && auth.password_required() && !path_is_static_asset(request.uri().path()) {
+        let username = auth.username().unwrap_or_default();
+        auth.log.record_bypass(
+            Entry::new(auth_log::LOCALHOST_BYPASS, "localhost_bypass", &username, &client)
+                .agent(headers)
+                .why("direct request from this computer"),
+        );
+    }
+    request.extensions_mut().insert(RequestAuth { client, bypass, session });
+    next.run(request).await
+}
+
+fn path_is_static_asset(path: &str) -> bool {
+    !path.starts_with("/api/") && !path.starts_with("/ws") && !path_is_page(path)
+}
+
+/// An HTML page of the exported UI: a folder URL, `.html`, or a name without an extension.
+pub(super) fn path_is_page(path: &str) -> bool {
+    if path.starts_with("/_next/") || path.starts_with("/api/") || path.starts_with("/ws") {
+        return false;
+    }
+    let last = path.rsplit('/').next().unwrap_or("");
+    last.is_empty() || last.ends_with(".html") || !last.contains('.')
+}
+
+fn page_is_public(path: &str) -> bool {
+    matches!(path.trim_end_matches('/'), "/login" | "/login.html" | "/login/index.html")
+}
+
+fn is_media_get(method: &Method, path: &str) -> bool {
+    method == Method::GET && matches!(path, "/api/host/files/raw" | "/api/device/pull" | "/api/apps/icon")
+}
+
+fn login_redirect(ra: &RequestAuth, uri: &axum::http::Uri) -> Response {
+    let base = &ra.client.base_path;
+    let target = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
+    let mut location = format!("{base}/login/");
+    if let Some(next) = proxy::safe_next(target) {
+        location.push_str("?next=");
+        location.push_str(&percent_encode(&next));
+    }
+    Response::builder()
+        .status(StatusCode::FOUND)
+        .header(header::LOCATION, location)
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::empty())
+        .expect("redirect")
+}
+
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 2);
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
 pub(super) async fn require_api_token(
     State(state): State<AppState>,
+    Extension(auth): Extension<Arc<WebAuth>>,
     request: Request,
     next: Next,
-) -> Result<Response, StatusCode> {
+) -> Result<Response, Response> {
     let path = request.uri().path().to_string();
-    if path_is_open(&path) || path_is_static_ui(&path) {
+    let ra = request.extensions().get::<RequestAuth>().cloned();
+    if path_is_open(&path) {
+        return Ok(next.run(request).await);
+    }
+    if path_is_static_ui(&path) {
+        // Pages (not scripts, styles or icons) need a sign-in once an account exists. Browsers are sent to the
+        // login page; nothing about the phones is in the page itself.
+        let page = path_is_page(&path) && !page_is_public(&path);
+        let readable = matches!(*request.method(), Method::GET | Method::HEAD);
+        if let (true, true, true, Some(ra)) = (page, readable, auth.password_required(), ra.as_ref()) {
+            if !ra.signed_in() {
+                return Ok(login_redirect(ra, request.uri()));
+            }
+        }
         return Ok(next.run(request).await);
     }
     let provided = token_from_request(request.headers(), request.uri());
     match provided {
         Some(token) if tokens_match(&token, state.api_token()) => Ok(next.run(request).await),
-        _ => Err(StatusCode::UNAUTHORIZED),
+        // Plain <video>/<img>/download links cannot carry the token header: a signed-in browser's cookie is enough
+        // for these read-only media routes. Everything else still needs the token.
+        _ if is_media_get(request.method(), &path) && ra.as_ref().is_some_and(RequestAuth::signed_in) => {
+            Ok(next.run(request).await)
+        }
+        _ => Err(StatusCode::UNAUTHORIZED.into_response()),
     }
 }
 
@@ -169,9 +283,100 @@ pub(super) fn auth_error(status: StatusCode, message: &str) -> Response {
     (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 
+/// 429 with Retry-After.
+pub(super) fn too_many(retry_after: u64) -> Response {
+    let mut response = auth_error(
+        StatusCode::TOO_MANY_REQUESTS,
+        &format!("Too many attempts. Try again in {retry_after} s."),
+    );
+    if let Ok(value) = HeaderValue::from_str(&retry_after.to_string()) {
+        response.headers_mut().insert(header::RETRY_AFTER, value);
+    }
+    response
+}
+
+pub(super) fn rate_keys(ra: &RequestAuth, username: &str) -> [String; 2] {
+    [format!("ip:{}", ra.client.ip_text()), format!("user:{}", username.trim().to_lowercase())]
+}
+
+pub(super) fn blocked(auth: &WebAuth, keys: &[String]) -> Option<u64> {
+    keys.iter().filter_map(|key| auth.limiter.check(key).retry_after_secs()).max()
+}
+
+/// Same-origin check for state-changing requests. Browsers always send `Origin` on a POST/PATCH/DELETE, so a cross-site page
+/// is refused; a client that sends neither `Origin` nor `Sec-Fetch-Site` is not a browser and is let through.
+pub(super) fn same_origin_ok(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMap) -> bool {
+    match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        Some(origin) => {
+            origin.eq_ignore_ascii_case(&auth.proxy.origin_for(&ra.client))
+                || origin_allowed_for_bootstrap(headers)
+        }
+        None => match headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+            None | Some("same-origin") | Some("none") => true,
+            Some(_) => false,
+        },
+    }
+}
+
+pub(super) fn secure_cookies(auth: &WebAuth, ra: &RequestAuth) -> bool {
+    ra.client.https || auth.proxy.public_origin.as_ref().is_some_and(|o| o.https)
+}
+
+pub(super) fn with_session_cookie(auth: &WebAuth, ra: &RequestAuth, id: &str, mut response: Response) -> Response {
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        web_auth::session_set_cookie(id, secure_cookies(auth, ra), &ra.client.base_path, auth.session_ttl()),
+    );
+    response
+}
+
+/// The signed-in party behind an account route.
+pub(super) enum Actor {
+    Session(SessionView),
+    /// Direct visit from this computer.
+    Local,
+}
+
+impl Actor {
+    /// Key that ties a passkey ceremony to the browser that started it.
+    pub fn owner(&self) -> String {
+        match self {
+            Actor::Session(view) => view.key.clone(),
+            Actor::Local => "local".into(),
+        }
+    }
+
+    pub fn csrf(&self) -> String {
+        match self {
+            Actor::Session(view) => view.csrf.clone(),
+            Actor::Local => "local".into(),
+        }
+    }
+}
+
+/// Signed in (cookie, or direct local visit); for changes also a same-origin request carrying the CSRF header.
+pub(super) fn require_actor(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMap, change: bool) -> Result<Actor, Response> {
+    let actor = match (&ra.session, ra.bypass) {
+        (Some(view), _) => Actor::Session(view.clone()),
+        (None, true) => Actor::Local,
+        (None, false) => return Err(auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.")),
+    };
+    if change {
+        if !same_origin_ok(auth, ra, headers) {
+            return Err(auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard."));
+        }
+        let sent = headers.get("x-adboard-csrf").and_then(|v| v.to_str().ok()).unwrap_or("");
+        if sent.is_empty() || !tokens_match(sent, &actor.csrf()) {
+            return Err(auth_error(StatusCode::FORBIDDEN, "Reload the page and try again (security token missing)."));
+        }
+    }
+    Ok(actor)
+}
+
 pub(super) async fn bootstrap(
     State(state): State<AppState>,
     Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
 ) -> Response {
     if !origin_allowed_for_bootstrap(&headers) {
@@ -181,7 +386,7 @@ pub(super) async fn bootstrap(
         );
     }
     if auth.password_required() {
-        if !auth.session_valid(&headers) {
+        if !ra.signed_in() {
             return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
         }
     } else if auth.proxy_blocked(&headers) {
@@ -211,20 +416,38 @@ pub(super) struct SessionBody {
     username: Option<String>,
     /// No account yet and this is a direct LAN request: the UI may offer "Set password".
     can_set_password: bool,
+    /// Signed in only because this is a direct visit from this computer.
+    via_bypass: bool,
+    /// `password` or `passkey` for a cookie session, `localhost_bypass` for a direct visit.
+    method: Option<&'static str>,
+    /// Send back in `x-adboard-csrf` on account changes (only when authenticated).
+    csrf: Option<String>,
+    /// A passkey is registered, so the login page can offer it.
+    passkey_available: bool,
 }
 
 pub(super) async fn session_status(
     Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
 ) -> Json<SessionBody> {
     let auth_required = auth.password_required();
-    let authenticated = auth_required && auth.session_valid(&headers);
+    let authenticated = auth_required && ra.signed_in();
+    let (method, csrf) = match (&ra.session, authenticated) {
+        (Some(view), true) => (Some(view.method), Some(view.csrf.clone())),
+        (None, true) => (Some("localhost_bypass"), Some("local".to_string())),
+        _ => (None, None),
+    };
     Json(SessionBody {
         auth_required,
         authenticated,
         proxy_blocked: auth.proxy_blocked(&headers),
         username: if authenticated { auth.username() } else { None },
         can_set_password: !auth_required && !web_auth::is_proxied(&headers),
+        via_bypass: authenticated && ra.session.is_none(),
+        method,
+        csrf,
+        passkey_available: auth_required && auth.passkeys.count() > 0,
     })
 }
 
@@ -237,10 +460,11 @@ pub(super) struct LoginBody {
 
 pub(super) async fn login(
     Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
     Json(body): Json<LoginBody>,
 ) -> Response {
-    if !origin_allowed_for_bootstrap(&headers) {
+    if !same_origin_ok(&auth, &ra, &headers) {
         return auth_error(
             StatusCode::FORBIDDEN,
             "This page's origin may not use ADBoard.",
@@ -256,20 +480,34 @@ pub(super) async fn login(
         .username
         .as_deref()
         .filter(|u| !u.trim().is_empty())
-        .unwrap_or(web_auth::DEFAULT_USERNAME);
-    if !auth.verify_login(username, &body.password).await {
-        // Slow down guessing.
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        warn!(proxied = web_auth::is_proxied(&headers), "failed sign-in");
+        .unwrap_or(web_auth::DEFAULT_USERNAME)
+        .to_string();
+    let keys = rate_keys(&ra, &username);
+    // Before any hashing: a blocked guesser costs nothing.
+    if let Some(wait) = blocked(&auth, &keys) {
+        auth.log.record(
+            Entry::new(auth_log::RATE_LIMITED, "password", &username, &ra.client)
+                .agent(&headers)
+                .why(&format!("blocked for another {wait} s")),
+        );
+        return too_many(wait);
+    }
+    if !auth.verify_login(&username, &body.password).await {
+        for key in &keys {
+            auth.limiter.failure(key);
+        }
+        auth.log.record(
+            Entry::new(auth_log::LOGIN_FAILED, "password", &username, &ra.client)
+                .agent(&headers)
+                .why("wrong username or password"),
+        );
+        warn!(proxied = ra.client.forwarded_present, "failed sign-in");
         return auth_error(StatusCode::UNAUTHORIZED, "Wrong username or password.");
     }
-    let id = auth.create_session();
-    let mut response = Json(serde_json::json!({ "ok": true })).into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        web_auth::session_set_cookie(&id, web_auth::is_https(&headers)),
-    );
-    response
+    auth.limiter.success(&keys[1]);
+    auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &username, &ra.client).agent(&headers));
+    let (id, csrf) = auth.create_session_for("password");
+    with_session_cookie(&auth, &ra, &id, Json(serde_json::json!({ "ok": true, "csrf": csrf })).into_response())
 }
 
 #[derive(serde::Deserialize)]
@@ -286,10 +524,11 @@ pub(super) struct ChangePasswordBody {
 /// the first one from a direct LAN request. Ends every other session.
 pub(super) async fn change_password(
     Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
     Json(body): Json<ChangePasswordBody>,
 ) -> Response {
-    if !origin_allowed_for_bootstrap(&headers) {
+    if !same_origin_ok(&auth, &ra, &headers) {
         return auth_error(
             StatusCode::FORBIDDEN,
             "This page's origin may not use ADBoard.",
@@ -298,13 +537,30 @@ pub(super) async fn change_password(
     let current_user = auth.username();
     match &current_user {
         Some(user) => {
-            if !auth.session_valid(&headers) {
-                return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+            if let Err(denied) = require_actor(&auth, &ra, &headers, true) {
+                return denied;
+            }
+            let keys = rate_keys(&ra, user);
+            if let Some(wait) = blocked(&auth, &keys) {
+                auth.log.record(
+                    Entry::new(auth_log::RATE_LIMITED, "password", user, &ra.client)
+                        .agent(&headers)
+                        .why("password change"),
+                );
+                return too_many(wait);
             }
             if !auth.verify_login(user, &body.current_password).await {
-                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                for key in &keys {
+                    auth.limiter.failure(key);
+                }
+                auth.log.record(
+                    Entry::new(auth_log::LOGIN_FAILED, "password", user, &ra.client)
+                        .agent(&headers)
+                        .why("wrong current password (password change)"),
+                );
                 return auth_error(StatusCode::UNAUTHORIZED, "Current password is wrong.");
             }
+            auth.limiter.success(&keys[1]);
         }
         None => {
             if web_auth::is_proxied(&headers) {
@@ -326,25 +582,39 @@ pub(super) async fn change_password(
         return auth_error(StatusCode::BAD_REQUEST, &message);
     }
     info!(%username, "ADBoard account password changed");
-    let id = auth.create_session();
-    let mut response =
-        Json(serde_json::json!({ "ok": true, "username": username })).into_response();
-    response.headers_mut().insert(
-        header::SET_COOKIE,
-        web_auth::session_set_cookie(&id, web_auth::is_https(&headers)),
+    auth.log.record(
+        Entry::new(auth_log::PASSWORD_CHANGED, "password", &username, &ra.client)
+            .agent(&headers)
+            .why("every other session was signed out"),
     );
-    response
+    let (id, csrf) = auth.create_session_for("password");
+    with_session_cookie(
+        &auth,
+        &ra,
+        &id,
+        Json(serde_json::json!({ "ok": true, "username": username, "csrf": csrf })).into_response(),
+    )
 }
 
 pub(super) async fn logout(
     Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
     headers: HeaderMap,
 ) -> Response {
+    if !same_origin_ok(&auth, &ra, &headers) {
+        return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
+    }
+    if ra.session.is_some() {
+        auth.log.record(
+            Entry::new(auth_log::LOGOUT, ra.session.as_ref().map_or("password", |s| s.method), &auth.username().unwrap_or_default(), &ra.client)
+                .agent(&headers),
+        );
+    }
     auth.end_session(&headers);
     let mut response = StatusCode::NO_CONTENT.into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        web_auth::session_clear_cookie(web_auth::is_https(&headers)),
+        web_auth::session_clear_cookie(secure_cookies(&auth, &ra), &ra.client.base_path),
     );
     response
 }

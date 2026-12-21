@@ -23,10 +23,18 @@ tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # PBKDF2 password hashing for the browser sign-in (already pulled in by rustls).
 ring = "0.17"
+# Argon2id password hashing and WebAuthn passkeys (docs/auth.md). Both are pure Rust (RustCrypto),
+# so they cross-compile with MinGW; webauthn-rs is MPL-2.0 (THIRD_PARTY_LICENSES.md).
+argon2 = "0.5"
+webauthn-rs = "0.6"
+sha2 = "0.10"
+base64 = "0.22"
+url = "2"
 # HTTPS for Discord webhooks, on the same TLS stack (already pulled in by tokio-tungstenite).
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 webpki-roots = "1"
 tower-http = { version = "0.6", features = ["cors", "fs", "trace"] }
+tower = { version = "0.5", features = ["util"] }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { workspace = true }
@@ -50,5 +58,5 @@ idevice = { version = "=0.1.68", default-features = false, features = [
 plist = "1"
 
 [dev-dependencies]
+webauthn-authenticator-rs = { version = "0.6", default-features = false, features = ["softpasskey"] }
 http-body-util = "0.1"
-tower = { version = "0.5", features = ["util"] }

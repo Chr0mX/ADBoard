@@ -594,7 +594,12 @@ async fn bootstrap_refuses_proxied_requests_without_password() {
 async fn password_sign_in_flow() {
     let state = auth_state();
     let token = state.api_token().to_string();
-    let app = router_with_auth(state, WebAuth::new(Some("open sesame".into()), false));
+    // The public address is configured, so cookies are Secure whatever the request headers say.
+    let proxy_config = crate::proxy::ProxyConfig {
+        public_origin: crate::proxy::PublicOrigin::parse("https://adboard.example.com"),
+        ..Default::default()
+    };
+    let app = router_with_auth(state, WebAuth::new(Some("open sesame".into()), false).with_proxy(proxy_config));
     let proxy = [
         ("host", "adboard.example.com"),
         ("origin", "https://adboard.example.com"),
@@ -775,8 +780,15 @@ async fn password_can_be_set_and_changed() {
         .unwrap();
     assert_eq!(lan.status(), StatusCode::OK);
     let cookie = lan.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_string();
+    let csrf = serde_json::from_str::<serde_json::Value>(&body_text(lan).await).unwrap()["csrf"].as_str().unwrap().to_string();
 
-    // Now an account exists: changing needs a session and the current password.
+    // Now an account exists: changing needs a session, its CSRF header and the current password.
+    let no_csrf = app
+        .clone()
+        .oneshot(change_request(r#"{"currentPassword":"lan-first-1","newPassword":"changed-22"}"#, &[("cookie", &cookie)]))
+        .await
+        .unwrap();
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
     let anon = app
         .clone()
         .oneshot(change_request(r#"{"currentPassword":"lan-first-1","newPassword":"changed-22"}"#, &[]))
@@ -787,7 +799,7 @@ async fn password_can_be_set_and_changed() {
         .clone()
         .oneshot(change_request(
             r#"{"currentPassword":"nope","newPassword":"changed-22"}"#,
-            &[("cookie", &cookie)],
+            &[("cookie", &cookie), ("x-adboard-csrf", &csrf)],
         ))
         .await
         .unwrap();
@@ -796,7 +808,7 @@ async fn password_can_be_set_and_changed() {
         .clone()
         .oneshot(change_request(
             r#"{"currentPassword":"lan-first-1","newPassword":"short"}"#,
-            &[("cookie", &cookie)],
+            &[("cookie", &cookie), ("x-adboard-csrf", &csrf)],
         ))
         .await
         .unwrap();
@@ -805,7 +817,7 @@ async fn password_can_be_set_and_changed() {
         .clone()
         .oneshot(change_request(
             r#"{"currentPassword":"lan-first-1","newPassword":"changed-22"}"#,
-            &[("cookie", &cookie)],
+            &[("cookie", &cookie), ("x-adboard-csrf", &csrf)],
         ))
         .await
         .unwrap();

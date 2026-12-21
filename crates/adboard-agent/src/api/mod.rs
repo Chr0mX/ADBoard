@@ -4,13 +4,16 @@ mod ios;
 mod virtual_display;
 mod wireless;
 mod macros;
+mod account;
 mod auth;
 mod input;
 mod monitoring;
 mod ws;
 mod ws_close;
 mod video_diag;
+use account::*;
 use auth::*;
+pub(crate) use auth::{host_is_direct, host_name};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 use monitoring::*;
@@ -55,7 +58,7 @@ const TOKEN_HEADER: &str = "x-adboard-token";
 /// older UIs and agents keep working; never sent by this UI.
 pub const LEGACY_HEADER_PREFIX: &str = "x-phonecontrol-";
 pub const LEGACY_TOKEN_HEADER: &str = "x-phonecontrol-token";
-const HEADER_SUFFIXES: [&str; 9] = ["token", "mode", "targets", "filename", "dest", "dir", "upload", "offset", "conflict"];
+const HEADER_SUFFIXES: [&str; 10] = ["token", "mode", "targets", "filename", "dest", "dir", "upload", "offset", "conflict", "csrf"];
 /// Ping browser sockets this often. Cloudflare drops a WebSocket after 100 s
 /// without traffic and nginx (Nginx Proxy Manager) after 60 s by default; a
 /// still phone screen sends no video frames at all.
@@ -165,6 +168,16 @@ pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
         .route("/api/account/password", post(change_password))
+        .route("/api/login/passkey/options", post(passkey_login_options))
+        .route("/api/login/passkey/verify", post(passkey_login_verify))
+        .route("/api/account/passkeys", get(passkeys_list).post(passkey_register_finish))
+        .route("/api/account/passkeys/options", post(passkey_register_options))
+        .route(
+            "/api/account/passkeys/{id}",
+            axum::routing::patch(passkey_rename).delete(passkey_remove),
+        )
+        .route("/api/account/sessions/revoke-others", post(revoke_other_sessions))
+        .route("/api/auth/log", get(auth_log_list))
         .route("/api/devices", get(list_devices))
         .route(
             "/api/devices/wireless",
@@ -290,6 +303,7 @@ pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
 
     router
         .layer(middleware::from_fn_with_state(state.clone(), require_api_token))
+        .layer(middleware::from_fn(auth_context))
         .layer(middleware::from_fn(legacy_headers))
         .layer(Extension(Arc::new(auth)))
         .layer(middleware::from_fn(cache_headers))
@@ -307,6 +321,7 @@ fn build_cors_layer() -> CorsLayer {
         .allow_methods([
             Method::GET,
             Method::POST,
+            Method::PATCH,
             Method::DELETE,
             Method::OPTIONS,
             Method::PUT,
@@ -353,6 +368,8 @@ fn allowed_dev_origins() -> Vec<HeaderValue> {
         .clone()
 }
 
+/// Routes that decide for themselves (they check the session, the direct-local visit and the CSRF header, or
+/// are what a signed-out browser needs).
 fn path_is_open(path: &str) -> bool {
     matches!(
         path,
@@ -363,7 +380,9 @@ fn path_is_open(path: &str) -> bool {
             | "/api/login"
             | "/api/logout"
             | "/api/account/password"
-    )
+            | "/api/auth/log"
+    ) || path.starts_with("/api/login/")
+        || path.starts_with("/api/account/")
 }
 
 fn path_is_static_ui(path: &str) -> bool {
@@ -640,6 +659,9 @@ fn header_list(headers: &HeaderMap, name: &str) -> Result<Vec<String>, (StatusCo
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod auth_tests;
 
 
 #[cfg(test)]
