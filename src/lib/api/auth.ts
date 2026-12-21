@@ -5,6 +5,7 @@
  */
 
 import { httpErrorMessage } from "@/lib/api/http-error";
+import { decodeCreationOptions, decodeRequestOptions, encodeAssertion, encodeRegistration } from "@/lib/api/passkeys";
 
 let cachedToken: string | null = null;
 let tokenPromise: Promise<string> | null = null;
@@ -113,9 +114,19 @@ export async function agentWsUrl(pathAndQuery: string): Promise<string> {
   return `${root}${path}`;
 }
 
+/** Sent as `x-adboard-csrf` on account changes; learned from the session and sign-in responses. */
+let csrfToken: string | null = null;
+
 export interface AgentSession {
   authRequired: boolean;
   authenticated: boolean;
+  /** Signed in only because this is a direct visit from the ADBoard computer. */
+  viaBypass?: boolean;
+  /** `password`, `passkey` or `localhost_bypass`. */
+  method?: string | null;
+  csrf?: string | null;
+  /** A passkey is registered, so the login page can offer it. */
+  passkeyAvailable?: boolean;
   /** Reached through a proxy while no password is configured. */
   proxyBlocked: boolean;
   username?: string | null;
@@ -130,7 +141,9 @@ export async function fetchAgentSession(): Promise<AgentSession | null> {
   // Older agents have no /api/session: behave as before (no sign-in).
   if (res.status === 404) return { authRequired: false, authenticated: false, proxyBlocked: false };
   if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `session check failed: ${res.status}`));
-  return (await res.json()) as AgentSession;
+  const session = (await res.json()) as AgentSession;
+  if (session.csrf) csrfToken = session.csrf;
+  return session;
 }
 
 export async function signIn(username: string, password: string): Promise<void> {
@@ -142,6 +155,7 @@ export async function signIn(username: string, password: string): Promise<void> 
     body: JSON.stringify({ username, password }),
   });
   if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `sign-in failed: ${res.status}`));
+  csrfToken = ((await res.json().catch(() => ({}))) as { csrf?: string }).csrf ?? null;
   cachedToken = null;
   tokenPromise = null;
 }
@@ -153,7 +167,26 @@ export async function signOut(): Promise<void> {
   } finally {
     cachedToken = null;
     tokenPromise = null;
+    csrfToken = null;
   }
+}
+
+/** An account call: cookie, JSON, and the CSRF header (fetched first if this page has not seen it yet). */
+async function accountCall<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const base = agentBaseUrl() ?? "";
+  if (method !== "GET" && !csrfToken) await fetchAgentSession().catch(() => null);
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET" && csrfToken) headers["x-adboard-csrf"] = csrfToken;
+  const res = await fetch(`${base}${path}`, {
+    method,
+    credentials: "include",
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `request failed: ${res.status}`));
+  if (res.status === 204) return undefined as T;
+  return (await res.json()) as T;
 }
 
 /** Change the password (or set the first one on the LAN). Starts a new session. */
@@ -162,15 +195,84 @@ export async function changePassword(change: {
   username?: string;
   newPassword: string;
 }): Promise<void> {
-  const base = agentBaseUrl() ?? "";
-  const res = await fetch(`${base}/api/account/password`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(change),
-  });
-  if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `password change failed: ${res.status}`));
+  const result = await accountCall<{ csrf?: string }>("POST", "/api/account/password", change);
+  if (result?.csrf) csrfToken = result.csrf;
   cachedToken = null;
   tokenPromise = null;
 }
 
+export interface PasskeyInfo {
+  id: string;
+  name: string;
+  created: string;
+  lastUsed: string | null;
+}
+
+export async function listPasskeys(): Promise<{ passkeys: PasskeyInfo[]; max: number; sessions: number }> {
+  return accountCall("GET", "/api/account/passkeys");
+}
+
+/** Make a passkey on this device (shows the browser's prompt), then store it under `name`. */
+export async function registerPasskey(name: string): Promise<PasskeyInfo> {
+  const started = await accountCall<{ challengeId: string; options: Parameters<typeof decodeCreationOptions>[0] }>("POST", "/api/account/passkeys/options", {});
+  const credential = (await navigator.credentials.create({ publicKey: decodeCreationOptions(started.options) })) as PublicKeyCredential | null;
+  if (!credential) throw new DOMException("No credential", "NotAllowedError");
+  return accountCall("POST", "/api/account/passkeys", { challengeId: started.challengeId, name, credential: encodeRegistration(credential) });
+}
+
+export async function renamePasskey(id: string, name: string): Promise<PasskeyInfo> {
+  return accountCall("PATCH", `/api/account/passkeys/${encodeURIComponent(id)}`, { name });
+}
+
+export async function removePasskey(id: string): Promise<void> {
+  await accountCall("DELETE", `/api/account/passkeys/${encodeURIComponent(id)}`);
+}
+
+/** Sign in with a registered passkey (browser prompt). Throws when it fails or is closed; the caller falls back to the password. */
+export async function signInWithPasskey(): Promise<void> {
+  const base = agentBaseUrl() ?? "";
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const started = await post("/api/login/passkey/options", {});
+  if (!started.ok) throw new Error(httpErrorMessage(started.status, await started.text(), `passkey sign-in failed: ${started.status}`));
+  const { challengeId, options } = (await started.json()) as { challengeId: string; options: Parameters<typeof decodeRequestOptions>[0] };
+  const credential = (await navigator.credentials.get({ publicKey: decodeRequestOptions(options) })) as PublicKeyCredential | null;
+  if (!credential) throw new DOMException("No credential", "NotAllowedError");
+  const verified = await post("/api/login/passkey/verify", { challengeId, credential: encodeAssertion(credential) });
+  if (!verified.ok) throw new Error(httpErrorMessage(verified.status, await verified.text(), `passkey sign-in failed: ${verified.status}`));
+  csrfToken = ((await verified.json().catch(() => ({}))) as { csrf?: string }).csrf ?? null;
+  cachedToken = null;
+  tokenPromise = null;
+}
+
+/** Sign out every other browser. Returns how many ended. */
+export async function revokeOtherSessions(): Promise<number> {
+  return (await accountCall<{ revoked: number }>("POST", "/api/account/sessions/revoke-others", {})).revoked;
+}
+
+export interface AuthLogEntry {
+  ts: string;
+  event: string;
+  method: string;
+  username: string;
+  client_ip: string;
+  socket_ip: string;
+  forwarded?: string;
+  proxy_trusted: boolean;
+  user_agent?: string;
+  reason?: string;
+}
+
+export interface AuthLogQuery {
+  event?: string;
+  user?: string;
+  ip?: string;
+  page?: number;
+  size?: number;
+}
+
+export async function fetchAuthLog(query: AuthLogQuery): Promise<{ events: string[]; page: { entries: AuthLogEntry[]; total: number; page: number; size: number } }> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
+  return accountCall("GET", `/api/auth/log?${params}`);
+}

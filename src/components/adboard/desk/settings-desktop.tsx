@@ -10,6 +10,7 @@ import { NotificationsCard } from "@/components/adboard/desk/notifications-card"
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody, TaskbarBody, TaskbarReset } from "@/components/adboard/desk/settings-panel";
+import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
 
 /*
@@ -47,6 +48,12 @@ export function SettingsDesktop() {
     { id: "notifications", label: "Notifications", group: "Alerts and account", title: "Discord notifications", blurb: "Send problems and finished macro runs to a Discord channel.", body: <NotificationsCard bare /> },
     ...(hasAccount
       ? [{ id: "account", label: "Account", group: "Alerts and account", title: "Account", blurb: "Password and sign-in.", body: <AccountBody /> } satisfies Entry]
+      : []),
+    ...(session.authRequired
+      ? [
+          { id: "security", label: "Security", group: "Alerts and account", title: "Security", blurb: "Passkeys, and the browsers that are signed in.", body: <SecurityBody /> } satisfies Entry,
+          { id: "auth-log", label: "Sign-in log", group: "Alerts and account", title: "Sign-in log", blurb: "Who signed in, how, and from which address.", body: <AuthLogBody /> } satisfies Entry,
+        ]
       : []),
   ];
   const categories: SettingsCategory[] = entries.map(({ id, label, group }) => ({ id, label, group }));

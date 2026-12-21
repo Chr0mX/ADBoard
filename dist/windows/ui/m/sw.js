@@ -2,7 +2,7 @@
    Own cache prefix: never deletes or reads the desktop worker's caches, and
    never answers with the desktop shell. */
 const CACHE_PREFIX = "adboard-m-";
-const CACHE_VERSION = "adboard-m-v59";
+const CACHE_VERSION = "adboard-m-v60";
 const SCOPE = "/m/";
 const SCREENS = ["control", "devices", "macros", "more"].concat(
   ["manage", "apps", "files", "automate", "developer", "hosts", "events", "storage", "settings"].map((id) => "more/" + id),
@@ -18,7 +18,9 @@ self.addEventListener("install", (event) => {
       await Promise.all(
         SHELL.map(async (url) => {
           try {
-            await cache.add(url);
+            // Never keep a redirect's target as the page: before sign-in the agent answers these with the login page.
+            const response = await fetch(url, { cache: "reload" });
+            if (cacheable(response)) await cache.put(url, response);
           } catch {
             // optional shell asset
           }
@@ -37,6 +39,11 @@ self.addEventListener("activate", (event) => {
       .then(() => self.clients.claim()),
   );
 });
+
+/** A real page or file of this app, not an error, an opaque redirect or the login page a redirect led to. */
+function cacheable(response) {
+  return response.ok && !response.redirected && response.type === "basic";
+}
 
 function isNetworkOnly(path) {
   if (path.startsWith("/api/") || path.startsWith("/ws")) return true;
@@ -78,7 +85,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response.ok) {
+          if (cacheable(response)) {
             const copy = response.clone();
             void caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
           }

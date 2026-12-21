@@ -1,6 +1,6 @@
 /* ADBoard app-shell service worker. Version bump to refresh caches. */
 const CACHE_PREFIX = "pc-shell-";
-const CACHE_VERSION = "pc-shell-v128";
+const CACHE_VERSION = "pc-shell-v129";
 /* The mobile app (/m/) has its own worker and caches (public/m/sw.js). This
    worker never touches them and never answers for /m. */
 const MOBILE_PREFIX = "/m";
@@ -15,7 +15,9 @@ self.addEventListener("install", (event) => {
       await Promise.all(
         SHELL.map(async (url) => {
           try {
-            await cache.add(url);
+            // Never keep a redirect's target as the page: before sign-in the agent answers "/" with the login page.
+            const response = await fetch(url, { cache: "reload" });
+            if (cacheable(response)) await cache.put(url, response);
           } catch {
             // optional shell asset
           }
@@ -43,6 +45,11 @@ self.addEventListener("activate", (event) => {
     ),
   );
 });
+
+/** A real page or file of this app, not an error, an opaque redirect or the login page a redirect led to. */
+function cacheable(response) {
+  return response.ok && !response.redirected && response.type === "basic";
+}
 
 function isMobilePath(path) {
   return path === MOBILE_PREFIX || path.startsWith(MOBILE_PREFIX + "/");
@@ -90,8 +97,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          void caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+          if (cacheable(response)) {
+            const copy = response.clone();
+            void caches.open(CACHE_VERSION).then((cache) => cache.put(request, copy));
+          }
           return response;
         })
         .catch(() => caches.match(request).then((hit) => hit || caches.match("/"))),

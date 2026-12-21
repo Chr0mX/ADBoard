@@ -35,6 +35,7 @@ import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
+import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 
 /**
  * One place for the app's existing settings. Nothing here has its own
@@ -362,13 +363,17 @@ export function AccountBody() {
   return (
     <>
       <p className="text-xs text-[var(--pc-muted)]">
-        {session.authRequired ? `Signed in as ${session.username ?? "admin"}.` : "No password yet: needed before using ADBoard through a reverse proxy."}
+        {session.authRequired
+          ? session.viaBypass
+            ? `Local admin on this computer (account ${session.username ?? "admin"}). No sign-in is needed here.`
+            : `Signed in as ${session.username ?? "admin"}.`
+          : "No password yet: needed before using ADBoard through a reverse proxy."}
       </p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className="pc-toggle pc-toggle-md" onClick={session.openAccount}>
           {session.authRequired ? "Change password" : "Set password"}
         </button>
-        {session.authRequired && (
+        {session.authRequired && !session.viaBypass && (
           <button type="button" className="pc-toggle pc-toggle-md" onClick={session.signOut}>
             Sign out
           </button>
@@ -430,6 +435,19 @@ export function SettingsPanel() {
             <h3 className={CARD_TITLE}>Account</h3>
             <AccountBody />
           </section>
+        )}
+
+        {session.authRequired && (
+          <>
+            <section className={CARD} data-settings-security>
+              <h3 className={CARD_TITLE}>Security</h3>
+              <SecurityBody />
+            </section>
+            <section className={CARD} data-settings-auth-log>
+              <h3 className={CARD_TITLE}>Sign-in log</h3>
+              <AuthLogBody />
+            </section>
+          </>
         )}
       </div>
     </PanelFrame>

@@ -45,6 +45,12 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 | `ADBOARD_RESET_PASSWORD` | unset | `1` with `ADBOARD_PASSWORD` replaces a forgotten password |
 | `ADBOARD_AUTH_FILE` | `config\auth.json` in the data folder | Where the account hash is stored |
 | `ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD` | unset | `1` skips the password requirement behind a proxy (for example Cloudflare Access) |
+| `ADBOARD_PUBLIC_ORIGIN` / `ADBOARD_WEBAUTHN_RP_ID` | unset | The public address (passkey origin and RP ID, `Secure` cookies, redirects); see [Sign-in](auth.md) |
+| `ADBOARD_TRUST_PROXY` | `off` | Whose `X-Forwarded-*` headers are believed: `off`, a number of proxies, or IPs/CIDRs (`loopback`) |
+| `ADBOARD_AUTH_BYPASS_LOCALHOST` | on (off when a public origin or trusted proxy is set) | No sign-in for direct visits from the ADBoard computer |
+| `ADBOARD_SESSION_TTL_HOURS` | `720` | Sign-in lifetime |
+| `ADBOARD_BASE_PATH` | unset | Prefix for the login redirect and cookie path |
+| `ADBOARD_AUTH_LOG_FILE` / `_MAX_MB` / `_KEEP` / `_BYPASS_WINDOW_SECS` | `logs/auth.jsonl` / `5` / `5` / `600` | The sign-in log and its rotation |
 | `ADBOARD_DEV_ORIGINS` | `http://127.0.0.1:3847,http://localhost:3847` | Comma-separated origins allowed by CORS (the dev UI) |
 | `ADBOARD_CONNECT_DISPLAY_SIZE` | unset | `WxH` (for example `1080x1920`) set with `wm size` when a phone comes online; `native` or `reset` leaves phones alone. The agent resets it when the phone disconnects |
 | `ADBOARD_WIRELESS` | `config\wireless_devices.json` | File of saved wireless endpoints restored at start |
