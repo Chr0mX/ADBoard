@@ -343,6 +343,18 @@ impl AppState {
     }
 
     /// Resolve a path param that may be id or serial → canonical serial.
+    /// Resolve an id or serial to the phone's id (the key permissions are kept under). Looks at the local phones first
+    /// without copying the fleet, so it is cheap enough for every pointer event.
+    pub async fn phone_id(&self, key: &str) -> Option<String> {
+        {
+            let local = self.inner.devices.read().await;
+            if let Some(d) = local.iter().find(|d| d.id == key || d.serial == key) {
+                return Some(d.id.clone());
+            }
+        }
+        self.list_devices().await.into_iter().find(|d| d.id == key || d.serial == key).map(|d| d.id)
+    }
+
     pub async fn resolve_serial(&self, id_or_serial: &str) -> Result<String, String> {
         let devices = self.list_devices().await;
         devices

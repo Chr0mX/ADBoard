@@ -1,60 +1,96 @@
 //! WebSockets: the UI event socket, the agent registration socket, and the video, audio and logcat streams.
 use super::*;
+use super::live::{event_frame, snapshot_frames, watched, Live};
+use crate::access::Level;
+
+/// The browser's token, from the same places the gate reads it (it is held to re-check the user while the socket lives).
+fn live_for(ctx: &Ctx, headers: &HeaderMap, uri: &axum::http::Uri) -> Live {
+    Live::new(ctx, token_from_request(headers, uri))
+}
 
 pub(super) async fn ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
+    ctx: Ctx,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
 ) -> impl IntoResponse {
+    let live = live_for(&ctx, &headers, &uri);
     ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
-        .on_upgrade(move |socket| handle_socket(socket, state))
+        .on_upgrade(move |socket| handle_socket(socket, state, live))
 }
 
 pub(super) async fn ws_agent_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
-) -> impl IntoResponse {
+    ctx: Ctx,
+) -> Response {
+    // Agents join with the shared server token. A browser's own token (even a Global Admin's) is not an agent.
+    if ctx.principal != crate::principal::Principal::Server {
+        return auth_error(StatusCode::FORBIDDEN, "This is for ADBoard's own agents.");
+    }
     if state.role() != Role::Controller {
         // Still upgrade so the peer gets a clean close rather than HTTP 404 mid-handshake.
-        return ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(
-            |mut socket| async move {
+        return ws
+            .protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
+            .on_upgrade(|mut socket| async move {
                 let _ = socket
                     .send(Message::Text(
                         r#"{"type":"notice","message":"not a controller"}"#.into(),
                     ))
                     .await;
                 let _ = socket.close().await;
-            },
-        );
+            })
+            .into_response();
     }
     ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
         .on_upgrade(move |socket| handle_agent_socket(socket, state))
+        .into_response()
 }
 
 pub(super) async fn ws_video_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Path(serial): Path<String>,
+    ctx: Ctx,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
 ) -> impl IntoResponse {
-    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
-        .on_upgrade(move |socket| handle_video_socket(socket, state, serial))
+    let live = live_for(&ctx, &headers, &uri);
+    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(move |socket| {
+        let (watch_state, key) = (state.clone(), serial.clone());
+        watched(live, watch_state, key, Level::View, handle_video_socket(socket, state, serial))
+    })
 }
 
 pub(super) async fn ws_audio_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Path(serial): Path<String>,
+    ctx: Ctx,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
 ) -> impl IntoResponse {
-    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
-        .on_upgrade(move |socket| handle_audio_socket(socket, state, serial))
+    let live = live_for(&ctx, &headers, &uri);
+    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(move |socket| {
+        let (watch_state, key) = (state.clone(), serial.clone());
+        watched(live, watch_state, key, Level::View, handle_audio_socket(socket, state, serial))
+    })
 }
 
 pub(super) async fn ws_logcat_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Path(serial): Path<String>,
+    ctx: Ctx,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
 ) -> impl IntoResponse {
-    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
-        .on_upgrade(move |socket| handle_logcat_socket(socket, state, serial))
+    let live = live_for(&ctx, &headers, &uri);
+    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(move |socket| {
+        let (watch_state, key) = (state.clone(), serial.clone());
+        watched(live, watch_state, key, Level::Admin, handle_logcat_socket(socket, state, serial))
+    })
 }
 
 /// Live logcat: the first client message is the filter (`{package, level}`).
@@ -142,69 +178,71 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
     info!(%serial, "logcat websocket disconnected");
 }
 
-pub(super) async fn handle_socket(socket: WebSocket, state: AppState) {
+pub(super) async fn handle_socket(socket: WebSocket, state: AppState, live: Live) {
     let (mut sender, mut receiver) = socket.split();
     let mut events = state.subscribe();
 
-    let devices = state.list_devices().await;
-    if send_event(&mut sender, &ServerEvent::Devices { devices })
-        .await
-        .is_err()
-    {
-        return;
-    }
-
-    let hosts = state.list_hosts().await;
-    if send_event(&mut sender, &ServerEvent::Hosts { hosts })
-        .await
-        .is_err()
-    {
-        return;
-    }
-
-    for session in state.list_sessions().await {
-        if send_event(&mut sender, &ServerEvent::SessionUpdated { session })
-            .await
-            .is_err()
-        {
+    // The fleet as this user may see it: phones (with their groups and access), hosts, stream sessions.
+    for text in snapshot_frames(&state, &live).await {
+        if sender.send(Message::Text(text.into())).await.is_err() {
             return;
         }
     }
 
     let state_out = state.clone();
+    let mut live_out = live.clone();
     let mut send_task = tokio::spawn(async move {
         let mut keepalive = ws_keepalive();
         loop {
-            let received = tokio::select! {
-                received = events.recv() => received,
-                _ = keepalive.tick() => {
+            enum Wake {
+                Event(Result<ServerEvent, tokio::sync::broadcast::error::RecvError>),
+                Tick,
+                Access(bool),
+            }
+            let wake = tokio::select! {
+                received = events.recv() => Wake::Event(received),
+                _ = keepalive.tick() => Wake::Tick,
+                changed = live_out.changed() => Wake::Access(changed),
+            };
+            match wake {
+                Wake::Tick => {
                     if sender.send(ws_ping()).await.is_err() {
                         break;
                     }
-                    continue;
                 }
-            };
-            match received {
-                Ok(event) => {
-                    if send_event(&mut sender, &event).await.is_err() {
+                Wake::Access(still_running) => {
+                    // Somebody's access changed. If it was this user's account, end the socket; otherwise send what
+                    // they may see now.
+                    if !still_running || live_out.current().is_none() {
                         break;
                     }
-                }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                    let devices = state_out.list_devices().await;
-                    if send_event(&mut sender, &ServerEvent::Devices { devices })
-                        .await
-                        .is_err()
-                    {
-                        break;
+                    for text in snapshot_frames(&state_out, &live_out).await {
+                        if sender.send(Message::Text(text.into())).await.is_err() {
+                            return;
+                        }
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                Wake::Event(Ok(event)) => {
+                    if let Some(text) = event_frame(&state_out, &live_out, &event).await {
+                        if sender.send(Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Wake::Event(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                    if let Some(text) = snapshot_frames(&state_out, &live_out).await.into_iter().next() {
+                        if sender.send(Message::Text(text.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Wake::Event(Err(tokio::sync::broadcast::error::RecvError::Closed)) => break,
             }
         }
     });
 
     let state_in = state.clone();
+    let live_in = live.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = receiver.next().await {
             match msg {
@@ -215,6 +253,10 @@ pub(super) async fn handle_socket(socket: WebSocket, state: AppState) {
                                 state_in.publish_fleet().await;
                             }
                             ClientCommand::Tap(req) => {
+                                if !live_in.allowed(&state_in, &req.target_ids, Level::Control).await {
+                                    warn!("ws tap refused: no Control access");
+                                    continue;
+                                }
                                 if let Err(e) = state_in
                                     .handle_tap(req.mode, &req.target_ids, req.normalized)
                                     .await
@@ -223,6 +265,10 @@ pub(super) async fn handle_socket(socket: WebSocket, state: AppState) {
                                 }
                             }
                             ClientCommand::Nav(req) => {
+                                if !live_in.allowed(&state_in, &req.target_ids, Level::Control).await {
+                                    warn!("ws nav refused: no Control access");
+                                    continue;
+                                }
                                 if let Err(e) = state_in
                                     .handle_nav(req.mode, &req.target_ids, req.action.action_type)
                                     .await
@@ -231,6 +277,10 @@ pub(super) async fn handle_socket(socket: WebSocket, state: AppState) {
                                 }
                             }
                             ClientCommand::Pointer(req) => {
+                                if !live_in.allowed(&state_in, &req.target_ids, Level::Control).await {
+                                    warn!("ws pointer refused: no Control access");
+                                    continue;
+                                }
                                 if let Err(e) = state_in
                                     .handle_pointer(
                                         req.mode,

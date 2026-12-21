@@ -1,0 +1,513 @@
+//! Authorization for everyone who is not a Global Admin (docs/auth.md, "Users and groups").
+//!
+//! Global Admins, the local admin and the shared server token skip all of this with one early return, so nothing about
+//! their requests changes. For a Standard User three things apply:
+//!
+//! * [`authorize`] runs in front of every API and WebSocket route and decides from the method and path alone: admin-only,
+//!   open to any signed-in user (the handler filters what it returns), tied to a phone named in the path or query, or
+//!   tied to phones named in the body (the handler asks [`Ctx`] itself). A route nobody classified is admin-only: a new
+//!   route cannot become reachable by accident, and a test fails until it is classified.
+//! * [`Ctx`] is what a handler uses for phones named in a request body.
+//! * A phone the user may not see answers exactly like a phone that does not exist, so nothing about it leaks.
+//!
+//! Every check is a few hash lookups on the access snapshot (no disk, no password work), so streams and pointer events pay
+//! next to nothing.
+
+use super::*;
+use crate::access::{Level, Snapshot};
+use crate::auth_log::{self, Entry};
+use crate::principal::Principal;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+
+/// How a route is protected from a Standard User.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Class {
+    /// Any signed-in user; the handler filters its answer to what they may see.
+    AnyUser,
+    /// Global Admin (or local admin) only.
+    Admin,
+    /// The shared server token only (mesh agents).
+    ServerOnly,
+    /// A phone named in the path: the segment index (the path split on `/`, so `/api/sessions/x` has it at 3).
+    PhonePath(usize, Level),
+    /// A phone named in a query parameter.
+    PhoneQuery(&'static str, Level),
+    /// Phones named in the request body or headers: the handler checks them through [`Ctx`].
+    PhoneBody,
+    /// Staging area for uploads: someone who administers at least one phone.
+    UploadAdmin,
+    /// The handler authorizes (the user, group and phone management routes).
+    SelfAuthorizing,
+    /// Nobody classified it: admin only.
+    Unclassified,
+}
+
+/// The one table that says how every route is protected. See the module docs.
+pub(crate) fn classify(method: &Method, path: &str) -> Class {
+    use Class::*;
+    let seg: Vec<&str> = path.split('/').collect();
+    let get = method == Method::GET;
+    match seg.as_slice() {
+        ["", "ws"] | ["", "ws", "events"] => AnyUser,
+        ["", "ws", "agent"] => ServerOnly,
+        ["", "ws", "devices", _, "video" | "audio"] => PhonePath(3, Level::View),
+        ["", "ws", "devices", _, "logcat"] => PhonePath(3, Level::Admin),
+
+        ["", "api", "devices"] | ["", "api", "hosts"] | ["", "api", "sessions"] => AnyUser,
+        ["", "api", "devices", "wireless", ..] => Admin,
+        ["", "api", "devices", _, "virtual-display"] => PhonePath(3, Level::Admin),
+        ["", "api", "virtual-display", ..] => Admin,
+        ["", "api", "sessions", _] => PhonePath(3, Level::View),
+        ["", "api", "sessions", _, "start"] => PhonePath(3, Level::View),
+        ["", "api", "sessions", _, "stop" | "restart"] => PhonePath(3, Level::Control),
+
+        ["", "api", "input", "tap" | "pointer" | "gesture" | "nav" | "text" | "key" | "refresh" | "install" | "clipboard"] => PhoneBody,
+        ["", "api", "input", "clipboard", "pull"] => PhoneBody,
+        ["", "api", "device", "command" | "push"] => PhoneBody,
+        ["", "api", "device", "pull"] => PhoneQuery("deviceId", Level::Admin),
+        ["", "api", "uploads", _] => UploadAdmin,
+        ["", "api", "scrcpy", "options"] => if get { AnyUser } else { PhoneBody },
+
+        ["", "api", "macro", "runs"] => if get { AnyUser } else { PhoneBody },
+        ["", "api", "macro", "runs", _, _] => Admin,
+        ["", "api", "macro", "devices", _, _] => PhonePath(4, Level::Control),
+        ["", "api", "macro", "queue", _] | ["", "api", "macro", "cron"] => Admin,
+        ["", "api", "ocr", "status"] => AnyUser,
+        ["", "api", "ocr", "read"] => PhoneBody,
+        ["", "api", "diagnostics", "video"] => AnyUser,
+        ["", "api", "diagnostics", "video-snapshot"] => Admin,
+
+        ["", "api", "ios", "devices"] => AnyUser,
+        ["", "api", "ios", "devices", _, "restart" | "home"] => PhonePath(4, Level::Control),
+        ["", "api", "ios", "tools", ..] => Admin,
+
+        ["", "api", "apps", "icon" | "meta"] => PhoneQuery("serial", Level::View),
+
+        ["", "api", "events", ..] | ["", "api", "notifications", ..] | ["", "api", "quiet-cycle", ..] => Admin,
+        ["", "api", "host", ..] | ["", "api", "system", ..] => Admin,
+
+        // Shared stores hold server-wide state. Standard users may read the macro library (with phones they cannot see
+        // removed) so they can run macros; everything else, and every write, is admin only.
+        ["", "api", "store", "macros"] => if get { AnyUser } else { Admin },
+        ["", "api", "store", ..] => Admin,
+
+        ["", "api", "users", ..] | ["", "api", "groups", ..] | ["", "api", "phones", ..] | ["", "api", "access", ..] => SelfAuthorizing,
+        _ => Unclassified,
+    }
+}
+
+/// What a Standard User may do with each operation of `/api/device/command`. Unknown operations need Full Admin.
+pub(crate) fn op_level(op: &str) -> Level {
+    match op {
+        "info" | "packages" | "appDetail" | "appState" | "activities" | "status" => Level::View,
+        "screenshot" | "recordStart" | "recordStop" | "launch" | "forceStop" | "text" | "mute" | "rotate" | "tap" | "swipe" | "longPress"
+        | "assistLaunch" => Level::Control,
+        _ => Level::Admin,
+    }
+}
+
+fn forbidden_json(message: &str, extra: serde_json::Value) -> Response {
+    let mut body = serde_json::json!({ "error": message });
+    if let (Some(map), Some(more)) = (body.as_object_mut(), extra.as_object()) {
+        map.extend(more.clone());
+    }
+    (StatusCode::FORBIDDEN, Json(body)).into_response()
+}
+
+fn level_word(level: Level) -> &'static str {
+    match level {
+        Level::None => "none",
+        Level::View => "view",
+        Level::Control => "control",
+        Level::Admin => "admin",
+    }
+}
+
+/// Who is asking, and what is needed to answer for them.
+pub(crate) struct Ctx {
+    pub auth: Arc<WebAuth>,
+    pub principal: Principal,
+    pub client: crate::proxy::ClientInfo,
+    agent: Option<HeaderValue>,
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Ctx {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ctx::from_request_data(&parts.extensions, &parts.headers).ok_or_else(|| auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard."))
+    }
+}
+
+impl Ctx {
+    pub(crate) fn from_request_data(extensions: &axum::http::Extensions, headers: &HeaderMap) -> Option<Self> {
+        let auth = extensions.get::<Arc<WebAuth>>()?.clone();
+        let principal = extensions.get::<Principal>()?.clone();
+        let ra = extensions.get::<RequestAuth>()?;
+        Some(Ctx { auth, principal, client: ra.client.clone(), agent: headers.get(header::USER_AGENT).cloned() })
+    }
+
+    pub fn is_admin(&self) -> bool {
+        self.principal.is_global_admin()
+    }
+
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.auth.access.snapshot()
+    }
+
+    fn log_denied(&self, target: &str, action: &str, reason: &str) {
+        self.auth.log.record_denied(
+            Entry::new(auth_log::ACCESS_DENIED, "token", &self.principal.name(), &self.client)
+                .agent_value(self.agent.as_ref())
+                .on(target)
+                .doing(action)
+                .why(reason),
+        );
+    }
+
+    /// 404, exactly what a phone that does not exist gets.
+    fn hidden(&self, key: &str, action: &str) -> Response {
+        self.log_denied(key, action, "no access to this phone");
+        (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "No such phone." }))).into_response()
+    }
+
+    fn short(&self, id: &str, have: Level, need: Level, action: &str) -> Response {
+        self.log_denied(id, action, &format!("has {}, needs {}", have.label(), need.label()));
+        forbidden_json(
+            &format!("You have {} access to this phone; this needs {}.", have.label(), need.label()),
+            serde_json::json!({ "have": level_word(have), "need": level_word(need) }),
+        )
+    }
+
+    /// Global Admin only.
+    pub fn require_admin(&self, action: &str) -> Result<(), Response> {
+        if self.is_admin() {
+            return Ok(());
+        }
+        self.log_denied("", action, "needs a Global Admin");
+        Err(forbidden_json("This needs a Global Admin.", serde_json::Value::Null))
+    }
+
+    /// Every phone named must be visible and at least at `need`. Global admins and the server pass untouched.
+    pub async fn phones(&self, state: &AppState, keys: &[String], need: Level, action: &str) -> Result<(), Response> {
+        if self.is_admin() {
+            return Ok(());
+        }
+        let snap = self.snapshot();
+        for key in keys {
+            let Some(id) = state.phone_id(key).await else { return Err(self.hidden(key, action)) };
+            let have = snap.level(&self.principal, &id);
+            if have == Level::None {
+                return Err(self.hidden(key, action));
+            }
+            if have < need {
+                return Err(self.short(&id, have, need, action));
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn phone(&self, state: &AppState, key: &str, need: Level, action: &str) -> Result<(), Response> {
+        self.phones(state, std::slice::from_ref(&key.to_string()), need, action).await
+    }
+
+    /// The level this user has on a phone right now (`None` if the phone is unknown).
+    pub async fn level_of(&self, state: &AppState, key: &str) -> Level {
+        if self.is_admin() {
+            return Level::Admin;
+        }
+        match state.phone_id(key).await {
+            Some(id) => self.snapshot().level(&self.principal, &id),
+            None => Level::None,
+        }
+    }
+}
+
+fn query_param(uri: &axum::http::Uri, name: &str) -> Option<String> {
+    uri.query()?.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name).then(|| percent_decode(value))
+    })
+}
+
+/// The gate in front of every API and WebSocket route. See the module docs.
+pub(super) async fn authorize(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    // Pages, open sign-in routes and anything without a principal are not handled here.
+    let Some(principal) = request.extensions().get::<Principal>() else {
+        return next.run(request).await;
+    };
+    if principal.is_global_admin() {
+        return next.run(request).await;
+    }
+    let Some(ctx) = Ctx::from_request_data(request.extensions(), request.headers()) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
+    let path = request.uri().path().to_string();
+    let action = format!("{} {path}", request.method());
+    let class = classify(request.method(), &path);
+    if class == Class::PhoneBody {
+        return body_guarded(&state, ctx, &path, &action, request, next).await;
+    }
+    let verdict: Result<(), Response> = match class {
+        Class::AnyUser | Class::SelfAuthorizing | Class::PhoneBody => Ok(()),
+        Class::Admin | Class::Unclassified => ctx.require_admin(&action),
+        Class::ServerOnly => {
+            ctx.log_denied("", &action, "server token only");
+            Err(forbidden_json("This is for ADBoard's own agents.", serde_json::Value::Null))
+        }
+        Class::PhonePath(index, need) => match path.split('/').nth(index) {
+            Some(key) if !key.is_empty() => ctx.phone(&state, &percent_decode(key), need, &action).await,
+            _ => Err(ctx.hidden("", &action)),
+        },
+        Class::PhoneQuery(name, need) => match query_param(request.uri(), name) {
+            Some(key) if !key.is_empty() => ctx.phone(&state, &key, need, &action).await,
+            _ => Err(ctx.hidden("", &action)),
+        },
+        Class::UploadAdmin => match &ctx.principal {
+            Principal::User(user) if ctx.snapshot().admins_any(&user.id) => Ok(()),
+            _ => ctx.require_admin(&action),
+        },
+    };
+    match verdict {
+        Ok(()) => next.run(request).await,
+        Err(response) => response,
+    }
+}
+
+/// How a route that names its phones in the body or headers is checked.
+enum BodyRule {
+    /// `targetIds` in the JSON body.
+    Targets(Level),
+    /// `targetIds` plus an `op` that decides the level.
+    Command,
+    /// `deviceIds` (a macro run).
+    MacroRun,
+    /// `deviceId` (read the screen).
+    Ocr,
+    /// The `x-adboard-targets` header (raw uploads: no body to read).
+    HeaderTargets(Level),
+}
+
+fn body_rule(path: &str) -> BodyRule {
+    match path {
+        "/api/input/install" | "/api/device/push" => BodyRule::HeaderTargets(Level::Admin),
+        "/api/device/command" => BodyRule::Command,
+        "/api/scrcpy/options" => BodyRule::Targets(Level::Admin),
+        "/api/macro/runs" => BodyRule::MacroRun,
+        "/api/ocr/read" => BodyRule::Ocr,
+        "/api/input/refresh" => BodyRule::Targets(Level::View),
+        _ => BodyRule::Targets(Level::Control),
+    }
+}
+
+/// Largest JSON body read to find the phones in it (a long macro is a few hundred KiB).
+const MAX_GUARDED_BODY: usize = 8 * 1024 * 1024;
+
+fn string_list(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
+    value?.as_array()?.iter().map(|v| v.as_str().map(str::to_string)).collect()
+}
+
+/// Check the phones a request names, then pass the request on with its body untouched.
+async fn body_guarded(state: &AppState, ctx: Ctx, path: &str, action: &str, request: Request, next: Next) -> Response {
+    let need_target = || (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "Name the phone this applies to." }))).into_response();
+    match body_rule(path) {
+        BodyRule::HeaderTargets(need) => {
+            let ids: Vec<String> = request
+                .headers()
+                .get("x-adboard-targets")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if ids.is_empty() {
+                return need_target();
+            }
+            if let Err(denied) = ctx.phones(state, &ids, need, action).await {
+                return denied;
+            }
+            next.run(request).await
+        }
+        rule => {
+            let (parts, body) = request.into_parts();
+            let Ok(bytes) = axum::body::to_bytes(body, MAX_GUARDED_BODY).await else {
+                return (StatusCode::PAYLOAD_TOO_LARGE, Json(serde_json::json!({ "error": "The request is too large." }))).into_response();
+            };
+            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+                return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "The request is not valid JSON." }))).into_response();
+            };
+            let (ids, need) = match rule {
+                BodyRule::Targets(need) => (string_list(json.get("targetIds")), need),
+                BodyRule::Command => (string_list(json.get("targetIds")), op_level(json.get("op").and_then(|v| v.as_str()).unwrap_or(""))),
+                BodyRule::MacroRun => (string_list(json.get("deviceIds")), Level::Control),
+                BodyRule::Ocr => (json.get("deviceId").and_then(|v| v.as_str()).map(|s| vec![s.to_string()]), Level::View),
+                BodyRule::HeaderTargets(_) => unreachable!("handled above"),
+            };
+            let Some(ids) = ids.filter(|ids| !ids.is_empty()) else {
+                return need_target();
+            };
+            if let Err(denied) = ctx.phones(state, &ids, need, action).await {
+                return denied;
+            }
+            next.run(Request::from_parts(parts, axum::body::Body::from(bytes))).await
+        }
+    }
+}
+
+/// A phone as one user sees it: renamed if it was renamed, with its groups, notes and that user's access level and where
+/// it comes from. `None` when the user may not see it at all.
+pub(crate) fn device_json(snap: &Snapshot, principal: &Principal, device: &adboard_protocol::Device) -> Option<serde_json::Value> {
+    let effective = snap.effective(principal, &device.id);
+    if effective.level == Level::None {
+        return None;
+    }
+    let mut value = serde_json::to_value(device).ok()?;
+    let object = value.as_object_mut()?;
+    if let Some(meta) = snap.meta(&device.id) {
+        if !meta.name.is_empty() {
+            object.insert("name".into(), serde_json::json!(meta.name));
+        }
+        if !meta.notes.is_empty() {
+            object.insert("notes".into(), serde_json::json!(meta.notes));
+        }
+    }
+    let groups = snap.groups_of(&device.id);
+    if !groups.is_empty() {
+        object.insert("groups".into(), serde_json::json!(groups));
+    }
+    object.insert("access".into(), serde_json::json!(effective));
+    Some(value)
+}
+
+/// The phones this principal may see, as JSON (see [`device_json`]).
+pub(crate) fn visible_devices(snap: &Snapshot, principal: &Principal, devices: &[adboard_protocol::Device]) -> Vec<serde_json::Value> {
+    devices.iter().filter_map(|d| device_json(snap, principal, d)).collect()
+}
+
+/// Hosts that have at least one phone the principal may see, counting only those phones. Admins see them all.
+pub(crate) async fn visible_hosts(state: &AppState, snap: &Snapshot, principal: &Principal, devices: &[adboard_protocol::Device]) -> Vec<adboard_protocol::HostInfo> {
+    let hosts = state.list_hosts().await;
+    if principal.is_global_admin() {
+        return hosts;
+    }
+    let visible = visible_ids(snap, principal, devices);
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for device in devices.iter().filter(|d| visible.contains(&d.id)) {
+        *counts.entry(device.effective_host_id().to_string()).or_default() += 1;
+    }
+    hosts
+        .into_iter()
+        .filter_map(|mut host| {
+            let n = counts.get(&host.host_id).copied().unwrap_or(0);
+            host.device_count = n;
+            (n > 0).then_some(host)
+        })
+        .collect()
+}
+
+/// Stream sessions of the phones the principal may see.
+pub(crate) async fn visible_sessions(state: &AppState, snap: &Snapshot, principal: &Principal, devices: &[adboard_protocol::Device]) -> Vec<SessionStatus> {
+    let sessions = state.list_sessions().await;
+    if principal.is_global_admin() {
+        return sessions;
+    }
+    let visible = visible_ids(snap, principal, devices);
+    let serials: std::collections::HashSet<&str> = devices.iter().filter(|d| visible.contains(&d.id)).map(|d| d.serial.as_str()).collect();
+    sessions.into_iter().filter(|s| serials.contains(s.serial.as_str())).collect()
+}
+
+/// Ids of the phones this principal may see.
+pub(crate) fn visible_ids(snap: &Snapshot, principal: &Principal, devices: &[adboard_protocol::Device]) -> std::collections::HashSet<String> {
+    devices.iter().filter(|d| snap.level(principal, &d.id) > Level::None).map(|d| d.id.clone()).collect()
+}
+
+/// Drop the ids of phones the user cannot see from every `targetIds` list inside a stored document (the macro library
+/// names the phones each macro runs on).
+pub(crate) fn scrub_target_ids(value: &mut serde_json::Value, visible: &std::collections::HashSet<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            for (key, inner) in map.iter_mut() {
+                if key == "targetIds" {
+                    if let Some(list) = inner.as_array_mut() {
+                        list.retain(|id| id.as_str().is_some_and(|id| visible.contains(id)));
+                    }
+                } else {
+                    scrub_target_ids(inner, visible);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(|item| scrub_target_ids(item, visible)),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_route_registered_in_the_router_is_classified() {
+        // Read the router's own source: a route added without a class fails here instead of shipping admin-only by
+        // accident (or open, if someone changes the default).
+        let source = include_str!("mod.rs");
+        let mut checked = 0;
+        for line in source.lines() {
+            let Some(start) = line.find(".route(\"") else { continue };
+            let rest = &line[start + 8..];
+            let Some(end) = rest.find('"') else { continue };
+            let pattern = &rest[..end];
+            let sample = pattern.replace("{serial}", "s24").replace("{id}", "a1").replace("{key}", "k1").replace("{name}", "macros")
+                .replace("{tab_id}", "t1").replace("{action}", "stop").replace("{device_id}", "s24").replace("{tool}", "adb");
+            if !pattern.starts_with("/api/") && !pattern.starts_with("/ws") {
+                continue; // pages and /health are public or gated by the page gate, not by this table
+            }
+            if matches!(pattern, "/health" | "/api/health" | "/api/bootstrap" | "/api/session" | "/api/login" | "/api/logout" | "/api/account/password") {
+                continue; // open routes are handled before authorization
+            }
+            if pattern.starts_with("/api/login/") || pattern.starts_with("/api/account/") || pattern.starts_with("/api/auth/") {
+                continue;
+            }
+            for method in [Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
+                assert_ne!(classify(&method, &sample), Class::Unclassified, "{method} {pattern} has no class in api/guard.rs");
+            }
+            checked += 1;
+        }
+        assert!(checked > 40, "the scan found only {checked} routes");
+    }
+
+    #[test]
+    fn classes_are_what_the_policy_says() {
+        use Class::*;
+        let c = |m: Method, p: &str| classify(&m, p);
+        assert_eq!(c(Method::GET, "/api/devices"), AnyUser);
+        assert_eq!(c(Method::GET, "/ws/devices/s24/video"), PhonePath(3, Level::View));
+        assert_eq!(c(Method::GET, "/ws/devices/s24/logcat"), PhonePath(3, Level::Admin));
+        assert_eq!(c(Method::POST, "/api/sessions/s24/start"), PhonePath(3, Level::View));
+        assert_eq!(c(Method::POST, "/api/sessions/s24/restart"), PhonePath(3, Level::Control));
+        assert_eq!(c(Method::POST, "/api/input/tap"), PhoneBody);
+        assert_eq!(c(Method::GET, "/api/device/pull"), PhoneQuery("deviceId", Level::Admin));
+        assert_eq!(c(Method::GET, "/api/host/files/raw"), Admin);
+        assert_eq!(c(Method::GET, "/api/store/macros"), AnyUser);
+        assert_eq!(c(Method::PUT, "/api/store/macros"), Admin);
+        assert_eq!(c(Method::GET, "/api/store/desk"), Admin);
+        assert_eq!(c(Method::GET, "/ws/agent"), ServerOnly);
+        assert_eq!(c(Method::POST, "/api/devices/wireless"), Admin);
+        assert_eq!(c(Method::GET, "/api/does-not-exist"), Unclassified);
+        assert_eq!(c(Method::GET, "/api/macro/devices/s24/stop"), PhonePath(4, Level::Control));
+    }
+
+    #[test]
+    fn device_operations_map_to_levels() {
+        for op in ["info", "packages", "appDetail"] {
+            assert_eq!(op_level(op), Level::View, "{op}");
+        }
+        for op in ["screenshot", "recordStart", "recordStop", "launch", "forceStop", "text", "mute", "tap", "swipe", "longPress"] {
+            assert_eq!(op_level(op), Level::Control, "{op}");
+        }
+        for op in ["shell", "uninstall", "clearData", "files", "mkdir", "delete", "rename", "displaySize", "push", "reboot", "shutdown", "restartAdb", "tweak", "intent", "stayAwake", "anythingNew"] {
+            assert_eq!(op_level(op), Level::Admin, "{op}");
+        }
+    }
+}

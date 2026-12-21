@@ -371,6 +371,14 @@ impl WebAuth {
         self.create_session_for(&id, "password").0
     }
 
+    /// A session and a browser token for a user (tests).
+    #[cfg(test)]
+    pub fn token_for(&self, user_id: &str) -> String {
+        let (cookie, _) = self.create_session_for(user_id, "password");
+        let key = session_key(&cookie);
+        self.issue_token_for_user(user_id, &key)
+    }
+
     /// Start a session for a user and return (cookie value, csrf token). The cookie value is shown once; only its hash is kept.
     pub fn create_session_for(&self, user_id: &str, method: &'static str) -> (String, String) {
         let id = format!("{}{}", uuid::Uuid::new_v4().simple(), users::random_hex(16));
@@ -406,6 +414,7 @@ impl WebAuth {
             let key = session_key(&id);
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
             self.tokens.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, rec| rec.session_key.as_deref() != Some(&key));
+            self.bump_access();
         }
     }
 
@@ -420,6 +429,8 @@ impl WebAuth {
             let owned = matches!(&rec.owner, TokenOwner::User(id) if id == user_id);
             !owned && rec.session_key.as_ref().is_none_or(|k| live.contains(k))
         });
+        drop(sessions);
+        self.bump_access();
         ended
     }
 
@@ -430,7 +441,10 @@ impl WebAuth {
         sessions.retain(|key, rec| rec.user_id != user_id || key == keep);
         let live: std::collections::HashSet<&String> = sessions.keys().collect();
         self.tokens.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, rec| rec.session_key.as_ref().is_none_or(|k| live.contains(k)));
-        before - sessions.len()
+        let ended = before - sessions.len();
+        drop(sessions);
+        self.bump_access();
+        ended
     }
 
     pub fn session_count_of(&self, user_id: &str) -> usize {

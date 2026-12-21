@@ -6,6 +6,8 @@ mod wireless;
 mod macros;
 mod account;
 mod auth;
+mod guard;
+mod live;
 mod input;
 mod monitoring;
 mod ws;
@@ -13,6 +15,7 @@ mod ws_close;
 mod video_diag;
 use account::*;
 use auth::*;
+use guard::{authorize, Ctx};
 pub(crate) use auth::{host_is_direct, host_name};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
@@ -44,6 +47,7 @@ use adboard_protocol::{
     ScrcpyOptionsResponse, ServerEvent, SessionStatus, TapRequest, TextInjectRequest,
     VideoRefreshRequest, VideoStatusFrame,
 };
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::mpsc;
@@ -158,6 +162,11 @@ pub fn router(state: AppState) -> Router {
 }
 
 pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
+    router_with_shared_auth(state, Arc::new(auth))
+}
+
+/// Same, with the auth object shared (tests change access while the router runs).
+pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
     let cors = build_cors_layer();
 
     let mut router = Router::new()
@@ -303,10 +312,11 @@ pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
     }
 
     router
+        .layer(middleware::from_fn_with_state(state.clone(), authorize))
         .layer(middleware::from_fn_with_state(state.clone(), require_api_token))
         .layer(middleware::from_fn(auth_context))
         .layer(middleware::from_fn(legacy_headers))
-        .layer(Extension(Arc::new(auth)))
+        .layer(Extension(auth))
         .layer(middleware::from_fn(cache_headers))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -527,16 +537,21 @@ pub fn note_process_start() {
     std::sync::LazyLock::force(&PROCESS);
 }
 
-async fn list_devices(State(state): State<AppState>) -> Json<Vec<adboard_protocol::Device>> {
-    Json(state.list_devices().await)
+/// The phones this user may see, each with its groups, name and notes, and what they may do with it.
+async fn list_devices(State(state): State<AppState>, ctx: Ctx) -> Json<Vec<serde_json::Value>> {
+    let devices = state.list_devices().await;
+    Json(guard::visible_devices(&ctx.snapshot(), &ctx.principal, &devices))
 }
 
-async fn list_hosts(State(state): State<AppState>) -> Json<Vec<adboard_protocol::HostInfo>> {
-    Json(state.list_hosts().await)
+/// Hosts that have at least one phone this user may see, counting only those phones.
+async fn list_hosts(State(state): State<AppState>, ctx: Ctx) -> Json<Vec<adboard_protocol::HostInfo>> {
+    let devices = state.list_devices().await;
+    Json(guard::visible_hosts(&state, &ctx.snapshot(), &ctx.principal, &devices).await)
 }
 
-async fn list_sessions(State(state): State<AppState>) -> Json<Vec<SessionStatus>> {
-    Json(state.list_sessions().await)
+async fn list_sessions(State(state): State<AppState>, ctx: Ctx) -> Json<Vec<SessionStatus>> {
+    let devices = state.list_devices().await;
+    Json(guard::visible_sessions(&state, &ctx.snapshot(), &ctx.principal, &devices).await)
 }
 
 async fn get_session(
@@ -663,6 +678,9 @@ mod tests;
 
 #[cfg(test)]
 mod auth_tests;
+
+#[cfg(test)]
+mod users_tests;
 
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ fn phone_json(info: &crate::ios::manager::PhoneInfo) -> serde_json::Value {
 
 /// GET /api/ios/devices — every iPhone on this computer and the step its bring-up is at.
 /// `idleReason` says why nothing is searched for (a tool is missing).
-pub(super) async fn ios_devices(State(state): State<AppState>) -> Json<serde_json::Value> {
+pub(super) async fn ios_devices(State(state): State<AppState>, ctx: Ctx) -> Json<serde_json::Value> {
     let mut phones: Vec<serde_json::Value> = state.inner.ios.infos().iter().map(phone_json).collect();
     // The mock iPhone (ADBOARD_MOCK_IOS=1) is a device without a runner: show it as ready.
     for device in state.list_local_devices().await {
@@ -44,6 +44,17 @@ pub(super) async fn ios_devices(State(state): State<AppState>) -> Json<serde_jso
                 "wdaPort": null, "mjpegPort": null, "blocked": false, "attempts": 0,
             }));
         }
+    }
+    if !ctx.is_admin() {
+        // Only the iPhones this user may see.
+        let devices = state.list_devices().await;
+        let visible = super::guard::visible_ids(&ctx.snapshot(), &ctx.principal, &devices);
+        let keys: std::collections::HashSet<String> = devices
+            .iter()
+            .filter(|d| visible.contains(&d.id))
+            .flat_map(|d| [d.id.clone(), d.serial.clone()])
+            .collect();
+        phones.retain(|p| p["id"].as_str().is_some_and(|id| keys.contains(id)) || p["serial"].as_str().is_some_and(|s| keys.contains(s)));
     }
     Json(serde_json::json!({ "phones": phones, "idleReason": state.inner.ios.idle_reason() }))
 }

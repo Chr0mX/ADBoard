@@ -23,8 +23,25 @@ pub const PASSWORD_CHANGED: &str = "password_changed";
 pub const RATE_LIMITED: &str = "rate_limited";
 pub const LOCALHOST_BYPASS: &str = "localhost_bypass";
 pub const SETTINGS_CHANGED: &str = "settings_changed";
+pub const USER_CREATED: &str = "user_created";
+pub const USER_UPDATED: &str = "user_updated";
+pub const USER_DISABLED: &str = "user_disabled";
+pub const USER_ENABLED: &str = "user_enabled";
+pub const USER_DELETED: &str = "user_deleted";
+pub const PASSWORD_RESET: &str = "password_reset";
+pub const PASSKEY_REVOKED: &str = "passkey_revoked";
+pub const GROUP_CREATED: &str = "group_created";
+pub const GROUP_UPDATED: &str = "group_updated";
+pub const GROUP_DELETED: &str = "group_deleted";
+pub const PHONE_GROUP_ADDED: &str = "phone_group_added";
+pub const PHONE_GROUP_REMOVED: &str = "phone_group_removed";
+pub const PHONE_UPDATED: &str = "phone_updated";
+pub const PERMISSION_GRANTED: &str = "permission_granted";
+pub const PERMISSION_CHANGED: &str = "permission_changed";
+pub const PERMISSION_REVOKED: &str = "permission_revoked";
+pub const ACCESS_DENIED: &str = "access_denied";
 
-pub const EVENTS: [&str; 11] = [
+pub const EVENTS: [&str; 28] = [
     LOGIN_SUCCESS,
     LOGIN_FAILED,
     LOGOUT,
@@ -36,6 +53,23 @@ pub const EVENTS: [&str; 11] = [
     RATE_LIMITED,
     LOCALHOST_BYPASS,
     SETTINGS_CHANGED,
+    USER_CREATED,
+    USER_UPDATED,
+    USER_DISABLED,
+    USER_ENABLED,
+    USER_DELETED,
+    PASSWORD_RESET,
+    PASSKEY_REVOKED,
+    GROUP_CREATED,
+    GROUP_UPDATED,
+    GROUP_DELETED,
+    PHONE_GROUP_ADDED,
+    PHONE_GROUP_REMOVED,
+    PHONE_UPDATED,
+    PERMISSION_GRANTED,
+    PERMISSION_CHANGED,
+    PERMISSION_REVOKED,
+    ACCESS_DENIED,
 ];
 
 const MEMORY_ENTRIES: usize = 2000;
@@ -62,6 +96,15 @@ pub struct Entry {
     pub user_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Who did it, when that is somebody other than `username` (an admin changing another account).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
+    /// What it was done to: a user, group or phone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// What was attempted (for `access_denied`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 impl Entry {
@@ -77,7 +120,31 @@ impl Entry {
             proxy_trusted: client.proxy_trusted,
             user_agent: None,
             reason: None,
+            actor: None,
+            target: None,
+            action: None,
         }
+    }
+
+    pub fn by(mut self, actor: &str) -> Self {
+        self.actor = Some(clean(actor, 64));
+        self
+    }
+
+    pub fn on(mut self, target: &str) -> Self {
+        self.target = Some(clean(target, 120));
+        self
+    }
+
+    pub fn doing(mut self, action: &str) -> Self {
+        self.action = Some(clean(action, 80));
+        self
+    }
+
+    /// The browser's user agent, when the caller kept the header value instead of the whole map.
+    pub fn agent_value(mut self, value: Option<&axum::http::HeaderValue>) -> Self {
+        self.user_agent = value.and_then(|v| v.to_str().ok()).map(|v| clean(v, 200)).filter(|v| !v.is_empty());
+        self
     }
 
     pub fn agent(mut self, headers: &axum::http::HeaderMap) -> Self {
@@ -120,6 +187,7 @@ pub struct Page {
 struct State {
     memory: VecDeque<Entry>,
     bypass_seen: HashMap<String, Instant>,
+    denied_seen: HashMap<String, Instant>,
 }
 
 pub struct AuthLog {
@@ -144,7 +212,7 @@ impl AuthLog {
             max_bytes: max_bytes.max(1024),
             keep: keep.clamp(1, 50),
             bypass_window,
-            state: Mutex::new(State { memory: VecDeque::new(), bypass_seen: HashMap::new() }),
+            state: Mutex::new(State { memory: VecDeque::new(), bypass_seen: HashMap::new(), denied_seen: HashMap::new() }),
         }
     }
 
@@ -196,6 +264,27 @@ impl AuthLog {
             state.bypass_seen.insert(entry.client_ip.clone(), now);
         }
         self.record(entry);
+    }
+
+    /// One `access_denied` line per user, target and action per window, so a page that keeps asking (a poll, a retry loop)
+    /// is one entry, not thousands. Returns whether it was written.
+    pub fn record_denied(&self, entry: Entry) -> bool {
+        const WINDOW: Duration = Duration::from_secs(60);
+        {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let now = Instant::now();
+            state.denied_seen.retain(|_, seen| now.duration_since(*seen) < WINDOW);
+            let key = format!("{}|{}|{}", entry.username, entry.target.as_deref().unwrap_or(""), entry.action.as_deref().unwrap_or(""));
+            if state.denied_seen.contains_key(&key) {
+                return false;
+            }
+            if state.denied_seen.len() > 1024 {
+                state.denied_seen.clear();
+            }
+            state.denied_seen.insert(key, now);
+        }
+        self.record(entry);
+        true
     }
 
     fn append(&self, path: &Path, entry: &Entry) -> std::io::Result<()> {

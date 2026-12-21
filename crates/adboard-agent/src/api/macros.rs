@@ -20,15 +20,23 @@ pub(super) struct MacroRunBody {
 }
 
 /// GET /api/macro/runs — live runs, last results and the queue, for every browser.
-pub(super) async fn macro_runs_list() -> Response {
-    let view = crate::macro_runner::runs().view();
-    Json(serde_json::json!({
-        "version": view.version,
-        "runs": view.runs,
-        "paused": view.paused,
-        "queue": crate::macro_automation::queue_progress(),
-    }))
-    .into_response()
+pub(super) async fn macro_runs_list(State(state): State<AppState>, ctx: Ctx) -> Response {
+    let mut view = crate::macro_runner::runs().view();
+    if ctx.is_admin() {
+        return Json(serde_json::json!({
+            "version": view.version,
+            "runs": view.runs,
+            "paused": view.paused,
+            "queue": crate::macro_automation::queue_progress(),
+        }))
+        .into_response();
+    }
+    // Only the runs on phones this user may see; the unattended queue is for admins.
+    let devices = state.list_devices().await;
+    let visible = super::guard::visible_ids(&ctx.snapshot(), &ctx.principal, &devices);
+    view.runs.retain(|run| visible.contains(&run.device_id));
+    view.paused.retain(|id| visible.contains(id));
+    Json(serde_json::json!({ "version": view.version, "runs": view.runs, "paused": view.paused, "queue": serde_json::Value::Null })).into_response()
 }
 
 /// POST /api/macro/runs — play a tab on the agent (it keeps going when the browser closes).
@@ -289,9 +297,19 @@ pub(super) async fn store_restore(
 }
 
 /// GET /api/store/{name} — the shared copy every browser reads.
-pub(super) async fn store_get(Path(name): Path<String>) -> Response {
+pub(super) async fn store_get(State(state): State<AppState>, ctx: Ctx, Path(name): Path<String>) -> Response {
     match crate::shared_store::store().get(&name) {
-        Some(stored) => Json(stored).into_response(),
+        Some(stored) if ctx.is_admin() => Json(stored).into_response(),
+        Some(stored) => {
+            // The macro library names the phones each macro runs on: show a user only the ones they may see.
+            let mut value = serde_json::to_value(&stored).unwrap_or(serde_json::Value::Null);
+            let devices = state.list_devices().await;
+            let visible = super::guard::visible_ids(&ctx.snapshot(), &ctx.principal, &devices);
+            if let Some(inner) = value.get_mut("value") {
+                super::guard::scrub_target_ids(inner, &visible);
+            }
+            Json(value).into_response()
+        }
         None => auth_error(StatusCode::NOT_FOUND, "unknown store"),
     }
 }

@@ -245,6 +245,12 @@ impl Snapshot {
         self.groups.get(id)
     }
 
+    /// Full Admin on at least one phone or group (so they may stage uploads for the phones they administer).
+    pub fn admins_any(&self, user_id: &str) -> bool {
+        self.group_grants.get(user_id).into_iter().flatten().any(|(_, level)| *level == Level::Admin)
+            || self.phone_grants.iter().any(|((user, _), level)| user == user_id && *level == Level::Admin)
+    }
+
     /// Does this user have any grant at all (so the UI knows whether to show Groups to them)?
     pub fn manages_any_group(&self, user_id: &str) -> bool {
         self.group_grants.get(user_id).into_iter().flatten().any(|(_, level)| *level == Level::Admin)
