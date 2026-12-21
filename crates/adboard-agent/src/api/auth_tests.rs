@@ -1,6 +1,7 @@
 //! End-to-end checks of the sign-in rules through the real router (docs/auth.md, "Verifying").
 //! A peer address is injected the way `axum::serve(...with_connect_info)` provides it.
 use super::*;
+use crate::access_settings::EnvSettings;
 use crate::auth_log::AuthLog;
 use crate::proxy::{ProxyConfig, PublicOrigin, Trust};
 use axum::body::Body;
@@ -36,6 +37,21 @@ fn rig(proxy: ProxyConfig) -> Rig {
         .with_proxy(proxy)
         .with_log(AuthLog::with(Some(log.clone()), 1 << 20, 3, Duration::from_secs(600)));
     Rig { app: router_with_auth(state, auth), token, log }
+}
+
+/// A rig whose proxy settings come from the environment values and the saved-settings file, like the real agent.
+fn rig_access(env: EnvSettings, file: &std::path::Path) -> Rig {
+    let state = state();
+    let token = state.api_token().to_string();
+    let log = log_file();
+    let auth = WebAuth::new(Some(PASSWORD.into()), false)
+        .with_access(env, Some(file.to_path_buf()))
+        .with_log(AuthLog::with(Some(log.clone()), 1 << 20, 3, Duration::from_secs(600)));
+    Rig { app: router_with_auth(state, auth), token, log }
+}
+
+fn settings_file() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("adboard-access-e2e-{}.json", uuid::Uuid::new_v4().simple()))
 }
 
 impl Rig {
@@ -563,4 +579,207 @@ async fn the_csrf_header_is_allowed_by_the_cors_preflight() {
     let allowed = response.headers()["access-control-allow-headers"].to_str().unwrap().to_string();
     assert!(allowed.contains("x-adboard-csrf"), "{allowed}");
     assert!(response.headers()["access-control-allow-methods"].to_str().unwrap().contains("PATCH"));
+}
+
+// ---- Settings page: the bypass switch and the reverse-proxy address ----
+
+const LOCAL: [(&str, &str); 1] = [("host", "127.0.0.1:3848")];
+
+fn local_put(rig_peer: &str, extra: &[(&str, &str)], body: serde_json::Value) -> Request<Body> {
+    let mut headers = vec![("host", "127.0.0.1:3848"), ("x-adboard-csrf", "local")];
+    headers.extend_from_slice(extra);
+    request("PUT", "/api/auth/settings", rig_peer, &headers, Some(&body.to_string()))
+}
+
+#[tokio::test]
+async fn settings_need_a_signed_in_visitor_the_csrf_header_and_the_password() {
+    let file = settings_file();
+    let rig = rig_access(EnvSettings::default(), &file);
+    // Not signed in (a remote visitor): refused.
+    let remote = rig.send(request("GET", "/api/auth/settings", "203.0.113.5", &[("host", "adboard.example.com")], None)).await;
+    assert_eq!(remote.status(), StatusCode::UNAUTHORIZED);
+    // A local visit can read them: defaults, nothing pinned.
+    let state = json(rig.send(request("GET", "/api/auth/settings", "127.0.0.1", &LOCAL, None)).await).await;
+    assert_eq!(state["effective"]["bypassMode"], "auto");
+    assert_eq!(state["effective"]["bypassEffective"], true);
+    assert_eq!(state["sources"]["trustProxy"]["kind"], "default");
+    assert_eq!(state["detected"]["viaBypass"], true);
+    // A change needs the CSRF header ...
+    let no_csrf = rig.send(request("PUT", "/api/auth/settings", "127.0.0.1", &LOCAL, Some(r#"{"currentPassword":"x","bypassLocalhost":"off"}"#))).await;
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    // ... a same-origin request ...
+    let cross = rig.send(local_put("127.0.0.1", &[("origin", "https://evil.example")], serde_json::json!({ "currentPassword": PASSWORD, "bypassLocalhost": "off" }))).await;
+    assert_eq!(cross.status(), StatusCode::FORBIDDEN);
+    // ... and the current password, even for the local admin.
+    let wrong = rig.send(local_put("127.0.0.1", &[], serde_json::json!({ "currentPassword": "wrong password", "bypassLocalhost": "off" }))).await;
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    let missing = rig.send(local_put("127.0.0.1", &[], serde_json::json!({ "bypassLocalhost": "off" }))).await;
+    assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
+    assert!(!file.exists(), "nothing was saved");
+    let failed = rig.events("login_failed");
+    assert_eq!(failed.len(), 2);
+    assert!(failed[0]["reason"].as_str().unwrap().contains("access settings"));
+    let still = rig.send(request("GET", "/api/bootstrap", "127.0.0.1", &LOCAL, None)).await;
+    assert_eq!(still.status(), StatusCode::OK, "the bypass is unchanged");
+}
+
+#[tokio::test]
+async fn a_saved_change_applies_to_the_next_request_and_survives_a_restart() {
+    let file = settings_file();
+    let rig = rig_access(EnvSettings::default(), &file);
+    let saved = rig
+        .send(local_put(
+            "127.0.0.1",
+            &[],
+            serde_json::json!({ "currentPassword": PASSWORD, "bypassLocalhost": "off", "trustProxy": "loopback", "publicOrigin": "https://adboard.example.com/" }),
+        ))
+        .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    // The local admin who just proved the password stays signed in.
+    let cookie = cookie_of(&saved);
+    let state = json(saved).await;
+    assert_eq!(state["effective"]["bypassEffective"], false);
+    assert_eq!(state["effective"]["publicOrigin"], "https://adboard.example.com");
+    assert_eq!(state["sources"]["publicOrigin"]["kind"], "saved");
+    assert_eq!(state["changed"].as_array().unwrap().len(), 3);
+    assert!(state["csrf"].as_str().unwrap() != "local");
+
+    // The very next local request needs a sign-in; the cookie from the save still works.
+    assert_eq!(rig.send(request("GET", "/api/bootstrap", "127.0.0.1", &LOCAL, None)).await.status(), StatusCode::UNAUTHORIZED);
+    let with_cookie = rig.send(request("GET", "/api/bootstrap", "127.0.0.1", &[("host", "127.0.0.1:3848"), ("cookie", &cookie)], None)).await;
+    assert_eq!(with_cookie.status(), StatusCode::OK);
+
+    // The proxy on this computer is now believed, and cookies follow the https public address.
+    let proxied = [("host", "127.0.0.1:3848"), ("origin", "https://adboard.example.com"), ("x-forwarded-for", "203.0.113.9"), ("x-forwarded-proto", "https")];
+    let signed = rig.send(login("127.0.0.1", &proxied, PASSWORD)).await;
+    assert!(signed.headers()[header::SET_COOKIE].to_str().unwrap().contains("Secure"));
+    assert_eq!(rig.events("login_success").last().unwrap()["client_ip"], "203.0.113.9");
+    // A direct visit over plain http from the LAN still gets a cookie it can keep.
+    let lan = rig.send(login("192.168.1.20", &[("host", "192.168.1.5:3848"), ("origin", "http://192.168.1.5:3848")], PASSWORD)).await;
+    assert_eq!(lan.status(), StatusCode::OK);
+    assert!(!lan.headers()[header::SET_COOKIE].to_str().unwrap().contains("Secure"));
+
+    // What changed is in the log, without the password.
+    let log = rig.events("settings_changed");
+    assert_eq!(log.len(), 1);
+    let reason = log[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("public address: (not set) -> https://adboard.example.com") && reason.contains("trusted proxy: (not set) -> loopback"), "{reason}");
+    assert!(!std::fs::read_to_string(&rig.log).unwrap().contains(PASSWORD));
+
+    // A restart reads the file.
+    let again = rig_access(EnvSettings::default(), &file);
+    let boot = json(again.send(request("GET", "/api/auth/settings", "127.0.0.1", &[("host", "127.0.0.1:3848"), ("cookie", "")], None)).await).await;
+    assert_eq!(boot["error"], "Sign in to ADBoard.", "the bypass is off after the restart too");
+    let sessioned = signed_in_via(&again, &proxied).await;
+    let state = json(again.send(request("GET", "/api/auth/settings", "127.0.0.1", &with_cookie_headers(&proxied, &sessioned), None)).await).await;
+    assert_eq!((state["effective"]["trustProxy"].as_str(), state["effective"]["bypassMode"].as_str()), (Some("loopback"), Some("off")));
+    let _ = std::fs::remove_file(&file);
+}
+
+async fn signed_in_via(rig: &Rig, headers: &[(&str, &str)]) -> String {
+    let response = rig.send(login("127.0.0.1", headers, PASSWORD)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    cookie_of(&response)
+}
+
+fn with_cookie_headers<'a>(headers: &[(&'a str, &'a str)], cookie: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut all = headers.to_vec();
+    all.push(("cookie", cookie));
+    all
+}
+
+#[tokio::test]
+async fn a_setting_pinned_by_the_environment_cannot_be_changed_here() {
+    let file = settings_file();
+    let env = EnvSettings { trust_proxy: Some("2".into()), ..EnvSettings::default() };
+    let rig = rig_access(env, &file);
+    let state = json(rig.send(request("GET", "/api/auth/settings", "127.0.0.1", &[("host", "127.0.0.1")], None)).await).await;
+    // The environment configured a proxy, so the automatic bypass is already off: this visit needs a sign-in.
+    assert_eq!(state["error"], "Sign in to ADBoard.");
+    let cookie = signed_in_via(&rig, &[("host", "127.0.0.1:3848"), ("origin", "http://127.0.0.1:3848")]).await;
+    let csrf = json(rig.send(request("GET", "/api/session", "127.0.0.1", &with_cookie_headers(&LOCAL, &cookie), None)).await).await["csrf"].as_str().unwrap().to_string();
+    let headers = [("host", "127.0.0.1:3848"), ("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+    let state = json(rig.send(request("GET", "/api/auth/settings", "127.0.0.1", &headers, None)).await).await;
+    assert_eq!(state["sources"]["trustProxy"], serde_json::json!({ "kind": "env", "name": "ADBOARD_TRUST_PROXY" }));
+    assert_eq!(state["effective"]["trustProxy"], "2");
+    assert_eq!(state["sources"]["publicOrigin"]["kind"], "default");
+
+    let locked = rig.send(request("PUT", "/api/auth/settings", "127.0.0.1", &headers, Some(&serde_json::json!({ "currentPassword": PASSWORD, "trustProxy": "loopback" }).to_string()))).await;
+    assert_eq!(locked.status(), StatusCode::CONFLICT);
+    let message = json(locked).await;
+    assert_eq!((message["variable"].as_str(), message["field"].as_str()), (Some("ADBOARD_TRUST_PROXY"), Some("trustProxy")));
+    assert!(!file.exists());
+    // The fields the environment leaves alone still work.
+    let ok = rig.send(request("PUT", "/api/auth/settings", "127.0.0.1", &headers, Some(&serde_json::json!({ "currentPassword": PASSWORD, "publicOrigin": "https://adboard.example.com" }).to_string()))).await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    assert!(std::fs::read_to_string(&file).unwrap().contains("adboard.example.com"));
+    let _ = std::fs::remove_file(&file);
+}
+
+#[tokio::test]
+async fn bad_values_are_reported_field_by_field_and_nothing_is_saved() {
+    let file = settings_file();
+    let rig = rig_access(EnvSettings::default(), &file);
+    let bad = rig
+        .send(local_put("127.0.0.1", &[], serde_json::json!({ "currentPassword": PASSWORD, "publicOrigin": "adboard.example.com", "trustProxy": "10.0.0.0/99", "rpId": "https://example.com" })))
+        .await;
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+    let body = json(bad).await;
+    let fields: Vec<&str> = body["fields"].as_array().unwrap().iter().map(|f| f["field"].as_str().unwrap()).collect();
+    assert_eq!(fields, ["publicOrigin", "trustProxy", "rpId"]);
+    assert!(body["error"].as_str().unwrap().contains("https://adboard.example.com"));
+    assert!(!file.exists());
+    let state = json(rig.send(request("GET", "/api/auth/settings", "127.0.0.1", &LOCAL, None)).await).await;
+    assert_eq!(state["effective"]["publicOrigin"], "");
+}
+
+#[tokio::test]
+async fn the_page_says_what_it_sees_and_warns_about_an_untrusted_proxy() {
+    let file = settings_file();
+    let rig = rig_access(EnvSettings::default(), &file);
+    // Reached through a proxy on this computer that ADBoard has not been told to trust.
+    let proxied = [("host", "127.0.0.1:3848"), ("origin", "http://127.0.0.1:3848"), ("x-forwarded-for", "203.0.113.9")];
+    let cookie = signed_in_via(&rig, &proxied).await;
+    let state = json(rig.send(request("GET", "/api/auth/settings", "127.0.0.1", &with_cookie_headers(&proxied, &cookie), None)).await).await;
+    assert_eq!(state["detected"]["clientIp"], "127.0.0.1", "the forwarded address is not believed");
+    assert_eq!((state["detected"]["forwardedPresent"].as_bool(), state["detected"]["proxyTrusted"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(state["detected"]["viaBypass"], false);
+    let codes: Vec<&str> = state["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap()).collect();
+    assert!(codes.contains(&"proxy_not_trusted") && codes.contains(&"bypass_behind_proxy") && codes.contains(&"no_public_address"), "{codes:?}");
+    let untrusted = state["warnings"].as_array().unwrap().iter().find(|w| w["code"] == "proxy_not_trusted").unwrap();
+    assert_eq!(untrusted["suggest"]["trustProxy"], "loopback");
+}
+
+#[tokio::test]
+async fn changing_the_passkey_domain_warns_that_existing_passkeys_stop_working() {
+    let file = settings_file();
+    let rig = rig_access(EnvSettings::default(), &file);
+    let proxied = [("host", "127.0.0.1:3848"), ("origin", PUBLIC), ("x-forwarded-for", "203.0.113.9"), ("x-forwarded-proto", "https")];
+    // Public address first (needs the proxy trusted so the forwarded headers apply; local visit still allowed).
+    let saved = rig.send(local_put("127.0.0.1", &[], serde_json::json!({ "currentPassword": PASSWORD, "publicOrigin": PUBLIC, "trustProxy": "loopback", "bypassLocalhost": "on" }))).await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let cookie = signed_in_via(&rig, &proxied).await;
+    let csrf = json(rig.send(request("GET", "/api/session", "127.0.0.1", &with_cookie_headers(&proxied, &cookie), None)).await).await["csrf"].as_str().unwrap().to_string();
+    let authed = [("host", "127.0.0.1:3848"), ("origin", PUBLIC), ("x-forwarded-for", "203.0.113.9"), ("x-forwarded-proto", "https"), ("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+
+    // Register a passkey for adboard.example.com.
+    let options = json(rig.send(request("POST", "/api/account/passkeys/options", "127.0.0.1", &authed, Some("{}"))).await).await;
+    let creation: CreationChallengeResponse = serde_json::from_value(options["options"].clone()).unwrap();
+    let credential = SoftPasskey::new(true).do_registration(Url::parse(PUBLIC).unwrap(), creation).unwrap();
+    let body = serde_json::json!({ "challengeId": options["challengeId"], "name": "key", "credential": credential }).to_string();
+    assert_eq!(rig.send(request("POST", "/api/account/passkeys", "127.0.0.1", &authed, Some(&body))).await.status(), StatusCode::OK);
+
+    // Moving to the parent domain invalidates it, and the page says so.
+    let moved = rig
+        .send(request("PUT", "/api/auth/settings", "127.0.0.1", &authed, Some(&serde_json::json!({ "currentPassword": PASSWORD, "rpId": "example.com" }).to_string())))
+        .await;
+    assert_eq!(moved.status(), StatusCode::OK);
+    let state = json(moved).await;
+    let codes: Vec<&str> = state["warnings"].as_array().unwrap().iter().map(|w| w["code"].as_str().unwrap()).collect();
+    assert!(codes.contains(&"passkeys_domain_changed"), "{codes:?}");
+    assert_eq!(state["detected"]["rpId"], "example.com");
+    // An unrelated domain is refused before saving.
+    let wrong = rig.send(request("PUT", "/api/auth/settings", "127.0.0.1", &authed, Some(&serde_json::json!({ "currentPassword": PASSWORD, "rpId": "other.org" }).to_string()))).await;
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+    let _ = std::fs::remove_file(&file);
 }

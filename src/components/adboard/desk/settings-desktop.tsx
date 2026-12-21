@@ -10,6 +10,7 @@ import { NotificationsCard } from "@/components/adboard/desk/notifications-card"
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody, TaskbarBody, TaskbarReset } from "@/components/adboard/desk/settings-panel";
+import { AccessBody } from "@/components/adboard/desk/access-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
 
@@ -52,6 +53,7 @@ export function SettingsDesktop() {
     ...(session.authRequired
       ? [
           { id: "security", label: "Security", group: "Alerts and account", title: "Security", blurb: "Passkeys, and the browsers that are signed in.", body: <SecurityBody /> } satisfies Entry,
+          { id: "access", label: "Access and proxy", group: "Alerts and account", title: "Access and proxy", blurb: "Skip sign-in on this computer, and tell ADBoard about your reverse proxy.", body: <AccessBody /> } satisfies Entry,
           { id: "auth-log", label: "Sign-in log", group: "Alerts and account", title: "Sign-in log", blurb: "Who signed in, how, and from which address.", body: <AuthLogBody /> } satisfies Entry,
         ]
       : []),

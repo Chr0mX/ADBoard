@@ -5,6 +5,7 @@
  */
 
 import { httpErrorMessage } from "@/lib/api/http-error";
+import type { AccessState, AccessValues } from "@/lib/desk/access-settings-core";
 import { decodeCreationOptions, decodeRequestOptions, encodeAssertion, encodeRegistration } from "@/lib/api/passkeys";
 
 let cachedToken: string | null = null;
@@ -184,10 +185,22 @@ async function accountCall<T>(method: string, path: string, body?: unknown): Pro
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `request failed: ${res.status}`));
+  if (!res.ok) {
+    const text = await res.text();
+    let detail: unknown = null;
+    try {
+      detail = JSON.parse(text);
+    } catch {
+      /* plain text */
+    }
+    throw Object.assign(new Error(httpErrorMessage(res.status, text, `request failed: ${res.status}`)), { status: res.status, detail });
+  }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
+
+/** A failed account call: the HTTP status and, when the agent sent JSON, what it said (for example per-field errors). */
+export type AccountCallError = Error & { status?: number; detail?: { fields?: Array<{ field: string; message: string }>; field?: string; variable?: string } | null };
 
 /** Change the password (or set the first one on the LAN). Starts a new session. */
 export async function changePassword(change: {
@@ -275,4 +288,16 @@ export async function fetchAuthLog(query: AuthLogQuery): Promise<{ events: strin
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== "") params.set(key, String(value));
   return accountCall("GET", `/api/auth/log?${params}`);
+}
+
+/** The proxy and skip-sign-in settings, with where each value comes from and what the agent sees for this request. */
+export async function fetchAccessSettings(): Promise<AccessState> {
+  return accountCall("GET", "/api/auth/settings");
+}
+
+/** Save the changed fields. Needs the account password again; applies at once. */
+export async function saveAccessSettings(currentPassword: string, changes: Partial<AccessValues>): Promise<AccessState> {
+  const state = await accountCall<AccessState & { csrf?: string }>("PUT", "/api/auth/settings", { currentPassword, ...changes });
+  if (state.csrf) csrfToken = state.csrf;
+  return state;
 }

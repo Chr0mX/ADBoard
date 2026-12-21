@@ -36,7 +36,9 @@ ADBoard\
 │                    builder_state.json           Shell Automation / Macros editor state, per browser
 │                    macro_queue.json, macro_schedules.json, macro_assignments.json
 │                    wireless_devices.json        saved Wi-Fi ADB phones
-│                    auth.json                    sign-in account (salted PBKDF2 hash only)
+│                    auth.json                    sign-in account (Argon2id hash only)
+│                    auth.passkeys.json           registered passkeys (public keys only)
+│                    auth.settings.json           proxy and skip-sign-in settings saved from the web page
 │                    monitoring.json              Discord webhook and notification rules, history limits (agent only, never sent to browsers)
 │                    migration.json               what was moved in from older versions
 │                    .revisions.json              internal (revision numbers)
@@ -82,7 +84,7 @@ stay where they were; nothing is copied.
   time starts from the most recent layout. Browsers keep a working copy in
   their own storage, so ADBoard still works for a moment if the agent restarts.
 - **Not saved:** passwords, session cookies and API tokens never go into these
-  files. The sign-in account is stored only as a salted hash in `config\auth.json`.
+  files. The sign-in account is stored only as a salted hash in `config\auth.json`; passkeys and the saved proxy settings are next to it.
 - **Temporary:** `temp`, live runs, and floating panel positions (per tab).
 
 Every write goes to a temporary file first and then replaces the old one, so a

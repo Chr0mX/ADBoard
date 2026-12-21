@@ -178,11 +178,7 @@ impl Default for ProxyConfig {
     }
 }
 
-fn truthy(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
-}
-
-fn clean_base_path(value: &str) -> String {
+pub(crate) fn clean_base_path(value: &str) -> String {
     let trimmed = value.trim().trim_matches('/');
     if trimmed.is_empty() || trimmed.contains(['\\', '?', '#', ' ']) || trimmed.split('/').any(|p| p == "..") {
         String::new()
@@ -192,38 +188,6 @@ fn clean_base_path(value: &str) -> String {
 }
 
 impl ProxyConfig {
-    pub fn from_env() -> Self {
-        let trust = crate::env::var("TRUST_PROXY").map(|v| Trust::parse(&v)).unwrap_or(Trust::Off);
-        let public_origin = crate::env::var("PUBLIC_ORIGIN").ok().filter(|v| !v.trim().is_empty()).and_then(|v| {
-            let parsed = PublicOrigin::parse(&v);
-            if parsed.is_none() {
-                tracing::warn!("ADBOARD_PUBLIC_ORIGIN is not an http(s) URL; ignoring it");
-            }
-            parsed
-        });
-        let explicit = crate::env::var("AUTH_BYPASS_LOCALHOST").ok().filter(|v| !v.trim().is_empty());
-        let proxy_deployment = public_origin.is_some() || trust != Trust::Off;
-        // Default on for a plain local install; off as soon as a proxy deployment is configured,
-        // because a same-machine proxy that forwards no headers looks exactly like a local visitor.
-        let bypass_localhost = match explicit {
-            Some(value) => truthy(&value),
-            None => !proxy_deployment,
-        };
-        let config = Self {
-            trust,
-            public_origin,
-            rp_id: crate::env::var("WEBAUTHN_RP_ID").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()),
-            base_path: crate::env::var("BASE_PATH").map(|v| clean_base_path(&v)).unwrap_or_default(),
-            bypass_localhost,
-        };
-        if config.bypass_localhost {
-            tracing::info!(
-                "sign-in is skipped for direct visits from this computer (ADBOARD_AUTH_BYPASS_LOCALHOST). Do not put a reverse proxy on this computer that forwards no X-Forwarded-For/X-Real-IP header, or set ADBOARD_AUTH_BYPASS_LOCALHOST=0"
-            );
-        }
-        config
-    }
-
     pub fn resolve(&self, peer: Option<SocketAddr>, headers: &HeaderMap) -> ClientInfo {
         let socket_ip = peer.map(|p| p.ip().to_canonical());
         let forwarded_present = has_forwarding_headers(headers);
@@ -239,8 +203,17 @@ impl ProxyConfig {
             (ip, _) => ip,
         };
         let forwarded_proto = if believe { forwarded_proto(headers) } else { None };
+        // A request that came to the public address (same Host) or through a proxy follows the public address's scheme.
+        // A direct visit to some other address (a LAN IP over plain http) keeps its own, so its cookies still work.
         let https = match &self.public_origin {
-            Some(origin) => origin.https,
+            Some(origin) => {
+                let own_host = header_text(headers, header::HOST.as_str()).is_some_and(|h| h.eq_ignore_ascii_case(&origin.authority));
+                if own_host || believe || forwarded_present {
+                    origin.https
+                } else {
+                    false
+                }
+            }
             None => forwarded_proto.as_deref() == Some("https"),
         };
         let host = match &self.public_origin {

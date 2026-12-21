@@ -35,6 +35,7 @@ import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
+import { AccessBody } from "@/components/adboard/desk/access-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 
 /**
@@ -442,6 +443,10 @@ export function SettingsPanel() {
             <section className={CARD} data-settings-security>
               <h3 className={CARD_TITLE}>Security</h3>
               <SecurityBody />
+            </section>
+            <section className={CARD} data-settings-access>
+              <h3 className={CARD_TITLE}>Access and proxy</h3>
+              <AccessBody />
             </section>
             <section className={CARD} data-settings-auth-log>
               <h3 className={CARD_TITLE}>Sign-in log</h3>

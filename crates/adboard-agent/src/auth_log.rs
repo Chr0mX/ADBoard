@@ -22,8 +22,9 @@ pub const PASSKEY_LOGIN_FAILED: &str = "passkey_login_failed";
 pub const PASSWORD_CHANGED: &str = "password_changed";
 pub const RATE_LIMITED: &str = "rate_limited";
 pub const LOCALHOST_BYPASS: &str = "localhost_bypass";
+pub const SETTINGS_CHANGED: &str = "settings_changed";
 
-pub const EVENTS: [&str; 10] = [
+pub const EVENTS: [&str; 11] = [
     LOGIN_SUCCESS,
     LOGIN_FAILED,
     LOGOUT,
@@ -34,6 +35,7 @@ pub const EVENTS: [&str; 10] = [
     PASSWORD_CHANGED,
     RATE_LIMITED,
     LOCALHOST_BYPASS,
+    SETTINGS_CHANGED,
 ];
 
 const MEMORY_ENTRIES: usize = 2000;
@@ -88,7 +90,7 @@ impl Entry {
     }
 
     pub fn why(mut self, reason: &str) -> Self {
-        self.reason = Some(clean(reason, 200));
+        self.reason = Some(clean(reason, 400));
         self
     }
 }

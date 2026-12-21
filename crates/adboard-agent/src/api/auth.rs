@@ -173,8 +173,9 @@ pub(super) async fn auth_context(
 ) -> Response {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0);
     let headers = request.headers();
-    let client = auth.proxy.resolve(peer, headers);
-    let bypass = auth.proxy.is_direct_loopback(peer, headers);
+    let proxy = auth.proxy();
+    let client = proxy.resolve(peer, headers);
+    let bypass = proxy.is_direct_loopback(peer, headers);
     let session = if headers.contains_key(header::COOKIE) { auth.session_lookup(headers) } else { None };
     if bypass && session.is_none() && auth.password_required() && !path_is_static_asset(request.uri().path()) {
         let username = auth.username().unwrap_or_default();
@@ -308,7 +309,7 @@ pub(super) fn blocked(auth: &WebAuth, keys: &[String]) -> Option<u64> {
 pub(super) fn same_origin_ok(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMap) -> bool {
     match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         Some(origin) => {
-            origin.eq_ignore_ascii_case(&auth.proxy.origin_for(&ra.client))
+            origin.eq_ignore_ascii_case(&auth.proxy().origin_for(&ra.client))
                 || origin_allowed_for_bootstrap(headers)
         }
         None => match headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
@@ -318,8 +319,10 @@ pub(super) fn same_origin_ok(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderM
     }
 }
 
-pub(super) fn secure_cookies(auth: &WebAuth, ra: &RequestAuth) -> bool {
-    ra.client.https || auth.proxy.public_origin.as_ref().is_some_and(|o| o.https)
+/// `Secure` when the visitor reached ADBoard over https (the public address, or a trusted proxy's word). A direct
+/// visit over plain http, for example from a LAN address, gets an ordinary cookie so it can still sign in.
+pub(super) fn secure_cookies(_auth: &WebAuth, ra: &RequestAuth) -> bool {
+    ra.client.https
 }
 
 pub(super) fn with_session_cookie(auth: &WebAuth, ra: &RequestAuth, id: &str, mut response: Response) -> Response {
@@ -520,6 +523,39 @@ pub(super) struct ChangePasswordBody {
     new_password: String,
 }
 
+/// Re-ask for the password before a sensitive change: rate-limited, logged, and the same for every kind of visitor.
+pub(super) async fn verify_current_password(
+    auth: &Arc<WebAuth>,
+    ra: &RequestAuth,
+    headers: &HeaderMap,
+    user: &str,
+    password: &str,
+    what: &str,
+) -> Result<(), Response> {
+    let keys = rate_keys(ra, user);
+    if let Some(wait) = blocked(auth, &keys) {
+        auth.log.record(
+            Entry::new(auth_log::RATE_LIMITED, "password", user, &ra.client)
+                .agent(headers)
+                .why(what),
+        );
+        return Err(too_many(wait));
+    }
+    if !auth.verify_login(user, password).await {
+        for key in &keys {
+            auth.limiter.failure(key);
+        }
+        auth.log.record(
+            Entry::new(auth_log::LOGIN_FAILED, "password", user, &ra.client)
+                .agent(headers)
+                .why(&format!("wrong current password ({what})")),
+        );
+        return Err(auth_error(StatusCode::UNAUTHORIZED, "Current password is wrong."));
+    }
+    auth.limiter.success(&keys[1]);
+    Ok(())
+}
+
 /// Change the account password (signed in, with the current password), or set
 /// the first one from a direct LAN request. Ends every other session.
 pub(super) async fn change_password(
@@ -540,27 +576,9 @@ pub(super) async fn change_password(
             if let Err(denied) = require_actor(&auth, &ra, &headers, true) {
                 return denied;
             }
-            let keys = rate_keys(&ra, user);
-            if let Some(wait) = blocked(&auth, &keys) {
-                auth.log.record(
-                    Entry::new(auth_log::RATE_LIMITED, "password", user, &ra.client)
-                        .agent(&headers)
-                        .why("password change"),
-                );
-                return too_many(wait);
+            if let Err(denied) = verify_current_password(&auth, &ra, &headers, user, &body.current_password, "password change").await {
+                return denied;
             }
-            if !auth.verify_login(user, &body.current_password).await {
-                for key in &keys {
-                    auth.limiter.failure(key);
-                }
-                auth.log.record(
-                    Entry::new(auth_log::LOGIN_FAILED, "password", user, &ra.client)
-                        .agent(&headers)
-                        .why("wrong current password (password change)"),
-                );
-                return auth_error(StatusCode::UNAUTHORIZED, "Current password is wrong.");
-            }
-            auth.limiter.success(&keys[1]);
         }
         None => {
             if web_auth::is_proxied(&headers) {

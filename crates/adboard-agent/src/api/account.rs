@@ -1,13 +1,15 @@
 //! Passkey sign-in, passkey management, "sign out other sessions" and the auth log.
 use super::auth::*;
 use super::*;
+use crate::access_settings::{self, AccessSettings, Bypass, FieldError, Source};
 use crate::auth_log::{self, Entry};
 use crate::passkeys;
 use std::time::Duration;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
 
 fn webauthn_for(auth: &WebAuth, ra: &RequestAuth) -> Result<webauthn_rs::Webauthn, Response> {
-    passkeys::build(&auth.proxy.rp_id_for(&ra.client), &auth.proxy.origin_for(&ra.client))
+    let proxy = auth.proxy();
+    passkeys::build(&proxy.rp_id_for(&ra.client), &proxy.origin_for(&ra.client))
         .map_err(|message| auth_error(StatusCode::BAD_REQUEST, &message))
 }
 
@@ -263,4 +265,186 @@ pub(super) async fn auth_log_list(
         size: query.size,
     });
     Json(serde_json::json!({ "events": auth_log::EVENTS, "page": page })).into_response()
+}
+
+// ---- Access and proxy settings ----
+
+fn warning(code: &str, level: &str, message: &str, suggest: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "code": code, "level": level, "message": message, "suggest": suggest })
+}
+
+/// Everything the settings page shows: the saved and effective values, where each comes from, what ADBoard sees for this
+/// very request, and advice about combinations that are risky or will not work.
+fn access_state(auth: &WebAuth, ra: &RequestAuth, extra: Vec<serde_json::Value>) -> serde_json::Value {
+    let resolved = auth.resolved_access();
+    let proxy = auth.proxy();
+    let client = &ra.client;
+    let mut warnings = extra;
+    if client.forwarded_present && !client.proxy_trusted {
+        let socket = client.socket_text();
+        let suggest = if client.socket_ip.is_some_and(|ip| ip.is_loopback()) { "loopback".to_string() } else { socket.clone() };
+        warnings.push(warning(
+            "proxy_not_trusted",
+            "warn",
+            &format!("This page came through a proxy ({socket}) that ADBoard does not trust, so the sign-in log shows the proxy's address, not the visitor's. Add the proxy under Trusted proxy."),
+            serde_json::json!({ "trustProxy": suggest }),
+        ));
+    }
+    if client.forwarded_present && proxy.bypass_localhost {
+        warnings.push(warning(
+            "bypass_behind_proxy",
+            "warn",
+            "Sign-in is skipped for visits from this computer, and ADBoard is reached through a proxy. A proxy on this computer that sends no X-Forwarded-For or X-Real-IP header would look like a local visit and let anyone in. Make the proxy send one, or turn this off.",
+            serde_json::json!({ "bypassLocalhost": "off" }),
+        ));
+    }
+    if client.forwarded_present && proxy.public_origin.is_none() {
+        warnings.push(warning(
+            "no_public_address",
+            "info",
+            "Set the public address so passkeys, secure cookies and sign-in links use the address people type.",
+            serde_json::Value::Null,
+        ));
+    }
+    serde_json::json!({
+        "saved": auth.saved_access(),
+        "effective": resolved.values,
+        "sources": resolved.sources,
+        "detected": {
+            "clientIp": client.ip_text(),
+            "socketIp": client.socket_text(),
+            "forwardedPresent": client.forwarded_present,
+            "forwarded": client.forwarded_raw,
+            "proxyTrusted": client.proxy_trusted,
+            "https": client.https,
+            "origin": proxy.origin_for(client),
+            "rpId": proxy.rp_id_for(client),
+            "viaBypass": ra.bypass,
+        },
+        "passkeys": auth.passkeys.count(),
+        "warnings": warnings,
+    })
+}
+
+pub(super) async fn access_settings_get(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(denied) = require_actor(&auth, &ra, &headers, false) {
+        return denied;
+    }
+    Json(access_state(&auth, &ra, Vec::new())).into_response()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AccessBody {
+    #[serde(default)]
+    current_password: String,
+    public_origin: Option<String>,
+    trust_proxy: Option<String>,
+    rp_id: Option<String>,
+    bypass_localhost: Option<Bypass>,
+}
+
+fn field_errors(errors: Vec<FieldError>) -> Response {
+    let message = errors.first().map(|e| e.message.clone()).unwrap_or_default();
+    (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": message, "fields": errors }))).into_response()
+}
+
+/// Save the settings. Needs a signed-in (or local) visitor, a same-origin request with the CSRF header, and the current
+/// password again, because these decide who is let in. Applies to the next request; no restart.
+pub(super) async fn access_settings_put(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<AccessBody>,
+) -> Response {
+    let actor = match require_actor(&auth, &ra, &headers, true) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let Some(user) = auth.username() else {
+        return auth_error(StatusCode::BAD_REQUEST, "Set a password first; these settings protect the account.");
+    };
+    if let Err(denied) = verify_current_password(&auth, &ra, &headers, &user, &body.current_password, "access settings").await {
+        return denied;
+    }
+    let before = auth.resolved_access();
+    let old_rp_id = auth.proxy().rp_id_for(&ra.client);
+
+    // Fields the environment pins cannot be changed here.
+    let locked = |source: Source| match source {
+        Source::Env(variable) => Some(variable),
+        _ => None,
+    };
+    let attempts = [
+        ("publicOrigin", body.public_origin.is_some(), locked(before.sources.public_origin)),
+        ("trustProxy", body.trust_proxy.is_some(), locked(before.sources.trust_proxy)),
+        ("rpId", body.rp_id.is_some(), locked(before.sources.rp_id)),
+        ("bypassLocalhost", body.bypass_localhost.is_some(), locked(before.sources.bypass_localhost)),
+    ];
+    if let Some((field, _, Some(variable))) = attempts.iter().find(|(_, sent, var)| *sent && var.is_some()) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": format!("This is set by the {variable} environment variable on the ADBoard computer. Change it there."),
+                "field": field,
+                "variable": variable,
+            })),
+        )
+            .into_response();
+    }
+
+    let mut next: AccessSettings = auth.saved_access();
+    if let Some(value) = body.public_origin {
+        next.public_origin = value;
+    }
+    if let Some(value) = body.trust_proxy {
+        next.trust_proxy = value;
+    }
+    if let Some(value) = body.rp_id {
+        next.rp_id = value;
+    }
+    if let Some(value) = body.bypass_localhost {
+        next.bypass_localhost = value;
+    }
+    let env_public_host = auth.proxy().public_origin.as_ref().map(|o| o.host.clone());
+    let normalized = match access_settings::validate(&next, env_public_host.as_deref().filter(|_| next.public_origin.trim().is_empty())) {
+        Ok(settings) => settings,
+        Err(errors) => return field_errors(errors),
+    };
+    let after = match auth.save_access(normalized) {
+        Ok(resolved) => resolved,
+        Err(message) => return auth_error(StatusCode::INTERNAL_SERVER_ERROR, &message),
+    };
+
+    let changes = access_settings::describe_changes(&before.values, &after.values);
+    if !changes.is_empty() {
+        auth.log.record(
+            Entry::new(auth_log::SETTINGS_CHANGED, "password", &user, &ra.client)
+                .agent(&headers)
+                .why(&changes.join("; ")),
+        );
+    }
+    let mut warnings = Vec::new();
+    if auth.passkeys.count() > 0 && auth.proxy().rp_id_for(&ra.client) != old_rp_id {
+        warnings.push(warning(
+            "passkeys_domain_changed",
+            "warn",
+            "The passkey domain changed. Passkeys made for the old domain will not work until you add them again on the new address. Your password still works.",
+            serde_json::Value::Null,
+        ));
+    }
+    let mut state = access_state(&auth, &ra, warnings);
+    state["changed"] = serde_json::json!(changes);
+
+    // A local visit that just turned the skip-sign-in switch off is kept signed in: the password was just proven.
+    if matches!(actor, Actor::Local) {
+        let (id, csrf) = auth.create_session_for("password");
+        state["csrf"] = serde_json::json!(csrf);
+        return with_session_cookie(&auth, &ra, &id, Json(state).into_response());
+    }
+    Json(state).into_response()
 }

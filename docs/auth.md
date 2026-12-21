@@ -24,14 +24,14 @@ Browsers only offer passkeys on **https://** addresses (or `localhost`), and the
 
 | Variable | Meaning |
 |---|---|
-| `ADBOARD_PUBLIC_ORIGIN` | The address people type, e.g. `https://adboard.example.com`. Used for the passkey origin and RP ID, the `Secure` cookie flag and redirects, whatever the request headers say |
+| `ADBOARD_PUBLIC_ORIGIN` (or the settings page) | The address people type, e.g. `https://adboard.example.com`. Used for the passkey origin and RP ID, the `Secure` cookie flag and redirects, whatever the request headers say |
 | `ADBOARD_WEBAUTHN_RP_ID` | Optional. Defaults to the host of the public origin. Use a parent domain (`example.com`) to share passkeys between subdomains. Changing it makes existing passkeys unusable |
 
 Passkeys are stored in `config/auth.passkeys.json` (owner-only permissions). They belong to the single ADBoard account.
 
 ## Sessions and cookies
 
-A signed-in browser gets the `adboard_session` cookie: **HttpOnly**, **SameSite=Lax**, **Secure** whenever the public address is https (`ADBOARD_PUBLIC_ORIGIN`, or `X-Forwarded-Proto: https` from a trusted proxy). The server keeps only a SHA-256 of the cookie value, in memory, so a restart signs everyone out.
+A signed-in browser gets the `adboard_session` cookie: **HttpOnly**, **SameSite=Lax**, and **Secure** when the visit came over https: through the public address (`ADBOARD_PUBLIC_ORIGIN` is https and the request used that address or came through a proxy), or a trusted proxy said `X-Forwarded-Proto: https`. A direct visit over plain http, for example from a LAN address, gets an ordinary cookie so it can still sign in. The server keeps only a SHA-256 of the cookie value, in memory, so a restart signs everyone out.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -42,6 +42,18 @@ Sign out ends that browser. **Settings → Security → Sign out other browsers*
 ## Brute-force protection
 
 Five wrong passwords (or passkeys) within 15 minutes block that address, and that user name, for 30 s; every further failure doubles the wait, up to 15 min. Blocked requests get `429` with `Retry-After` and cost no password hashing. A good sign-in clears the user name's count. Everything is logged as `rate_limited`.
+
+## Settings page: Access and proxy
+
+**Settings → Access and proxy** (signed in, or as the local admin) holds the settings below, so a restart and an environment file are not needed:
+
+- **Sign-in on this computer**: Automatic, Always on or Always off (see "Skipping sign-in on the ADBoard computer").
+- **Public address**, **Trusted proxy** (off, a number of proxies, or addresses/ranges; "A proxy on this computer" fills `loopback`) and, under Advanced, the **Passkey domain**.
+- **What ADBoard sees right now**: your address, who connected, whether a proxy header came with this page and was believed, the address and passkey domain in use. It warns when a proxy is forwarding requests that ADBoard does not trust, or when the bypass is on behind a proxy, and offers to fill in the fix.
+
+Saving asks for your password again (these settings decide who is let in), needs the page's security token, is checked field by field, takes effect on the next request and is written to the sign-in log as `settings_changed` (addresses and modes only). A local visit that turns the bypass off stays signed in. Turning the bypass on, or changing the domain passkeys were made for, asks for confirmation first.
+
+**The environment wins.** A setting that has an `ADBOARD_*` variable (`ADBOARD_PUBLIC_ORIGIN`, `ADBOARD_TRUST_PROXY`, `ADBOARD_WEBAUTHN_RP_ID`, `ADBOARD_AUTH_BYPASS_LOCALHOST`) is shown read-only with its variable's name; only the fields the environment leaves alone can be changed on the page. `ADBOARD_BASE_PATH` is environment-only. Saved values live in `config/auth.settings.json` in the data folder. If a saved setting ever locks you out (for example a wrong public address), delete that file, or set the variable, and restart.
 
 ## Reverse proxies: say who to trust
 
@@ -104,7 +116,7 @@ ADBOARD_PASSWORD=choose-a-long-passphrase
 2. none of `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `CF-Connecting-IP`, `X-Client-IP` (nor `X-Forwarded-Proto/Host/Prefix`, `CF-Ray`, `Via`) is present;
 3. the `Host` is `localhost` or an IP address (or listed in `ADBOARD_ALLOWED_HOSTS`).
 
-Default: **on**, except that it switches itself **off** when `ADBOARD_PUBLIC_ORIGIN` or `ADBOARD_TRUST_PROXY` is set. Setting `ADBOARD_AUTH_BYPASS_LOCALHOST=1` or `0` always wins.
+Default: **on**, except that it switches itself **off** when a public address or trusted proxy is configured (here or in the environment). Choosing **Always on** or **Always off** on the settings page, or setting `ADBOARD_AUTH_BYPASS_LOCALHOST=1` or `0`, always wins; the variable also locks the page's field.
 
 > **Caution.** A proxy on the same computer that forwards *no* identifying header (a bare nginx `proxy_pass` with no `proxy_set_header`) looks exactly like a local visitor to ADBoard, so with the bypass on it would let the whole internet in. If you run a proxy on the ADBoard computer, either forward `X-Forwarded-For`/`X-Real-IP` as shown above or set `ADBOARD_AUTH_BYPASS_LOCALHOST=0`.
 

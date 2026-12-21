@@ -28,6 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::access_settings::{self, AccessSettings, EnvSettings, Resolved};
 use crate::auth_log::AuthLog;
 use crate::passkeys::PasskeyStore;
 use crate::proxy::ProxyConfig;
@@ -137,7 +138,11 @@ pub struct WebAuth {
     session_ttl: Duration,
     /// Bounds concurrent password checks: each one costs ~19 MiB and tens of milliseconds.
     login_slots: tokio::sync::Semaphore,
-    pub(crate) proxy: ProxyConfig,
+    /// Swapped whole when settings are saved; read per request through `proxy()`.
+    proxy: RwLock<Arc<ProxyConfig>>,
+    env_settings: EnvSettings,
+    saved_access: Mutex<AccessSettings>,
+    access_file: Option<PathBuf>,
     pub(crate) limiter: RateLimiter,
     pub(crate) log: AuthLog,
     pub(crate) passkeys: PasskeyStore,
@@ -170,7 +175,10 @@ impl WebAuth {
             sessions: Mutex::new(HashMap::new()),
             session_ttl: DEFAULT_SESSION_TTL,
             login_slots: tokio::sync::Semaphore::new(LOGIN_SLOTS),
-            proxy: ProxyConfig::default(),
+            proxy: RwLock::new(Arc::new(ProxyConfig::default())),
+            env_settings: EnvSettings::default(),
+            saved_access: Mutex::new(AccessSettings::default()),
+            access_file: None,
             limiter: RateLimiter::default(),
             log: AuthLog::memory(),
             passkeys: PasskeyStore::with(passkey_file),
@@ -186,9 +194,47 @@ impl WebAuth {
         Self::build(credentials, None, allow_proxy_without_password)
     }
 
-    pub fn with_proxy(mut self, proxy: ProxyConfig) -> Self {
-        self.proxy = proxy;
+    /// A fixed proxy configuration (tests). The web UI settings are not consulted.
+    #[cfg(test)]
+    pub fn with_proxy(self, proxy: ProxyConfig) -> Self {
+        *self.proxy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(proxy);
         self
+    }
+
+    /// Proxy and local-visit settings: the environment, then what the web page saved in `file`.
+    pub fn with_access(mut self, env: EnvSettings, file: Option<PathBuf>) -> Self {
+        let saved = file.as_deref().map(access_settings::load).unwrap_or_default();
+        self.env_settings = env;
+        self.access_file = file;
+        *self.saved_access.lock().unwrap_or_else(|e| e.into_inner()) = saved;
+        let resolved = self.resolved_access();
+        *self.proxy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(resolved.config);
+        self
+    }
+
+    /// The proxy configuration in force for this request.
+    pub(crate) fn proxy(&self) -> Arc<ProxyConfig> {
+        Arc::clone(&self.proxy.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    pub(crate) fn saved_access(&self) -> AccessSettings {
+        self.saved_access.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub(crate) fn resolved_access(&self) -> Resolved {
+        access_settings::resolve(&self.env_settings, &self.saved_access())
+    }
+
+    /// Store the new settings (file first, so a failed write changes nothing) and apply them to the next request.
+    pub(crate) fn save_access(&self, settings: AccessSettings) -> Result<Resolved, String> {
+        if let Some(file) = &self.access_file {
+            access_settings::save(file, &settings)
+                .map_err(|e| format!("Could not save the settings to {}: {e}", file.display()))?;
+        }
+        *self.saved_access.lock().unwrap_or_else(|e| e.into_inner()) = settings;
+        let resolved = self.resolved_access();
+        *self.proxy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(resolved.config.clone());
+        Ok(resolved)
     }
 
     pub fn with_log(mut self, log: AuthLog) -> Self {
@@ -261,8 +307,14 @@ impl WebAuth {
             reset,
             allow,
         )
-        .with_proxy(ProxyConfig::from_env())
+        .with_access(EnvSettings::from_env(), Some(auth_file_path().with_extension("settings.json")))
         .with_log(AuthLog::from_env());
+        let proxy = auth.proxy();
+        if proxy.bypass_localhost {
+            tracing::info!(
+                "sign-in is skipped for direct visits from this computer (Settings, Access and proxy). Do not put a reverse proxy on this computer that forwards no X-Forwarded-For/X-Real-IP header, or turn this off"
+            );
+        }
         if let Some(hours) = ttl_hours {
             auth.session_ttl = Duration::from_secs(hours * 3600);
         }

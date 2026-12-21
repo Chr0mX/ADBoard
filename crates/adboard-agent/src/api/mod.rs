@@ -178,6 +178,7 @@ pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
         )
         .route("/api/account/sessions/revoke-others", post(revoke_other_sessions))
         .route("/api/auth/log", get(auth_log_list))
+        .route("/api/auth/settings", get(access_settings_get).put(access_settings_put))
         .route("/api/devices", get(list_devices))
         .route(
             "/api/devices/wireless",
@@ -380,9 +381,9 @@ fn path_is_open(path: &str) -> bool {
             | "/api/login"
             | "/api/logout"
             | "/api/account/password"
-            | "/api/auth/log"
     ) || path.starts_with("/api/login/")
         || path.starts_with("/api/account/")
+        || path.starts_with("/api/auth/")
 }
 
 fn path_is_static_ui(path: &str) -> bool {

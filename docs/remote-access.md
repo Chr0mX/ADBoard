@@ -12,7 +12,7 @@ ADBoard can be published on a hostname such as `adboard.example.com` behind Ngin
 - The account is stored as an Argon2id hash in `config\auth.json` in the [data folder](storage.md) (`ADBOARD_AUTH_FILE` to move it). `ADBOARD_PASSWORD` only sets the first password; to recover a forgotten one, start with `ADBOARD_PASSWORD=… ADBOARD_RESET_PASSWORD=1`.
 - `ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD=1` skips all of this when Cloudflare Access already guards the hostname.
 
-**Tell ADBoard about the proxy.** Set `ADBOARD_PUBLIC_ORIGIN=https://adboard.example.com` and `ADBOARD_TRUST_PROXY=loopback` (or the proxy's address) so it logs real visitor addresses, marks cookies `Secure` and can offer passkeys. Forwarding headers are ignored unless you name the proxy. Everything about this, including nginx, Caddy, Traefik and Cloudflare Tunnel settings, is in [Sign-in](auth.md).
+**Tell ADBoard about the proxy.** In **Settings → Access and proxy** enter the public address (`https://adboard.example.com`) and choose "A proxy on this computer" (or the proxy's address) under Trusted proxy, or set `ADBOARD_PUBLIC_ORIGIN` and `ADBOARD_TRUST_PROXY=loopback` in the environment (a variable locks that field on the page), so it logs real visitor addresses, marks cookies `Secure` and can offer passkeys. Forwarding headers are ignored unless you name the proxy. Everything about this, including nginx, Caddy, Traefik and Cloudflare Tunnel settings, is in [Sign-in](auth.md).
 
 On Windows: `.\Start-ADBoard.ps1 -Bind 0.0.0.0 -Password '…'` sets the first password. LAN access without a proxy keeps working without an account.
 

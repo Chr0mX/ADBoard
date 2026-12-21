@@ -223,6 +223,7 @@ const EVENT_LABELS: Record<string, string> = {
   password_changed: "Password changed",
   rate_limited: "Blocked (too many tries)",
   localhost_bypass: "Local visit",
+  settings_changed: "Settings changed",
 };
 
 function tone(event: string): string {
