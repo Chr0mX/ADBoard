@@ -13,6 +13,7 @@ mod data_dir;
 mod device_ops;
 mod env;
 mod events;
+mod flow;
 mod logcat;
 mod gesture;
 mod auth_log;

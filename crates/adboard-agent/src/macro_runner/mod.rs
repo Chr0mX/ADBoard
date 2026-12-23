@@ -71,6 +71,9 @@ fn default_duration() -> f64 {
 #[serde(rename_all = "camelCase")]
 pub struct MacroStep {
     pub id: String,
+    /// The user's name for the step (kept when a macro is copied to a flow).
+    #[serde(default)]
+    pub label: String,
     #[serde(default = "yes")]
     pub enabled: bool,
     #[serde(default)]
@@ -218,6 +221,11 @@ pub struct MacroTab {
     pub steps: Vec<MacroStep>,
     #[serde(default)]
     pub target_ids: Vec<String>,
+    /// A flow (schema v2, see `crate::flow`). A tab that has one runs on the
+    /// flow engine and its `steps` are not used. Kept as sent and checked when
+    /// a run starts, so a broken flow never stops the other tabs loading.
+    #[serde(default)]
+    pub flow: Option<serde_json::Value>,
 }
 
 fn default_scale() -> String {

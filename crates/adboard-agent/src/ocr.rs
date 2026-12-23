@@ -573,7 +573,7 @@ fn find_chars(hay: &[char], needle: &[char], whole_words: bool) -> Option<usize>
 }
 
 /// A box for chars `start..end` of `line`: their char boxes, else that share of the line's box.
-fn span_area(line: &TextLine, start: usize, end: usize) -> Area {
+pub(crate) fn span_area(line: &TextLine, start: usize, end: usize) -> Area {
     if line.chars.len() == line.text.chars().count() && end <= line.chars.len() && start < end {
         return line.chars[start + 1..end].iter().fold(line.chars[start], |acc, b| acc.union(b));
     }

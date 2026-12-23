@@ -13,6 +13,7 @@ fn tab_with(stop: (&str, f64, f64), steps: usize, delay: f64) -> MacroTab {
         steps: (0..steps)
             .map(|i| MacroStep {
                 id: format!("s{i}"),
+                label: String::new(),
                 enabled: true,
                 fingers: vec![MacroFinger { x: 540.0, y: 1200.0, to_x: None, to_y: None, start_ms: 0.0, duration_ms: 50.0 }],
                 delay_ms: delay,
@@ -22,6 +23,7 @@ fn tab_with(stop: (&str, f64, f64), steps: usize, delay: f64) -> MacroTab {
             })
             .collect(),
         target_ids: vec![],
+        flow: None,
     }
 }
 
@@ -319,6 +321,7 @@ fn scripted(script: Arc<Script>) -> (ScreenReader, Arc<Mutex<HashMap<String, usi
 
 fn text_step(id: &str, action: &str, texts: &[&str], timeout_ms: f64) -> MacroStep {
     MacroStep {
+        label: String::new(),
         id: id.into(),
         enabled: true,
         fingers: vec![],
@@ -342,6 +345,7 @@ fn text_step(id: &str, action: &str, texts: &[&str], timeout_ms: f64) -> MacroSt
 
 fn touch_step(id: &str, x: f64) -> MacroStep {
     MacroStep {
+        label: String::new(),
         id: id.into(),
         enabled: true,
         fingers: vec![MacroFinger { x, y: 1200.0, to_x: None, to_y: None, start_ms: 0.0, duration_ms: 20.0 }],
@@ -673,6 +677,7 @@ fn command_log(log: Arc<Mutex<Vec<String>>>, fail: Option<&'static str>) -> Comm
 
 fn app_step(id: &str, package: &str, activity: &str, restart: bool) -> MacroStep {
     MacroStep {
+        label: String::new(),
         id: id.into(),
         enabled: true,
         fingers: vec![],
