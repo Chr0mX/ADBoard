@@ -370,7 +370,7 @@ fn last_reads() -> &'static LastReads {
 
 /// One recognition at a time: the engine already spreads one over every core,
 /// so parallel reads from several phones would only add memory and latency.
-fn recognize_gate() -> &'static tokio::sync::Semaphore {
+pub(crate) fn recognize_gate() -> &'static tokio::sync::Semaphore {
     static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     GATE.get_or_init(|| tokio::sync::Semaphore::new(1))
 }

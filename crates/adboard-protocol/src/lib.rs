@@ -186,7 +186,7 @@ impl Device {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct NormalizedPoint {
     pub x: f64,
     pub y: f64,
@@ -445,6 +445,90 @@ pub enum ServerEvent {
     Clipboard { serial: String, text: String },
     /// Non-fatal agent notice.
     Notice { message: String },
+    /// One thing a flow macro's run did (see `FlowEvent`).
+    MacroFlow { event: FlowEvent },
+}
+
+/// A rectangle as 0–1 of a phone's screen.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct NormalizedBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Why a flow run ended.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum FlowReason {
+    Completed,
+    /// A step's transition said the run failed.
+    Aborted,
+    OcrTimeout,
+    /// No screenshot young enough to act on.
+    StaleFrame,
+    Offline,
+    MaxSteps,
+    MaxRuntime,
+    /// Stopped by someone.
+    Cancelled,
+    /// The phone refused or failed an action.
+    ActionError,
+    ValidationError,
+    /// The screen could not be read (no models, or the engine failed).
+    OcrError,
+}
+
+/// Telemetry from a flow run, for live and dry-run overlays.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowEvent {
+    pub run_id: String,
+    pub device_id: String,
+    /// The macro (tab) and the flow revision it runs.
+    pub macro_id: String,
+    pub revision: u64,
+    /// step | looking | matched | action | retrying | finished
+    pub state: String,
+    pub dry_run: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_id: Option<String>,
+    /// The step's place among the enabled steps, from 1.
+    pub step_number: usize,
+    pub cycle: u64,
+    /// Steps played so far.
+    pub executed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub similarity: Option<f64>,
+    /// Missing when the OCR engine reports none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<f32>,
+    /// The area being read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roi: Option<NormalizedBox>,
+    /// The matched text's box.
+    #[serde(rename = "box", default, skip_serializing_if = "Option::is_none")]
+    pub area: Option<NormalizedBox>,
+    /// Where the action touches (a swipe: from `target` to `targetTo`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<NormalizedPoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_to: Option<NormalizedPoint>,
+    /// tap | longPress | swipe | text | key | openApp
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    pub retry: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_age_ms: Option<u64>,
+    pub elapsed_ms: u64,
+    /// Set on `finished`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<FlowReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// UI → server WebSocket frames (reserved; HTTP is primary for input today).

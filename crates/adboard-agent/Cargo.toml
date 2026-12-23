@@ -58,5 +58,7 @@ idevice = { version = "=0.1.68", default-features = false, features = [
 plist = "1"
 
 [dev-dependencies]
+# Paused time, so flow tests with timeouts and backoff run instantly.
+tokio = { workspace = true, features = ["test-util"] }
 webauthn-authenticator-rs = { version = "0.6", default-features = false, features = ["softpasskey"] }
 http-body-util = "0.1"

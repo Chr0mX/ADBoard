@@ -479,7 +479,7 @@ impl RunControl {
         self.paused.load(Ordering::SeqCst)
     }
     /// Sleep `ms`, returning early on Stop.
-    async fn sleep(&self, ms: u64) {
+    pub(crate) async fn sleep(&self, ms: u64) {
         if ms == 0 || self.stopped() {
             return;
         }
@@ -493,7 +493,7 @@ impl RunControl {
         }
     }
     /// Returns once Stop is pressed.
-    async fn until_stopped(&self) {
+    pub(crate) async fn until_stopped(&self) {
         while !self.stopped() {
             let notified = self.wake.notified();
             if self.stopped() {
@@ -503,7 +503,7 @@ impl RunControl {
         }
     }
     /// Wait while paused (returns on Resume or Stop).
-    async fn wait_resume(&self) {
+    pub(crate) async fn wait_resume(&self) {
         while self.is_paused() && !self.stopped() {
             let notified = self.wake.notified();
             if !self.is_paused() || self.stopped() {
