@@ -763,6 +763,11 @@ async fn a_dry_run_sends_nothing_and_holds_the_phone_until_stopped() {
     );
     let run = world.run_ended("fake-0").await;
     assert_eq!(run["status"], "stopped", "{run}");
+    let mine = run["events"].as_array().unwrap();
+    assert!(
+        !mine.is_empty() && mine.iter().all(|e| e["runId"] == run["runId"]),
+        "only this run's events: {run}"
+    );
     assert!(started.elapsed() < Duration::from_secs(5), "stop is prompt");
     assert_eq!(inputs(), 0);
 

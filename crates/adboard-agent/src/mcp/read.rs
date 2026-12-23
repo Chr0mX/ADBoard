@@ -188,8 +188,13 @@ pub async fn runs_value(cx: &Context, caller: &Caller, only: Option<&str>) -> Va
         .filter(|run| shown(&run.device_id))
         .map(|run| {
             let mut value = serde_json::to_value(run).unwrap_or(Value::Null);
-            value["events"] =
-                serde_json::to_value(cx.recent_events(&run.device_id)).unwrap_or(Value::Null);
+            // The buffer is per phone: leave out what an earlier run on it did.
+            let events: Vec<_> = cx
+                .recent_events(&run.device_id)
+                .into_iter()
+                .filter(|event| event.run_id == run.run_id)
+                .collect();
+            value["events"] = serde_json::to_value(events).unwrap_or(Value::Null);
             value
         })
         .collect();
