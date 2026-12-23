@@ -130,7 +130,7 @@ pub fn ios_tools_dir() -> PathBuf {
     crate::data_dir::path("tools/ios")
 }
 
-/// Folder with the OCR models (`text-detection.rten` + `text-recognition.rten`).
+/// Folder with the OCR models (see `ocr::model_files`).
 pub fn vendored_ocr_models() -> Option<PathBuf> {
     let mut dirs = Vec::new();
     for root in project_roots() {
@@ -138,7 +138,7 @@ pub fn vendored_ocr_models() -> Option<PathBuf> {
         dirs.push(root.join("dist/windows/vendor/ocr"));
         dirs.push(root.join("vendor/ocr"));
     }
-    dirs.into_iter().find(|d| d.join(crate::ocr::DETECTION_MODEL).is_file() && d.join(crate::ocr::RECOGNITION_MODEL).is_file())
+    dirs.into_iter().find(|d| crate::ocr::model_files(d).is_some())
 }
 
 /// Vendored scrcpy-server jar/blob.

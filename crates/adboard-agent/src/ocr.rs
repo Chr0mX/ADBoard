@@ -27,8 +27,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-pub const DETECTION_MODEL: &str = "text-detection.rten";
-pub const RECOGNITION_MODEL: &str = "text-recognition.rten";
+/// The models `make fetch-deps` downloads, as the ocrs author publishes them.
+pub const DETECTION_MODEL: &str = "text-detection.onnx";
+pub const RECOGNITION_MODEL: &str = "text-recognition.onnx";
+/// An install from before the move to ONNX has these; they still load.
+const OLD_DETECTION_MODEL: &str = "text-detection.rten";
+const OLD_RECOGNITION_MODEL: &str = "text-recognition.rten";
 /// Smallest area worth reading, in screen pixels.
 const MIN_AREA_PX: u32 = 8;
 /// Screens larger than this are refused rather than decoded.
@@ -204,19 +208,23 @@ pub fn models_dir() -> Option<PathBuf> {
 }
 
 pub const NOT_INSTALLED: &str = "Text reading needs the OCR models: run `make fetch-deps` (Windows: scripts\\fetch-deps.ps1), \
-or put text-detection.rten and text-recognition.rten in a folder and set ADBOARD_OCR_MODELS to it";
+or put text-detection.onnx and text-recognition.onnx in a folder and set ADBOARD_OCR_MODELS to it";
+
+/// The detection and recognition models in `dir`: the ONNX pair, else an
+/// older `.rten` pair. `None` without both files of one pair.
+pub fn model_files(dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    [(DETECTION_MODEL, RECOGNITION_MODEL), (OLD_DETECTION_MODEL, OLD_RECOGNITION_MODEL)]
+        .into_iter()
+        .map(|(detection, recognition)| (dir.join(detection), dir.join(recognition)))
+        .find(|(detection, recognition)| detection.is_file() && recognition.is_file())
+}
 
 fn load_ocrs(dir: &Path) -> Result<Ocrs, String> {
-    let load = |name: &str| {
-        let path = dir.join(name);
-        if !path.is_file() {
-            return Err(format!("{NOT_INSTALLED} (missing {})", path.display()));
-        }
-        rten::Model::load_file(&path).map_err(|e| format!("cannot load {}: {e}", path.display()))
-    };
+    let (detection, recognition) = model_files(dir).ok_or_else(|| format!("{NOT_INSTALLED} (none in {})", dir.display()))?;
+    let load = |path: PathBuf| rten::Model::load_file(&path).map_err(|e| format!("cannot load {}: {e}", path.display()));
     let params = ocrs::OcrEngineParams {
-        detection_model: Some(load(DETECTION_MODEL)?),
-        recognition_model: Some(load(RECOGNITION_MODEL)?),
+        detection_model: Some(load(detection)?),
+        recognition_model: Some(load(recognition)?),
         ..Default::default()
     };
     ocrs::OcrEngine::new(params).map(Ocrs).map_err(|e| e.to_string())
@@ -820,6 +828,21 @@ mod tests {
     }
 
     #[test]
+    fn onnx_models_come_first_and_an_older_pair_still_counts() {
+        let dir = std::env::temp_dir().join(format!("adboard-models-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let touch = |name: &str| std::fs::write(dir.join(name), b"x").unwrap();
+        touch("text-detection.rten");
+        assert_eq!(model_files(&dir), None, "half a pair is nothing");
+        touch("text-recognition.rten");
+        assert_eq!(model_files(&dir).unwrap().0, dir.join("text-detection.rten"));
+        touch("text-detection.onnx");
+        assert_eq!(model_files(&dir).unwrap().0, dir.join("text-detection.rten"), "half an ONNX pair does not count");
+        touch("text-recognition.onnx");
+        assert_eq!(model_files(&dir), Some((dir.join("text-detection.onnx"), dir.join("text-recognition.onnx"))));
+    }
+
+    #[test]
     fn mock_screen_honours_the_area() {
         assert_eq!(mock_lines(Area::FULL).len(), MOCK_LINES.len());
         let bottom = mock_lines(Area { x: 0.0, y: 0.8, width: 1.0, height: 0.2 });
@@ -830,7 +853,7 @@ mod tests {
     /// Runs when the models are installed (`make fetch-deps`, or CI's step).
     #[tokio::test]
     async fn ocrs_reads_a_rendered_screen_when_models_are_installed() {
-        let Some(dir) = models_dir().filter(|d| d.join(DETECTION_MODEL).is_file()) else {
+        let Some(dir) = models_dir().filter(|d| model_files(d).is_some()) else {
             eprintln!("skipped: OCR models not installed");
             return;
         };

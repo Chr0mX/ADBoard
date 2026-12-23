@@ -2,8 +2,8 @@
 
 Macro **text steps** (Tap text, Wait for text, If text, Read text) need two model files here:
 
-- `text-detection.rten`
-- `text-recognition.rten`
+- `text-detection.onnx`
+- `text-recognition.onnx`
 
 **Automated (preferred):** from the repo root:
 
