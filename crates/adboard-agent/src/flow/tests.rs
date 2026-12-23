@@ -536,7 +536,7 @@ async fn repeat_from_and_only_work() {
 /// are installed (`make fetch-deps`, or CI).
 #[tokio::test]
 async fn real_ocr_drives_a_flow_on_the_fixture_when_models_are_installed() {
-    let Some(_) = crate::ocr::models_dir().filter(|d| d.join(crate::ocr::DETECTION_MODEL).is_file()) else {
+    let Some(_) = crate::ocr::models_dir().filter(|d| crate::ocr::model_files(d).is_some()) else {
         eprintln!("skipped: OCR models not installed");
         return;
     };
