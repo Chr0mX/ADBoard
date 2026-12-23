@@ -13,6 +13,7 @@ import { PanelFrame, TargetChecks, picked, useChecked } from "@/components/adboa
 import { FileList } from "@/components/adboard/desk/files/file-list";
 import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import {
   DIRECTION_ARROW,
   DIRECTION_LABEL,
@@ -494,7 +495,7 @@ export function FilesPanel() {
         </button>
         <label className="ml-auto flex items-center gap-2 text-xs text-[var(--pc-muted)] max-lg:hidden">
           If a file exists
-          <select value={conflict} onChange={(e) => setConflict(e.target.value as Conflict)} className="h-9 rounded-lg border border-[var(--pc-line)] bg-transparent px-1 text-xs text-[var(--pc-ink)]">
+          <select value={conflict} onChange={(e) => setConflict(e.target.value as Conflict)} className="h-9 pointer-coarse:h-11 rounded-lg border border-[var(--pc-line)] bg-transparent px-1 text-xs text-[var(--pc-ink)]">
             <option value="rename">Keep both</option>
             <option value="overwrite">Replace</option>
             <option value="skip">Skip</option>
@@ -504,7 +505,7 @@ export function FilesPanel() {
       <div className="grid min-w-0 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-2">{(["pc", "phone"] as Side[]).map(renderPane)}</div>
       {desk.devices.length > 1 && (
         <details className="rounded-xl border max-lg:hidden border-[var(--pc-line)] bg-[var(--pc-panel)] p-3">
-          <summary className="cursor-pointer text-sm">Send to: {picked(desk.devices, checked).length} phone(s)</summary>
+          <summary className="cursor-pointer text-sm pointer-coarse:py-3">Send to: {picked(desk.devices, checked).length} phone(s)</summary>
           <div className="mt-2">
             <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
           </div>
@@ -631,7 +632,8 @@ function RowMenu({ menu, phoneOnline, onClose, onPick }: { menu: { side: Side; i
   }, [onClose]);
   const left = Math.max(8, Math.min(menu.x - 180, (typeof window === "undefined" ? 800 : window.innerWidth) - 196));
   return (
-    <div className="fixed inset-0 z-[var(--z-menu)]" onClick={onClose} role="presentation">
+    <BodyPortal>
+    <div className="fixed inset-0 z-[var(--z-menu)]" onClick={onClose} role="presentation" {...phoneSheetProps()}>
       <div
         role="menu"
         aria-label={`Actions for ${item.name}`}
@@ -647,6 +649,7 @@ function RowMenu({ menu, phoneOnline, onClose, onPick }: { menu: { side: Side; i
         ))}
       </div>
     </div>
+    </BodyPortal>
   );
 }
 
@@ -657,7 +660,8 @@ function TextDialog({ dialog, onClose, onSubmit, onConfirmDelete }: { dialog: No
   const valid = value.trim().length > 0 && !/[\\/\0]/.test(value);
   const title = dialog.kind === "rename" ? "Rename" : dialog.kind === "folder" ? "New folder" : `Delete ${dialog.items.length === 1 ? dialog.items[0].name : `${dialog.items.length} items`}?`;
   return (
-    <div className="fixed inset-0 z-[var(--z-menu)] grid place-items-end bg-black/40 p-2 lg:place-items-center" onClick={onClose} role="presentation">
+    <BodyPortal>
+    <div className="fixed inset-0 z-[var(--z-menu)] grid place-items-end bg-black/40 p-2 lg:place-items-center" onClick={onClose} role="presentation" {...phoneSheetProps()}>
       <form
         ref={formRef}
         role="dialog"
@@ -688,5 +692,6 @@ function TextDialog({ dialog, onClose, onSubmit, onConfirmDelete }: { dialog: No
         </div>
       </form>
     </div>
+    </BodyPortal>
   );
 }

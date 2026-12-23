@@ -1168,6 +1168,18 @@ html[data-keyboard="1"] [data-m-sheet] {
   }
 }
 
+/* The desktop page used from a touch screen (a tablet): the Files panel and its transfer tray get the same 44 px minimum
+   as the phone app above. The small Button variants already do (button.tsx); these are plain buttons. Checkboxes keep
+   their size; the rest of the desktop chrome is dense on purpose and is not changed here. */
+@media (pointer: coarse) {
+  :is([data-file-pane], [data-transfer-tray]) :is(button, summary, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"])) {
+    min-height: 2.75rem;
+  }
+  :is([data-file-pane], [data-transfer-tray]) button[aria-label] {
+    min-width: 2.75rem;
+  }
+}
+
 /* Swipeable phone strip: no scrollbar. */
 [data-m-strip] {
   scrollbar-width: none;

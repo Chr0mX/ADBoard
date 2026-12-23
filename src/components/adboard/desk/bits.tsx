@@ -4,6 +4,7 @@ import { Check, Minus, X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useId, useRef, useState } from "react";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import type { Device, DeviceOpResult } from "@/lib/devices/types";
 import { cn, sentenceCase } from "@/lib/utils";
 
@@ -207,7 +208,8 @@ export function ConfirmDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel]);
   return (
-    <div data-confirm-open className="fixed inset-0 z-[var(--z-confirm)] flex items-center justify-center bg-black/40 p-4">
+    <BodyPortal>
+    <div data-confirm-open className="fixed inset-0 z-[var(--z-confirm)] flex items-center justify-center bg-black/40 p-4" {...phoneSheetProps()}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -254,6 +256,7 @@ export function ConfirmDialog({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }
 

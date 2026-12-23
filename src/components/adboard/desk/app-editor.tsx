@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import { devicesClient } from "@/lib/api/client";
 import { loadAppIcon, loadAppMeta, typedIcon, badgeColor, type AppMeta } from "@/lib/api/app-icon";
 import type { Device } from "@/lib/devices/types";
@@ -192,7 +193,8 @@ export function AppEditor({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-app-editor>
+    <BodyPortal>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-app-editor {...phoneSheetProps()}>
       <form
         ref={formRef}
         role="dialog"
@@ -337,6 +339,7 @@ export function AppEditor({
         </div>
       </form>
     </div>
+    </BodyPortal>
   );
 }
 

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import type { Device } from "@/lib/devices/types";
 import { useStoredString } from "@/hooks/use-stored-flag";
 import {
@@ -71,7 +72,8 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
   const componentProblem = component.trim() && !validComponent(component.trim()) ? "Use package/.Activity, for example com.android.settings/.Settings." : null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-virtual-display-dialog>
+    <BodyPortal>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-virtual-display-dialog {...phoneSheetProps()}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -216,5 +218,6 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }

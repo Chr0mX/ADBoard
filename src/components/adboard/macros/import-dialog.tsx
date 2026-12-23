@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import {
   MAX_REFERENCE,
   MIN_REFERENCE,
@@ -67,7 +68,8 @@ export function ImportDialog({
   const multi = result?.tabs.reduce((sum, t) => sum + t.steps.filter((s) => s.fingers.length > 1).length, 0) ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" data-macro-import>
+    <BodyPortal>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" data-macro-import {...phoneSheetProps()}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -204,5 +206,6 @@ export function ImportDialog({
         </div>
       </div>
     </div>
+    </BodyPortal>
   );
 }
