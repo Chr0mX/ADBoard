@@ -118,6 +118,13 @@ impl MeshRegistry {
     ) -> Result<u64, String> {
         static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let conn_id = CONNECTIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let http_base = http_base.and_then(|raw| {
+            let clean = clean_http_base(&raw);
+            if clean.is_none() {
+                warn!(%host_id, "ignoring the agent's http_base: it is not a plain http(s) address on a network the token may cross");
+            }
+            clean
+        });
         let mut hosts = self.hosts.write().await;
         if let Some(existing) = hosts.get(&host_id) {
             // The same agent connected again (it restarted, or its old connection died silently):
@@ -555,6 +562,116 @@ pub fn controller_ws_url() -> Option<String> {
                 format!("ws://{}/ws/agent", s.trim_end_matches('/'))
             }
         })
+}
+
+/* ------------------------- where the shared token may travel ------------------------- */
+
+/// True for addresses and names on a private network: loopback, RFC 1918, link-local, CGNAT (Tailscale), unique-local
+/// IPv6, single-label names and `.local`/`.lan`/`.internal`/`.home.arpa`/`.ts.net`.
+fn host_is_local_network(host: &str) -> bool {
+    use std::net::IpAddr;
+    let host = host.trim_matches(|c| c == '[' || c == ']');
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip.to_canonical() {
+            IpAddr::V4(v4) => {
+                let o = v4.octets();
+                v4.is_loopback() || v4.is_private() || v4.is_link_local() || (o[0] == 100 && (64..128).contains(&o[1]))
+            }
+            IpAddr::V6(v6) => {
+                let first = v6.segments()[0];
+                v6.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+            }
+        };
+    }
+    let lower = host.to_ascii_lowercase();
+    !lower.contains('.')
+        || [".local", ".lan", ".internal", ".home.arpa", ".ts.net"].iter().any(|suffix| lower.ends_with(suffix))
+}
+
+fn allow_plaintext_mesh() -> bool {
+    matches!(crate::env::var("ALLOW_PLAINTEXT_MESH").as_deref(), Ok("1") | Ok("true") | Ok("yes"))
+}
+
+/// The mesh sends the shared token (full control of every phone) in a header. Over `ws://` or `http://` that is
+/// readable on the wire, which is fine on a private network and not across the internet: refuse unless the other end is
+/// on a private network, the address is `wss://`/`https://`, or `ADBOARD_ALLOW_PLAINTEXT_MESH=1` says otherwise.
+pub fn check_mesh_transport(raw: &str) -> Result<(), String> {
+    let url = url::Url::parse(raw.trim()).map_err(|e| format!("{raw}: {e}"))?;
+    match url.scheme() {
+        "wss" | "https" => Ok(()),
+        "ws" | "http" => {
+            let host = url.host_str().ok_or_else(|| "the address has no host".to_string())?;
+            if host_is_local_network(host) || allow_plaintext_mesh() {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{host} is not on a private network, so the agent token would cross the internet unencrypted. Use wss:// / https:// (a reverse proxy with TLS), or set ADBOARD_ALLOW_PLAINTEXT_MESH=1 if you accept that"
+                ))
+            }
+        }
+        other => Err(format!("unsupported scheme \"{other}\"")),
+    }
+}
+
+/// The base address an agent says its HTTP API has, cleaned: http(s) only, a host, no credentials, query or path, and
+/// never a link-local or unspecified address (the cloud metadata service is `169.254.169.254`). The controller will
+/// POST commands, with the token, to whatever this names.
+pub fn clean_http_base(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || !url.username().is_empty() || url.password().is_some() {
+        return None;
+    }
+    if url.query().is_some() || url.fragment().is_some() || !matches!(url.path(), "" | "/") {
+        return None;
+    }
+    let host = url.host_str()?;
+    if let Ok(ip) = host.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>() {
+        let bad = match ip.to_canonical() {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast() || v4.is_multicast(),
+            std::net::IpAddr::V6(v6) => v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80,
+        };
+        if bad {
+            return None;
+        }
+    } else if host.eq_ignore_ascii_case("metadata.google.internal") {
+        return None;
+    }
+    check_mesh_transport(url.as_str()).ok()?;
+    Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+
+    #[test]
+    fn private_networks_may_use_plain_http_and_the_internet_may_not() {
+        for ok in ["ws://127.0.0.1:3848/ws/agent", "ws://192.168.1.20:3848", "http://10.0.0.5:3848", "http://172.20.1.2:3848", "ws://100.100.1.2:3848", "http://[fd00::1]:3848", "ws://adboard-pc:3848", "ws://pc.local:3848", "http://box.ts.net:3848", "wss://adboard.example.com/ws/agent", "https://203.0.113.9"] {
+            assert!(check_mesh_transport(ok).is_ok(), "{ok}");
+        }
+        for bad in ["ws://203.0.113.9:3848/ws/agent", "http://adboard.example.com:3848", "ws://8.8.8.8", "ftp://10.0.0.1"] {
+            assert!(check_mesh_transport(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_advertised_http_base_is_cleaned_or_dropped() {
+        assert_eq!(clean_http_base("http://192.168.1.20:3848/").as_deref(), Some("http://192.168.1.20:3848"));
+        assert_eq!(clean_http_base(" https://adboard.example.com ").as_deref(), Some("https://adboard.example.com"));
+        for bad in [
+            "http://169.254.169.254",
+            "http://user:pass@10.0.0.1:3848",
+            "http://10.0.0.1:3848/x?y=1",
+            "http://10.0.0.1:3848/prefix",
+            "http://0.0.0.0:3848",
+            "http://metadata.google.internal",
+            "file:///etc/passwd",
+            "not a url",
+            "http://203.0.113.9:3848",
+        ] {
+            assert_eq!(clean_http_base(bad), None, "{bad}");
+        }
+    }
 }
 
 #[cfg(test)]

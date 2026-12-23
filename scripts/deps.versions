@@ -1,0 +1,5 @@
+# Versions of the tools that fetch-deps.sh and fetch-deps.ps1 download. The matching SHA-256 sums are in
+# scripts/deps.sha256; a download that does not match is deleted and the script stops.
+# To move to a newer release: download its files, check them, add their sums to deps.sha256, change the version here.
+SCRCPY_PINNED=3.3.4
+PLATFORM_TOOLS_PINNED=36.0.2

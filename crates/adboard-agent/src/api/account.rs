@@ -88,7 +88,7 @@ pub(super) async fn passkey_login_verify(
     }
     let expected = auth.passkeys.pending_login_user(&body.challenge_id).and_then(|id| auth.users().get(&id));
     let username = expected.as_ref().map(|u| u.username.clone()).unwrap_or_default();
-    let ip_key = format!("ip:{}", ra.client.ip_text());
+    let ip_key = ip_key(&ra);
     if let Some(wait) = blocked(&auth, std::slice::from_ref(&ip_key)) {
         auth.log.record(
             Entry::new(auth_log::RATE_LIMITED, "passkey", &username, &ra.client)

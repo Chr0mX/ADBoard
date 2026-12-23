@@ -11,15 +11,19 @@
 # Env:
 #   FETCH_TARGET   linux | windows | all   (default: host OS → linux|windows)
 #   FETCH_FORCE    1 to re-download / re-install even if binaries exist
-#   SCRCPY_VERSION optional pin (default: latest GitHub release tag without 'v')
+#   SCRCPY_VERSION optional version (default: the pinned one in scripts/deps.versions; "latest" asks GitHub)
+#   FETCH_ALLOW_UNVERIFIED=1   accept a download that has no recorded SHA-256 (scripts/deps.sha256)
 #   FETCH_ONLY     ocr to fetch only the OCR models (CI)
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TEMP_DIR="${ROOT}/temp"
-PLATFORM_TOOLS_VERSION_MARKER="latest"
 SCRCPY_REPO="Genymobile/scrcpy"
+# Pinned versions (scripts/deps.versions) and the SHA-256 of each published file (scripts/deps.sha256).
+# shellcheck source=scripts/deps.versions
+source "${ROOT}/scripts/deps.versions"
+PLATFORM_TOOLS_VERSION="${PLATFORM_TOOLS_VERSION:-${PLATFORM_TOOLS_PINNED}}"
 
 log() { printf '+ %s\n' "$*"; }
 warn() { printf '! %s\n' "$*" >&2; }
@@ -86,17 +90,37 @@ extract_tar_gz() {
   tar -xzf "$tgz" -C "$dest"
 }
 
+# A downloaded file must match the sum recorded for its published name. A version that is not in deps.sha256 is refused
+# unless FETCH_ALLOW_UNVERIFIED=1 (then the sum is printed so it can be checked and added).
+verify_asset() {
+  local file="$1" asset="$2" got want
+  got="$(sha256_of "$file")"
+  want="$(awk -v f="$asset" '$2 == f { print $1; exit }' "${ROOT}/scripts/deps.sha256")"
+  if [[ -z "$want" ]]; then
+    if [[ "${FETCH_ALLOW_UNVERIFIED:-0}" == "1" ]]; then
+      warn "no recorded checksum for ${asset} (sha256 ${got}); continuing because FETCH_ALLOW_UNVERIFIED=1"
+      return 0
+    fi
+    rm -f "$file"
+    die "no recorded checksum for ${asset} in scripts/deps.sha256 (the download has sha256 ${got}). Check the release, add '${got}  ${asset}' there, or set FETCH_ALLOW_UNVERIFIED=1."
+  fi
+  if [[ "$got" != "$want" ]]; then
+    rm -f "$file"
+    die "checksum mismatch for ${asset}: got ${got}, expected ${want} (download removed; run again)"
+  fi
+  log "checksum ok: ${asset}"
+}
+
 latest_scrcpy_tag() {
-  if [[ -n "${SCRCPY_VERSION:-}" ]]; then
-    local v="${SCRCPY_VERSION#v}"
-    echo "v${v}"
+  if [[ "${SCRCPY_VERSION:-}" == "latest" ]]; then
+    local tag
+    tag="$(curl -fsSL "https://api.github.com/repos/${SCRCPY_REPO}/releases/latest" \
+      | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])')"
+    [[ -n "$tag" ]] || die "could not resolve latest scrcpy release"
+    echo "$tag"
     return 0
   fi
-  local tag
-  tag="$(curl -fsSL "https://api.github.com/repos/${SCRCPY_REPO}/releases/latest" \
-    | python3 -c 'import sys,json; print(json.load(sys.stdin)["tag_name"])')"
-  [[ -n "$tag" ]] || die "could not resolve latest scrcpy release"
-  echo "$tag"
+  echo "v${SCRCPY_VERSION:-${SCRCPY_PINNED}}" | sed 's/^vv/v/'
 }
 
 install_linux_adb() {
@@ -106,9 +130,11 @@ install_linux_adb() {
     log "skip linux adb (present): $adb"
     return 0
   fi
-  local zip="${TEMP_DIR}/downloads/platform-tools-linux.zip"
+  local asset="platform-tools_r${PLATFORM_TOOLS_VERSION}-linux.zip"
+  local zip="${TEMP_DIR}/downloads/${asset}"
   local extract="${TEMP_DIR}/extract/platform-tools-linux"
-  download "https://dl.google.com/android/repository/platform-tools-${PLATFORM_TOOLS_VERSION_MARKER}-linux.zip" "$zip"
+  download "https://dl.google.com/android/repository/${asset}" "$zip"
+  verify_asset "$zip" "$asset"
   extract_zip "$zip" "$extract"
   mkdir -p "$dest_dir"
   cp -f "${extract}/platform-tools/adb" "$adb"
@@ -166,6 +192,7 @@ install_linux_scrcpy() {
   tgz="${TEMP_DIR}/downloads/${asset}"
   extract="${TEMP_DIR}/extract/scrcpy-linux-${ver}"
   download "https://github.com/${SCRCPY_REPO}/releases/download/${tag}/${asset}" "$tgz"
+  verify_asset "$tgz" "$asset"
   extract_tar_gz "$tgz" "$extract"
   # Archives ship a single top-level dir; -mindepth 1 avoids matching $extract itself.
   nested="$(find "$extract" -mindepth 1 -maxdepth 1 -type d -name 'scrcpy-linux-*' | head -1)"
@@ -186,9 +213,11 @@ install_windows_adb() {
     log "skip windows adb (present): $adb"
     return 0
   fi
-  local zip="${TEMP_DIR}/downloads/platform-tools-windows.zip"
+  local asset="platform-tools_r${PLATFORM_TOOLS_VERSION}-win.zip"
+  local zip="${TEMP_DIR}/downloads/${asset}"
   local extract="${TEMP_DIR}/extract/platform-tools-windows"
-  download "https://dl.google.com/android/repository/platform-tools-${PLATFORM_TOOLS_VERSION_MARKER}-windows.zip" "$zip"
+  download "https://dl.google.com/android/repository/${asset}" "$zip"
+  verify_asset "$zip" "$asset"
   extract_zip "$zip" "$extract"
   mkdir -p "$dest_dir"
   cp -f "${extract}/platform-tools/adb.exe" "$adb"
@@ -213,6 +242,7 @@ install_windows_scrcpy() {
   zip="${TEMP_DIR}/downloads/${asset}"
   extract="${TEMP_DIR}/extract/scrcpy-win64-${ver}"
   download "https://github.com/${SCRCPY_REPO}/releases/download/${tag}/${asset}" "$zip"
+  verify_asset "$zip" "$asset"
   extract_zip "$zip" "$extract"
   nested="$(find "$extract" -mindepth 1 -maxdepth 1 -type d -name 'scrcpy-win64-*' | head -1)"
   [[ -n "$nested" ]] || die "scrcpy windows archive layout unexpected under $extract"

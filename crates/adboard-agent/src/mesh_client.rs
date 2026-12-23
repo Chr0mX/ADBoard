@@ -109,6 +109,11 @@ pub async fn run_agent_client_with(state: AppState, url: String, timing: LinkTim
             l.next_attempt_ms = None;
         });
         info!(%url, attempt = failures + 1, "agent connecting to controller");
+        if let Err(reason) = crate::mesh::check_mesh_transport(&url) {
+            error!(%reason, %url, "refusing to send the agent token to this controller address");
+            update_link(|l| l.last_error = Some(format!("controller address refused: {reason}")));
+            return;
+        }
         let request = match ws_request_with_token(&url, state.api_token()) {
             Ok(request) => request,
             Err(e) => {

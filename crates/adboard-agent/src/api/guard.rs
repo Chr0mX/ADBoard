@@ -106,6 +106,12 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
     }
 }
 
+/// Operations of `/api/device/command` that only read: they are not written to the audit log (the Files panel lists a
+/// folder with one of them on every click).
+pub(crate) fn op_is_read_only(op: &str) -> bool {
+    matches!(op, "info" | "packages" | "appDetail" | "appState" | "activities" | "status" | "files" | "filesDetail")
+}
+
 /// What a Standard User may do with each operation of `/api/device/command`. Unknown operations need Full Admin.
 pub(crate) fn op_level(op: &str) -> Level {
     match op {
@@ -187,6 +193,28 @@ impl Ctx {
             &format!("You have {} access to this phone; this needs {}.", have.label(), need.label()),
             serde_json::json!({ "have": level_word(have), "need": level_word(need) }),
         )
+    }
+
+    /// Who owns this person's staged uploads: `server`, `local`, or the account id.
+    pub fn owner_key(&self) -> String {
+        match &self.principal {
+            Principal::Server => "server".into(),
+            Principal::LocalAdmin => "local".into(),
+            Principal::User(user) => user.id.clone(),
+        }
+    }
+
+    /// Note who did something that changes a phone or a file, and to what. Never the content: no typed text, shell
+    /// command, clipboard or file bytes, only the kind of action, the phone or path, and whether it worked.
+    pub fn audit(&self, event: &str, target: &str, action: &str, detail: &str) {
+        let mut entry = Entry::new(event, "token", &self.principal.name(), &self.client)
+            .agent_value(self.agent.as_ref())
+            .on(target)
+            .doing(action);
+        if !detail.is_empty() {
+            entry = entry.why(detail);
+        }
+        self.auth.log.record(entry);
     }
 
     /// Global Admin only.

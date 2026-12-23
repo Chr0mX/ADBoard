@@ -662,6 +662,19 @@ async fn password_sign_in_flow() {
 }
 
 #[tokio::test]
+async fn every_response_refuses_framing_and_sniffing() {
+    let app = router_with_auth(auth_state(), WebAuth::new(None, false));
+    for uri in ["/health", "/api/bootstrap", "/api/devices", "/"] {
+        let response = app.clone().oneshot(get(uri, &[])).await.unwrap();
+        let h = response.headers();
+        assert_eq!(h.get("x-frame-options").map(|v| v.to_str().unwrap()), Some("DENY"), "{uri}");
+        assert_eq!(h.get("x-content-type-options").map(|v| v.to_str().unwrap()), Some("nosniff"), "{uri}");
+        assert!(h.get("content-security-policy").unwrap().to_str().unwrap().contains("frame-ancestors 'none'"), "{uri}");
+        assert_eq!(h.get("referrer-policy").map(|v| v.to_str().unwrap()), Some("same-origin"), "{uri}");
+    }
+}
+
+#[tokio::test]
 async fn cache_headers_by_path() {
     let app: Router = Router::new()
         .route("/api/devices", axum::routing::get(|| async { "[]" }))
@@ -753,7 +766,7 @@ async fn upload_chunks_go_through_the_router() {
     assert!(body_text(response).await.contains(r#""received":1024"#));
     let mut headers = HeaderMap::new();
     headers.insert(crate::uploads::UPLOAD_HEADER, id.parse().unwrap());
-    let staged = crate::uploads::request_body(&headers, Bytes::new()).await.unwrap();
+    let staged = crate::uploads::request_body("server", &headers, Bytes::new()).await.unwrap();
     assert_eq!(staged.len(), 1024);
 }
 

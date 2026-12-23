@@ -1,5 +1,6 @@
 //! Macro runs, schedules (cron preview), the offline OCR used by text steps, and the named JSON store.
 use super::*;
+use crate::auth_log;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,8 +43,10 @@ pub(super) async fn macro_runs_list(State(state): State<AppState>, ctx: Ctx) -> 
 /// POST /api/macro/runs — play a tab on the agent (it keeps going when the browser closes).
 pub(super) async fn macro_run_start(
     State(state): State<AppState>,
+    ctx: Ctx,
     Json(body): Json<MacroRunBody>,
 ) -> Response {
+    let phones = body.device_ids.join(",");
     let tab: crate::macro_runner::MacroTab = match serde_json::from_value(body.tab) {
         Ok(tab) => tab,
         Err(error) => {
@@ -53,12 +56,16 @@ pub(super) async fn macro_run_start(
             )
         }
     };
+    let tab_name = tab.name.clone();
     match crate::macro_automation::start_tab(&state, tab, body.device_ids, body.only_step_id).await
     {
-        Ok(report) => Json(
+        Ok(report) => {
+            ctx.audit(auth_log::DEVICE_ACTION, &phones, "macro run", &tab_name);
+            Json(
             serde_json::json!({ "ok": true, "started": report.started, "skipped": report.skipped }),
         )
-        .into_response(),
+        .into_response()
+        }
         Err(error) => auth_error(StatusCode::CONFLICT, &error),
     }
 }
@@ -79,10 +86,14 @@ pub(super) struct MacroDeviceBody {
 /// independent of every other phone.
 pub(super) async fn macro_device_action(
     State(state): State<AppState>,
+    ctx: Ctx,
     Path((device_id, action)): Path<(String, String)>,
     body: Bytes,
 ) -> Response {
     use crate::macro_automation::DeviceStartError;
+    if matches!(action.as_str(), "start" | "stop") {
+        ctx.audit(auth_log::DEVICE_ACTION, &device_id, &format!("macro {action}"), "");
+    }
     let runs = crate::macro_runner::runs();
     let ok = match action.as_str() {
         "start" => {

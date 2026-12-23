@@ -11,6 +11,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const THRESHOLD: u32 = 5;
+/// A key that stands for many unrelated visitors (every request through a proxy ADBoard does not trust carries the
+/// proxy's address): five bad passwords from anybody must not lock everyone out, so it takes far more failures.
+const SHARED_PREFIX: &str = "proxy:";
+const SHARED_THRESHOLD: u32 = THRESHOLD * 20;
 const FAILURE_WINDOW: Duration = Duration::from_secs(15 * 60);
 const BASE_BLOCK: Duration = Duration::from_secs(30);
 const MAX_BLOCK: Duration = Duration::from_secs(15 * 60);
@@ -74,7 +78,14 @@ impl RateLimiter {
         if map.len() >= MAX_KEYS {
             map.retain(|_, b| now.duration_since(b.last_failure) < FAILURE_WINDOW);
             if map.len() >= MAX_KEYS {
-                map.clear();
+                // Drop the quietest quarter, never everything, and keep the keys that are blocked right now for last:
+                // a flood of made-up names must not lift a real block.
+                let mut by_age: Vec<(String, bool, Instant)> =
+                    map.iter().map(|(k, b)| (k.clone(), b.blocked_until.is_some_and(|until| until > now), b.last_failure)).collect();
+                by_age.sort_by_key(|(_, blocked, at)| (*blocked, *at));
+                for (key, _, _) in by_age.into_iter().take(MAX_KEYS / 4) {
+                    map.remove(&key);
+                }
             }
         }
         let bucket = map.entry(key.to_string()).or_insert(Bucket { failures: 0, last_failure: now, blocked_until: None });
@@ -84,8 +95,9 @@ impl RateLimiter {
         }
         bucket.failures = bucket.failures.saturating_add(1);
         bucket.last_failure = now;
-        if bucket.failures >= THRESHOLD {
-            let doublings = (bucket.failures - THRESHOLD).min(10);
+        let threshold = if key.starts_with(SHARED_PREFIX) { SHARED_THRESHOLD } else { THRESHOLD };
+        if bucket.failures >= threshold {
+            let doublings = (bucket.failures - threshold).min(10);
             let block = (BASE_BLOCK * 2u32.pow(doublings)).min(MAX_BLOCK);
             bucket.blocked_until = Some(now + block);
             return Verdict::Blocked { retry_after: block };
@@ -98,7 +110,11 @@ impl RateLimiter {
         if map.len() >= MAX_KEYS {
             map.retain(|_, (start, _)| now.duration_since(*start) < window);
             if map.len() >= MAX_KEYS {
-                map.clear();
+                let mut by_age: Vec<(String, Instant)> = map.iter().map(|(k, (start, _))| (k.clone(), *start)).collect();
+                by_age.sort_by_key(|(_, at)| *at);
+                for (key, _) in by_age.into_iter().take(MAX_KEYS / 4) {
+                    map.remove(&key);
+                }
             }
         }
         let entry = map.entry(key.to_string()).or_insert((now, 0));
@@ -149,6 +165,30 @@ mod tests {
         assert_eq!(limiter.check_at("user:other", t0), Verdict::Allowed);
         limiter.success("user:admin");
         assert_eq!(limiter.check_at("user:admin", t0), Verdict::Allowed);
+    }
+
+    #[test]
+    fn a_shared_proxy_key_needs_many_failures_and_a_flood_of_names_keeps_real_blocks() {
+        let limiter = RateLimiter::default();
+        let t0 = Instant::now();
+        // Five bad passwords through an untrusted proxy must not block everybody behind it.
+        for _ in 0..5 {
+            limiter.failure_at("proxy:10.0.0.2", t0);
+        }
+        assert_eq!(limiter.check_at("proxy:10.0.0.2", t0), Verdict::Allowed);
+        for _ in 0..100 {
+            limiter.failure_at("proxy:10.0.0.2", t0);
+        }
+        assert!(matches!(limiter.check_at("proxy:10.0.0.2", t0), Verdict::Blocked { .. }));
+
+        // A real block survives thousands of made-up names.
+        for _ in 0..5 {
+            limiter.failure_at("user:admin", t0);
+        }
+        for i in 0..(MAX_KEYS + 50) {
+            limiter.failure_at(&format!("user:made-up-{i}"), t0 + Duration::from_millis(i as u64 + 1));
+        }
+        assert!(matches!(limiter.check_at("user:admin", t0 + Duration::from_secs(1)), Verdict::Blocked { .. }), "the block on a real account stayed");
     }
 
     #[test]

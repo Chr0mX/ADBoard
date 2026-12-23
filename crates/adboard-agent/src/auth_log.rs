@@ -40,8 +40,12 @@ pub const PERMISSION_GRANTED: &str = "permission_granted";
 pub const PERMISSION_CHANGED: &str = "permission_changed";
 pub const PERMISSION_REVOKED: &str = "permission_revoked";
 pub const ACCESS_DENIED: &str = "access_denied";
+/// Somebody changed or controlled a phone (reboot, delete, shell, install, macro run…). Who, what, which phone; never content.
+pub const DEVICE_ACTION: &str = "device_action";
+/// Somebody moved, saved, downloaded or deleted a file (phone or Files folder).
+pub const FILE_ACTION: &str = "file_action";
 
-pub const EVENTS: [&str; 28] = [
+pub const EVENTS: [&str; 30] = [
     LOGIN_SUCCESS,
     LOGIN_FAILED,
     LOGOUT,
@@ -70,6 +74,8 @@ pub const EVENTS: [&str; 28] = [
     PERMISSION_CHANGED,
     PERMISSION_REVOKED,
     ACCESS_DENIED,
+    DEVICE_ACTION,
+    FILE_ACTION,
 ];
 
 const MEMORY_ENTRIES: usize = 2000;

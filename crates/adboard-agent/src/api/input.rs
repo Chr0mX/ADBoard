@@ -1,5 +1,6 @@
 //! Input and device routes: video refresh, scrcpy options, clipboard, text and key input, APK install, and the device command, push and pull endpoints.
 use super::*;
+use crate::auth_log;
 
 pub(super) async fn input_refresh(
     State(state): State<AppState>,
@@ -97,10 +98,11 @@ pub(super) async fn clipboard_pull(
 /// Raw APK body. Headers name the file, the control mode, and the same target ids nav uses.
 pub(super) async fn input_install(
     State(state): State<AppState>,
+    ctx: Ctx,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<InstallBroadcast>, (StatusCode, String)> {
-    let body = crate::uploads::request_body(&headers, body).await?;
+    let body = crate::uploads::request_body(&ctx.owner_key(), &headers, body).await?;
     let filename = header_str(&headers, "x-adboard-filename").unwrap_or("");
     let mode = header_str(&headers, "x-adboard-mode").unwrap_or("selected");
     let targets = header_str(&headers, "x-adboard-targets").unwrap_or("");
@@ -118,6 +120,12 @@ pub(super) async fn input_install(
     let result = state
         .handle_install(mode, &target_ids, filename.trim(), &body)
         .await;
+    ctx.audit(
+        auth_log::FILE_ACTION,
+        &target_ids.join(","),
+        "install",
+        &format!("{} ({} bytes): {}", filename.trim(), body.len(), if result.is_ok() { "ok" } else { "failed" }),
+    );
     if let Ok(broadcast) = &result {
         crate::events::record_install(filename.trim(), &broadcast.targets);
     }
@@ -153,9 +161,11 @@ pub(super) fn validate_apk_upload(filename: &str, bytes: &[u8]) -> Result<(), St
 
 pub(super) async fn device_command(
     State(state): State<AppState>,
+    ctx: Ctx,
     Json(body): Json<DeviceCommandRequest>,
 ) -> Result<Json<adboard_protocol::DeviceCommandResponse>, (StatusCode, String)> {
     let (op, arg) = (body.op.clone(), body.arg.clone());
+    let targets = body.target_ids.join(",");
     // Status reads of Shizuku and the phone tweaks change nothing.
     let read_only = match op.as_str() {
         "shizuku" => !matches!(body.arg.as_deref(), Some("start")),
@@ -166,15 +176,30 @@ pub(super) async fn device_command(
     if let (Ok(response), false) = (&result, read_only) {
         crate::events::record_command(&op, arg.as_deref(), &response.results);
     }
+    if !read_only && !op_is_read_only(op.trim()) {
+        // Paths and package names are worth keeping; typed text, shell commands and clipboard are not.
+        let detail = match op.trim() {
+            "delete" | "rename" | "mkdir" | "copy" | "uninstall" | "launch" | "forceStop" | "clearData" => arg.as_deref().unwrap_or(""),
+            _ => "",
+        };
+        let outcome = match &result {
+            Ok(response) if response.results.iter().all(|r| r.ok) => "ok",
+            Ok(_) => "failed on some phones",
+            Err(_) => "failed",
+        };
+        let note = if detail.is_empty() { outcome.to_string() } else { format!("{detail}: {outcome}") };
+        ctx.audit(auth_log::DEVICE_ACTION, &targets, op.trim(), &note);
+    }
     result.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 pub(super) async fn device_push(
     State(state): State<AppState>,
+    ctx: Ctx,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<adboard_protocol::DeviceCommandResponse>, (StatusCode, String)> {
-    let body = crate::uploads::request_body(&headers, body).await?;
+    let body = crate::uploads::request_body(&ctx.owner_key(), &headers, body).await?;
     let targets = header_list(&headers, "x-adboard-targets")?;
     let filename =
         header_value(&headers, "x-adboard-filename").unwrap_or_else(|| "upload.bin".into());
@@ -183,7 +208,7 @@ pub(super) async fn device_push(
     if filename.contains('/') || filename.contains('\\') {
         return Err((StatusCode::BAD_REQUEST, "invalid filename".into()));
     }
-    state
+    let pushed = state
         .push_file(
             &targets,
             &filename,
@@ -193,26 +218,55 @@ pub(super) async fn device_push(
                 &header_value(&headers, "x-adboard-conflict").unwrap_or_default(),
             ),
         )
-        .await
-        .map(Json)
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+        .await;
+    ctx.audit(
+        auth_log::FILE_ACTION,
+        &targets.join(","),
+        "push",
+        &format!("{filename} ({} bytes) to {dest}: {}", body.len(), if pushed.is_ok() { "ok" } else { "failed" }),
+    );
+    pushed.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
 pub(super) async fn device_pull(
     State(state): State<AppState>,
+    ctx: Ctx,
     Query(query): Query<PullQuery>,
 ) -> Result<Response, (StatusCode, String)> {
-    let (name, bytes) = state
-        .pull_file(&query.device_id, &query.path)
+    let pulled = state.pull_file(&query.device_id, &query.path).await;
+    ctx.audit(auth_log::FILE_ACTION, &query.device_id, "pull", &format!("{}: {}", query.path, if pulled.is_ok() { "ok" } else { "failed" }));
+    let (name, staged) = pulled.map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    // Streamed from the temporary file, so a multi-gigabyte video does not sit in the agent's memory. The file goes away
+    // when the body is finished or the browser disconnects.
+    let file = tokio::fs::File::open(staged.path())
         .await
-        .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    Response::builder()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let length = file.metadata().await.map(|m| m.len()).ok();
+    let stream = futures_util::stream::unfold((file, staged), |(mut file, staged)| async move {
+        use tokio::io::AsyncReadExt;
+        let mut chunk = vec![0u8; 64 * 1024];
+        match file.read(&mut chunk).await {
+            Ok(0) => None,
+            Ok(n) => {
+                chunk.truncate(n);
+                Some((Ok::<Bytes, std::io::Error>(Bytes::from(chunk)), (file, staged)))
+            }
+            Err(error) => Some((Err(error), (file, staged))),
+        }
+    });
+    // A quote, backslash or line break in the phone's file name must not end the quoted filename early.
+    let name = name.replace(['"', '\\', '\r', '\n'], "_");
+    let mut response = Response::builder()
         .header("content-type", "application/octet-stream")
         .header(
             "content-disposition",
             format!("attachment; filename=\"{name}\""),
-        )
-        .body(axum::body::Body::from(bytes))
+        );
+    if let Some(length) = length {
+        response = response.header("content-length", length);
+    }
+    response
+        .body(axum::body::Body::from_stream(stream))
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 

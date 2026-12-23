@@ -225,6 +225,45 @@ async fn once_an_account_exists_the_open_network_rule_no_longer_applies() {
 }
 
 #[tokio::test]
+async fn state_changing_operations_are_logged_with_who_did_them_and_never_their_content() {
+    let rig = rig(ProxyConfig::default());
+    let host = [("host", "192.168.1.5:3848")];
+    let call = |body: &str| {
+        let mut headers = vec![("x-adboard-token", rig.token.as_str()), ("origin", "http://192.168.1.5:3848")];
+        headers.extend_from_slice(&host);
+        request("POST", "/api/device/command", "192.168.1.77", &headers, Some(body))
+    };
+    // A shell command and typed text: logged as the kind of action only.
+    let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"shell","arg":"echo hunter2-secret"}"#)).await;
+    let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"delete","arg":"/sdcard/Download/old.zip"}"#)).await;
+    // Reading is not logged (the Files panel lists a folder with one on every click).
+    let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"filesDetail","arg":"/sdcard"}"#)).await;
+
+    let entries = rig.events("device_action");
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(entries.iter().all(|e| e["username"] == "server"), "{entries:?}");
+    let shell = entries.iter().find(|e| e["action"] == "shell").expect("shell logged");
+    assert!(!shell.to_string().contains("hunter2"), "the command text stays out of the log: {shell}");
+    let delete = entries.iter().find(|e| e["action"] == "delete").expect("delete logged");
+    assert!(delete["reason"].as_str().unwrap().contains("/sdcard/Download/old.zip"), "{delete}");
+}
+
+#[tokio::test]
+async fn five_bad_passwords_through_an_untrusted_proxy_do_not_lock_everyone_out() {
+    let rig = rig(ProxyConfig::default());
+    let proxied = [("x-forwarded-for", "198.51.100.7"), ("host", "adboard.example.com")];
+    // Anyone can type wrong names; they all count against one shared "not an account" key.
+    for i in 0..7 {
+        let body = format!(r#"{{"username":"nobody{i}","password":"wrong password"}}"#);
+        let _ = rig.send(request("POST", "/api/login", "10.0.0.2", &proxied, Some(&body))).await;
+    }
+    // The real account still signs in, from the same proxy address.
+    let ok = format!(r#"{{"username":"admin","password":"{PASSWORD}"}}"#);
+    let response = rig.send(request("POST", "/api/login", "10.0.0.2", &proxied, Some(&ok))).await;
+    assert_eq!(response.status(), StatusCode::OK, "{}", text(response).await);
+}
+
+#[tokio::test]
 async fn the_redirect_follows_the_trusted_base_path_only() {
     let trusted = rig(ProxyConfig { trust: Trust::parse("loopback"), bypass_localhost: false, ..ProxyConfig::default() });
     let proxied = [("host", "adboard.example.com"), ("x-forwarded-for", "203.0.113.5"), ("x-forwarded-prefix", "/adboard")];

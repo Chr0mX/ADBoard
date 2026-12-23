@@ -320,8 +320,30 @@ pub(super) fn too_many(retry_after: u64) -> Response {
     response
 }
 
-pub(super) fn rate_keys(ra: &RequestAuth, username: &str) -> [String; 2] {
-    [format!("ip:{}", ra.client.ip_text()), format!("user:{}", username.trim().to_lowercase())]
+/// Who a failed sign-in is held against: the visitor's address and the account name.
+/// * Behind a proxy ADBoard does not trust, every visitor has the proxy's address, so that key is the shared kind
+///   (it takes many failures to block; see `rate_limit.rs`), and the per-account key does the real work.
+/// * An IPv6 visitor is counted by its /64, since a host owns the whole prefix and could rotate inside it.
+/// * Names that are not accounts share one key, so made-up names cannot fill the table.
+pub(super) fn rate_keys(auth: &WebAuth, ra: &RequestAuth, username: &str) -> [String; 2] {
+    let name = username.trim().to_lowercase();
+    let known = auth.users().find(&name).is_some();
+    [ip_key(ra), format!("user:{}", if known { name.as_str() } else { "?" })]
+}
+
+pub(super) fn ip_key(ra: &RequestAuth) -> String {
+    let ip = match ra.client.client_ip {
+        Some(std::net::IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => ra.client.ip_text(),
+    };
+    if ra.client.forwarded_present && !ra.client.proxy_trusted {
+        format!("proxy:{ip}")
+    } else {
+        format!("ip:{ip}")
+    }
 }
 
 pub(super) fn blocked(auth: &WebAuth, keys: &[String]) -> Option<u64> {
@@ -438,7 +460,7 @@ pub(super) async fn verify_current_password(
     password: &str,
     what: &str,
 ) -> Result<(), Response> {
-    let keys = rate_keys(ra, &account.username);
+    let keys = rate_keys(auth, ra, &account.username);
     if let Some(wait) = blocked(auth, &keys) {
         auth.log.record(
             Entry::new(auth_log::RATE_LIMITED, "password", &account.username, &ra.client)
@@ -656,7 +678,7 @@ pub(super) async fn login(
         .map(str::to_string)
         // A single-account install has always signed in as "admin" by default; keep that working.
         .unwrap_or_else(|| if only.len() == 1 { only[0].username.clone() } else { web_auth::DEFAULT_USERNAME.to_string() });
-    let keys = rate_keys(&ra, &username);
+    let keys = rate_keys(&auth, &ra, &username);
     // Before any hashing: a blocked guesser costs nothing.
     if let Some(wait) = blocked(&auth, &keys) {
         auth.log.record(
@@ -702,7 +724,7 @@ pub(super) async fn login_setup(
     if !same_origin_ok(&auth, &ra, &headers) {
         return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
     }
-    let ip_key = format!("ip:{}", ra.client.ip_text());
+    let ip_key = ip_key(&ra);
     if let Some(wait) = blocked(&auth, std::slice::from_ref(&ip_key)) {
         return too_many(wait);
     }

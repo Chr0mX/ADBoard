@@ -19,6 +19,37 @@ $ScrcpyRepo = "Genymobile/scrcpy"
 
 function Write-Step([string]$Message) { Write-Host "+ $Message" }
 
+# Pinned versions (scripts\deps.versions) and the SHA-256 of each published file (scripts\deps.sha256).
+$Pinned = @{}
+foreach ($line in Get-Content (Join-Path $PSScriptRoot "deps.versions")) {
+    if ($line -match '^\s*([A-Z_]+)=(\S+)') { $Pinned[$Matches[1]] = $Matches[2] }
+}
+$PlatformToolsVersion = if ($env:PLATFORM_TOOLS_VERSION) { $env:PLATFORM_TOOLS_VERSION } else { $Pinned["PLATFORM_TOOLS_PINNED"] }
+
+# A downloaded file must match the sum recorded for its published name; one with no recorded sum is refused
+# unless FETCH_ALLOW_UNVERIFIED=1 (the sum is printed so it can be checked and added to deps.sha256).
+function Confirm-Download([string]$File, [string]$Asset) {
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash.ToLower()
+    $want = $null
+    foreach ($line in Get-Content (Join-Path $PSScriptRoot "deps.sha256")) {
+        $parts = $line -split '\s+'
+        if ($parts.Length -ge 2 -and $parts[1] -eq $Asset) { $want = $parts[0]; break }
+    }
+    if (-not $want) {
+        if ($env:FETCH_ALLOW_UNVERIFIED -eq "1") {
+            Write-Warning "no recorded checksum for $Asset (sha256 $got); continuing because FETCH_ALLOW_UNVERIFIED=1"
+            return
+        }
+        Remove-Item -Force $File
+        throw "no recorded checksum for $Asset in scripts\deps.sha256 (the download has sha256 $got). Check the release and add '$got  $Asset' there, or set FETCH_ALLOW_UNVERIFIED=1."
+    }
+    if ($got -ne $want) {
+        Remove-Item -Force $File
+        throw "checksum mismatch for ${Asset}: got $got, expected $want (download removed; run again)"
+    }
+    Write-Step "checksum ok: $Asset"
+}
+
 function Test-FileOk([string]$Path) {
     return (Test-Path -LiteralPath $Path -PathType Leaf) -and ((Get-Item -LiteralPath $Path).Length -gt 0)
 }
@@ -43,12 +74,12 @@ function Expand-ArchiveClean([string]$Zip, [string]$Dest) {
 }
 
 function Get-LatestScrcpyTag {
-    if ($env:SCRCPY_VERSION) {
-        $v = $env:SCRCPY_VERSION.TrimStart("v")
-        return "v$v"
+    if ($env:SCRCPY_VERSION -eq "latest") {
+        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$ScrcpyRepo/releases/latest"
+        return $rel.tag_name
     }
-    $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$ScrcpyRepo/releases/latest"
-    return $rel.tag_name
+    $v = if ($env:SCRCPY_VERSION) { $env:SCRCPY_VERSION.TrimStart("v") } else { $Pinned["SCRCPY_PINNED"] }
+    return "v$v"
 }
 
 function Install-WindowsAdb {
@@ -58,9 +89,11 @@ function Install-WindowsAdb {
         Write-Step "skip windows adb (present): $adb"
         return
     }
-    $zip = Join-Path $TempDir "downloads\platform-tools-windows.zip"
+    $asset = "platform-tools_r$PlatformToolsVersion-win.zip"
+    $zip = Join-Path $TempDir "downloads\$asset"
     $extract = Join-Path $TempDir "extract\platform-tools-windows"
-    Get-Download "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" $zip
+    Get-Download "https://dl.google.com/android/repository/$asset" $zip
+    Confirm-Download $zip $asset
     Expand-ArchiveClean $zip $extract
     New-Item -ItemType Directory -Force -Path $destDir | Out-Null
     Copy-Item -Force (Join-Path $extract "platform-tools\adb.exe") $adb
@@ -85,6 +118,7 @@ function Install-WindowsScrcpy {
     $zip = Join-Path $TempDir "downloads\$asset"
     $extract = Join-Path $TempDir "extract\scrcpy-win64-$ver"
     Get-Download "https://github.com/$ScrcpyRepo/releases/download/$tag/$asset" $zip
+    Confirm-Download $zip $asset
     Expand-ArchiveClean $zip $extract
     $nested = Get-ChildItem -Directory $extract | Where-Object { $_.Name -like "scrcpy-win64-*" } | Select-Object -First 1
     if (-not $nested) { throw "scrcpy windows archive layout unexpected under $extract" }

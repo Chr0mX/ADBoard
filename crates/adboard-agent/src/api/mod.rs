@@ -16,7 +16,8 @@ mod ws_close;
 mod video_diag;
 use account::*;
 use auth::*;
-use guard::{authorize, Ctx};
+use guard::{authorize, op_is_read_only};
+pub(crate) use guard::Ctx;
 pub(crate) use auth::{host_is_direct, host_name};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
@@ -350,6 +351,7 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .layer(middleware::from_fn(legacy_headers))
         .layer(Extension(auth))
         .layer(middleware::from_fn(cache_headers))
+        .layer(middleware::from_fn(security_headers))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state)
@@ -481,6 +483,23 @@ async fn first_access_unit(rx: &mut tokio::sync::broadcast::Receiver<crate::vide
         }
     };
     tokio::time::timeout(limit, wait).await.unwrap_or(false)
+}
+
+/// Headers every response carries. The page is never shown inside another site's frame: a direct visit from this
+/// computer is signed in by its address alone, so a hostile page could otherwise frame ADBoard and click for the person
+/// (clickjacking). `nosniff` keeps a served file from being run as a page or script.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    for (name, value) in [
+        ("x-content-type-options", "nosniff"),
+        ("x-frame-options", "DENY"),
+        ("referrer-policy", "same-origin"),
+        ("content-security-policy", "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"),
+    ] {
+        headers.entry(name).or_insert(HeaderValue::from_static(value));
+    }
+    response
 }
 
 /// Cache rules for Cloudflare and browsers. Hashed Next assets never change;

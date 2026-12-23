@@ -203,11 +203,13 @@ impl AppState {
         })
     }
 
+    /// Pull `remote` from a phone into a temporary file on this computer. The file is deleted when the returned guard
+    /// is dropped, so the caller streams it out instead of holding it in memory.
     pub async fn pull_file(
         &self,
         device_id: &str,
         remote: &str,
-    ) -> Result<(String, Vec<u8>), String> {
+    ) -> Result<(String, crate::paths::TempFile), String> {
         let devices = self
             .resolve_targets(std::slice::from_ref(&device_id.to_string()))
             .await?;
@@ -220,16 +222,12 @@ impl AppState {
         let staged = crate::paths::TempFile::new("adboard-pull", "");
         let local = staged.path().to_path_buf();
         crate::device_ops::adb_pull(&adb, &device.serial, remote, &local).await?;
-        let bytes = tokio::fs::read(&local)
-            .await
-            .map_err(|e| format!("failed to read pulled file: {e}"))?;
-        drop(staged);
         let name = remote
             .rsplit('/')
             .next()
             .unwrap_or("download.bin")
             .to_string();
-        Ok((name, bytes))
+        Ok((name, staged))
     }
 
     pub async fn handle_clipboard_set(

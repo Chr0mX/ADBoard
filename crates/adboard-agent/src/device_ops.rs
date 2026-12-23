@@ -417,7 +417,7 @@ pub async fn run_adb_op(
             }
             adb_text(
                 adb,
-                &adb_args(serial, &["shell", &format!("input text {text}")]),
+                &adb_args(serial, &["shell", &format!("input text {}", sh_quote(&text))]),
             )
             .await?;
             Ok("typed".into())
@@ -904,6 +904,32 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+/// The `am start …` line for an activity with optional arguments. Every argument is single-quoted for the phone's
+/// shell, so `>` `*` `?` `(` and friends reach `am` as plain text and cannot redirect output or expand anything.
+pub fn am_start_command(package: &str, raw_activity: &str) -> Result<(String, String), String> {
+    let (activity, extra) = split_activity(raw_activity);
+    if !activity
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '/')
+    {
+        return Err("activity name is not valid".into());
+    }
+    if !extra.is_empty() && !safe_am_extra(extra) {
+        return Err("activity arguments are not valid".into());
+    }
+    let component = if activity.contains('/') {
+        activity.to_string()
+    } else {
+        format!("{package}/{activity}")
+    };
+    let mut command = format!("am start -n {component}");
+    for token in extra.split_whitespace() {
+        command.push(' ');
+        command.push_str(&sh_quote(token));
+    }
+    Ok((command, component))
+}
+
 async fn launch_app(
     adb: &Path,
     serial: &str,
@@ -915,26 +941,7 @@ async fn launch_app(
         return Err("package name is not valid".into());
     }
     if let Some(raw) = activity.filter(|a| !a.is_empty()) {
-        let (activity, extra) = split_activity(raw);
-        if !activity
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '/')
-        {
-            return Err("activity name is not valid".into());
-        }
-        if !extra.is_empty() && !safe_am_extra(extra) {
-            return Err("activity arguments are not valid".into());
-        }
-        let component = if activity.contains('/') {
-            activity.to_string()
-        } else {
-            format!("{package}/{activity}")
-        };
-        let mut command = format!("am start -n {component}");
-        if !extra.is_empty() {
-            command.push(' ');
-            command.push_str(extra);
-        }
+        let (command, component) = am_start_command(package, raw)?;
         adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
         Ok(format!("launched {component}"))
     } else {
@@ -1008,6 +1015,29 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn activity_arguments_are_quoted_for_the_phones_shell() {
+        let (plain, component) = am_start_command("com.game", ".Main --es user bob").unwrap();
+        assert_eq!(plain, "am start -n com.game/.Main '--es' 'user' 'bob'");
+        assert_eq!(component, "com.game/.Main");
+        // Shell syntax that the old check let through reaches `am` as plain text.
+        let (redirect, _) = am_start_command("com.game", ".Main --es k v > /sdcard/DCIM/x").unwrap();
+        assert_eq!(redirect, "am start -n com.game/.Main '--es' 'k' 'v' '>' '/sdcard/DCIM/x'");
+        let (glob, _) = am_start_command("com.game", ".Main -d https://x.example/a?b=*").unwrap();
+        assert!(glob.ends_with("'-d' 'https://x.example/a?b=*'"), "{glob}");
+        // What was refused stays refused.
+        assert!(am_start_command("com.game", ".Main --es k v; reboot").is_err());
+        assert!(am_start_command("com.game", ".Main $(id)").is_err());
+        assert!(am_start_command("com.game", "bad;name").is_err());
+    }
+
+    #[test]
+    fn typed_text_is_one_quoted_word() {
+        assert_eq!(sh_quote("hello%sworld"), "'hello%sworld'");
+        assert_eq!(sh_quote("a>b*c?"), "'a>b*c?'");
+        assert_eq!(sh_quote("it's"), "'it'\\''s'");
+    }
 
     #[test]
     fn package_and_path_rules() {

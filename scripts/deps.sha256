@@ -1,0 +1,5 @@
+# sha256sum format: <sum>  <file name as published>
+0305d98c06178c67e12427bbf340c436d0d58c9e2a39bf9ffbbf8f54d7ef95a5  scrcpy-linux-x86_64-v3.3.4.tar.gz
+d8a155b7c180b7ca4cdadd40712b8750b63f3aab48cb5b8a2a39ac2d0d4c5d38  scrcpy-win64-v3.3.4.zip
+3afdea91441815ab41254193df0343d92c1b1c0d0237165c3a345c8af8891c31  platform-tools_r36.0.2-linux.zip
+b024d4f319d6ad3004de1ba7b96a5c7c5f3512e8b14126308d598b4ab93dcead  platform-tools_r36.0.2-win.zip
