@@ -752,14 +752,17 @@ const TouchScreenTile = memo(function TouchScreenTile({
             ref={paneRef}
             role="application"
             aria-label={`${device.name} screen`}
+            tabIndex={0}
+            data-keyboard-surface
             data-video-orientation={width >= height ? "landscape" : "portrait"}
             data-video-frame={`${width}x${height}`}
             className={cn(
-              "absolute inset-0 touch-none select-none overflow-hidden bg-[#101418]",
+              "absolute inset-0 touch-none select-none overflow-hidden bg-[#101418] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--pc-accent)]",
               mouseOn && !offline ? "cursor-crosshair" : "cursor-default",
             )}
             onPointerDown={(event) => {
               if (offline || !mouseOn) return;
+              event.currentTarget.focus({ preventScroll: true });
               event.currentTarget.setPointerCapture(event.pointerId);
               const tool: PointerTool = cursorMode || event.pointerType !== "touch" ? "mouse" : "finger";
               dragRef.current = {
@@ -895,15 +898,18 @@ const TouchScreenTile = memo(function TouchScreenTile({
         ref={paneRef}
         role="application"
         aria-label={`${device.name} screen`}
+        tabIndex={0}
+        data-keyboard-surface
         data-video-orientation={width >= height ? "landscape" : "portrait"}
         data-video-frame={`${width}x${height}`}
         className={cn(
-          "relative min-h-0 w-full touch-none select-none overflow-hidden bg-[#101418]",
+          "relative min-h-0 w-full touch-none select-none overflow-hidden bg-[#101418] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--pc-accent)]",
           mouseOn && !offline ? "cursor-crosshair" : "cursor-default",
         )}
         style={{ aspectRatio: `${width} / ${height}` }}
         onPointerDown={(event) => {
           if (offline || !mouseOn) return;
+          event.currentTarget.focus({ preventScroll: true });
           event.currentTarget.setPointerCapture(event.pointerId);
           const tool: PointerTool = cursorMode || event.pointerType !== "touch" ? "mouse" : "finger";
           dragRef.current = {

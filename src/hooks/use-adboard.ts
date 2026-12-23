@@ -32,6 +32,8 @@ import type {
 } from "@/lib/devices/types";
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
 import {
+  inKeyboardSurface,
+  isKeyboardRelease,
   isTypingTarget,
   keyDownInject,
   keyUpInject,
@@ -509,15 +511,23 @@ export function useADBoard({ keyboardScope = true }: ADBoardOptions = {}) {
       );
     };
 
+    // Keys go to the phone only while its picture has focus (click it, or Tab to it). Anywhere else Tab, Enter, Space
+    // and Escape belong to the page, so it stays usable from the keyboard. Shift+Escape leaves the picture.
     const onDown = (event: KeyboardEvent) => {
-      if (event.isComposing || isTypingTarget(event.target)) return;
+      if (event.isComposing || isTypingTarget(event.target) || !inKeyboardSurface(event.target)) return;
+      if (isKeyboardRelease(event)) {
+        event.preventDefault();
+        (event.target as HTMLElement).blur();
+        return;
+      }
       const inject = keyDownInject(event);
       if (!inject) return;
       event.preventDefault();
       post(inject);
     };
     const onUp = (event: KeyboardEvent) => {
-      if (event.isComposing || isTypingTarget(event.target)) return;
+      if (event.isComposing || isTypingTarget(event.target) || !inKeyboardSurface(event.target)) return;
+      if (isKeyboardRelease(event)) return;
       const inject = keyUpInject(event);
       if (!inject || inject.kind !== "key") return;
       event.preventDefault();

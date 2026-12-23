@@ -2,7 +2,7 @@
 
 import { countRender } from "@/lib/video/perf-core";
 import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   Camera,
   ChevronDown,
@@ -177,6 +177,7 @@ export function PhoneScreen({
   useRunVersion();
   const macroRunning = runningTabIds().length > 0;
   const screenRef = useRef<HTMLDivElement>(null);
+  const keyboardHintId = useId();
   countRender("screen");
   const stageRef = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -625,6 +626,8 @@ export function PhoneScreen({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (noInput || !mouseOn || e.button !== 0 || replaying) return;
     e.preventDefault();
+    // The picture takes the keyboard: typing goes to the phone while it has focus (Shift+Escape gives it back).
+    e.currentTarget.focus({ preventScroll: true });
     const tool: PointerTool = cursorMode ? "mouse" : e.pointerType === "touch" ? "finger" : "mouse";
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
@@ -1303,6 +1306,9 @@ export function PhoneScreen({
             ref={screenRef}
             role="application"
             aria-label="Phone screen"
+            aria-describedby={keyboardHintId}
+            tabIndex={0}
+            data-keyboard-surface
             data-video-orientation={orientation}
             data-video-frame={`${videoWidth}x${videoHeight}`}
             data-video-box={fitted.width > 0 ? `${fitted.width}x${fitted.height}` : ""}
@@ -1316,7 +1322,7 @@ export function PhoneScreen({
             onPointerUp={(e) => finishPointer(e, "up")}
             onPointerCancel={(e) => finishPointer(e, "cancel")}
             className={cn(
-              "relative shrink-0 touch-none overflow-hidden select-none",
+              "relative shrink-0 touch-none overflow-hidden select-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--pc-accent)]",
               recording && "ring-2 ring-[var(--pc-warn)]",
               mouseOn && !noInput ? "cursor-crosshair" : "cursor-default",
             )}
@@ -1332,6 +1338,9 @@ export function PhoneScreen({
                 : phoneWallpaper(device.wallpaperHue),
             }}
           >
+            <span id={keyboardHintId} className="sr-only">
+              Keys you type go to the phone while this picture has focus. Press Shift+Escape to leave it.
+            </span>
             {readOnly && !offline && (
               <span
                 data-read-only

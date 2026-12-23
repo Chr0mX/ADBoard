@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {
   desktopShortcutLabel,
+  inKeyboardSurface,
+  isKeyboardRelease,
   keyDownInject,
   keyUpInject,
   leaveToBrowser,
@@ -53,3 +55,14 @@ assert.equal(desktopShortcutLabel("home", false), "Alt+Shift+H");
 assert.equal(desktopShortcutLabel("devices", true), "⌥⇧]");
 
 console.log("keyboard inject ok");
+
+// Keys reach the phone only from inside its picture: anywhere else Tab, Enter, Space and Escape belong to the page.
+const inside = { closest: (selector) => (selector === "[data-keyboard-surface]" ? {} : null) };
+const outside = { closest: () => null };
+assert.equal(inKeyboardSurface(inside), true);
+assert.equal(inKeyboardSurface(outside), false);
+assert.equal(inKeyboardSurface(null), false);
+assert.equal(inKeyboardSurface({}), false, "a target without closest() is not a surface");
+assert.equal(isKeyboardRelease({ ...base, key: "Escape", shiftKey: true }), true);
+assert.equal(isKeyboardRelease({ ...base, key: "Escape" }), false, "plain Escape still goes to the phone");
+assert.equal(isKeyboardRelease({ ...base, key: "Escape", shiftKey: true, ctrlKey: true }), false);

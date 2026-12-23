@@ -157,6 +157,8 @@ export interface AgentSession {
   capabilities?: Capabilities;
   /** No account yet and this is a direct LAN visit: offer "Set password". */
   canSetPassword?: boolean;
+  /** No account yet and this visitor is not on the ADBoard computer: the first password has to be set there. */
+  localSetupRequired?: boolean;
 }
 
 export async function fetchAgentSession(): Promise<AgentSession | null> {

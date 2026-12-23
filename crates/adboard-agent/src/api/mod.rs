@@ -156,7 +156,7 @@ pub fn router(state: AppState) -> Router {
     );
     if !loopback_only && !auth.password_required() {
         warn!(
-            "ADBoard is listening on every network interface with no password set: anyone on this network can use it. Set a password (Settings, Account) or start with ADBOARD_BIND=127.0.0.1"
+            "ADBoard is listening on every network interface with no password set. Only this computer may use it until a password is set (Settings, Account, or ADBOARD_PASSWORD); ADBOARD_ALLOW_OPEN_LAN=1 opens it to the network"
         );
     }
     router_with_auth(state, auth)

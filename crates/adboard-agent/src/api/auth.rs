@@ -300,6 +300,8 @@ pub(super) async fn require_api_token(
     }
 }
 
+pub(super) const LOCAL_SETUP_REQUIRED: &str = "ADBoard has no password yet, so only the computer it runs on may use it. Open ADBoard on that computer and set a password, or start it with ADBOARD_PASSWORD. (ADBOARD_ALLOW_OPEN_LAN=1 keeps the old open-network behaviour.)";
+
 pub(super) const PROXY_NEEDS_PASSWORD: &str = "ADBoard is being reached through a reverse proxy without a password. Set ADBOARD_PASSWORD on the ADBoard host (or ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD=1 if Cloudflare Access or similar already protects it).";
 
 pub(super) fn auth_error(status: StatusCode, message: &str) -> Response {
@@ -493,6 +495,13 @@ pub(super) async fn bootstrap(
             _ => return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard."),
         };
         return Json(BootstrapBody { token }).into_response();
+    } else if auth.open_lan_blocked(ra.client.socket_ip) {
+        // No password yet: the API token is full control, so only this computer may have it.
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": LOCAL_SETUP_REQUIRED, "localSetupRequired": true })),
+        )
+            .into_response();
     } else if auth.proxy_blocked(&headers) {
         return auth_error(StatusCode::FORBIDDEN, PROXY_NEEDS_PASSWORD);
     } else if !host_is_direct(&headers) {
@@ -524,6 +533,8 @@ pub(super) struct SessionBody {
     must_change_password: bool,
     /// No account yet and this is a direct LAN request: the UI may offer "Set password".
     can_set_password: bool,
+    /// No account yet and this visitor is not on the ADBoard computer: the first password must be set there.
+    local_setup_required: bool,
     /// Signed in only because this is a direct visit from the ADBoard computer.
     via_bypass: bool,
     /// `password` or `passkey` for a cookie session, `localhost_bypass` for a direct visit.
@@ -577,7 +588,8 @@ pub(super) async fn session_status(
         role: if authenticated { Some(if via_bypass { Role::GlobalAdmin } else { account.as_ref().map(|u| u.role).unwrap_or_default() }) } else { None },
         is_global_admin: authenticated && ra.principal.as_ref().is_some_and(Principal::is_global_admin),
         must_change_password: authenticated && !via_bypass && account.as_ref().is_some_and(|u| u.must_change_password),
-        can_set_password: !auth_required && !web_auth::is_proxied(&headers),
+        can_set_password: !auth_required && !web_auth::is_proxied(&headers) && !auth.open_lan_blocked(ra.client.socket_ip),
+        local_setup_required: auth.open_lan_blocked(ra.client.socket_ip),
         via_bypass,
         method,
         csrf,
@@ -734,6 +746,9 @@ pub(super) async fn change_password(
                 StatusCode::FORBIDDEN,
                 "Set the first password on the ADBoard host's network, or with ADBOARD_PASSWORD.",
             );
+        }
+        if auth.open_lan_blocked(ra.client.socket_ip) {
+            return auth_error(StatusCode::FORBIDDEN, LOCAL_SETUP_REQUIRED);
         }
         let username = body.username.as_deref().filter(|u| !u.trim().is_empty()).unwrap_or(web_auth::DEFAULT_USERNAME).to_string();
         let user = match auth.set_credentials(&username, &body.new_password) {

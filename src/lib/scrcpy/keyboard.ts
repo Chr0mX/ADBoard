@@ -116,6 +116,20 @@ export function leaveToBrowser(event: KeyLike): boolean {
   return ["r", "w", "l", "t", "n", "q", "Tab"].includes(event.key);
 }
 
+/** The picture of a phone carries this attribute: keystrokes go to the phone only while one of them has focus. */
+export const KEYBOARD_SURFACE_ATTR = "data-keyboard-surface";
+
+/** Is this event target inside an element that has captured the keyboard for a phone? */
+export function inKeyboardSurface(target: EventTarget | null): boolean {
+  const element = target as { closest?: (selector: string) => unknown } | null;
+  return typeof element?.closest === "function" && Boolean(element.closest(`[${KEYBOARD_SURFACE_ATTR}]`));
+}
+
+/** Shift+Escape hands the keyboard back to the page, so Tab and Enter work on its buttons again. */
+export function isKeyboardRelease(event: { key: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }): boolean {
+  return event.key === "Escape" && Boolean(event.shiftKey) && !event.ctrlKey && !event.altKey && !event.metaKey;
+}
+
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;

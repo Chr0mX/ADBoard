@@ -77,6 +77,9 @@ pub enum Login {
 pub struct WebAuth {
     users: UserStore,
     allow_proxy_without_password: bool,
+    /// `ADBOARD_ALLOW_OPEN_LAN=1`: with no account yet, other computers on the network may still fetch a token and
+    /// choose the first password (the behaviour before this check existed).
+    allow_open_lan: bool,
     /// Keyed by the SHA-256 of the cookie value.
     sessions: Mutex<HashMap<String, SessionRec>>,
     /// Keyed by the SHA-256 of the API token handed to a browser.
@@ -114,6 +117,7 @@ impl WebAuth {
         Self {
             users,
             allow_proxy_without_password,
+            allow_open_lan: false,
             sessions: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             session_ttl: DEFAULT_SESSION_TTL,
@@ -183,6 +187,18 @@ impl WebAuth {
         Ok(resolved)
     }
 
+    pub fn with_open_lan(mut self, allow: bool) -> Self {
+        self.allow_open_lan = allow;
+        self
+    }
+
+    /// With no account yet, only the computer ADBoard runs on may fetch the API token or choose the first password.
+    /// Until somebody sets a password, anyone else on the network would otherwise get full control of every phone and
+    /// of the Files folder. `None` (no socket, as in in-process tests) is not a network visitor.
+    pub fn open_lan_blocked(&self, socket_ip: Option<std::net::IpAddr>) -> bool {
+        !self.password_required() && !self.allow_open_lan && socket_ip.is_some_and(|ip| !ip.to_canonical().is_loopback())
+    }
+
     pub fn with_log(mut self, log: AuthLog) -> Self {
         self.log = log;
         self
@@ -236,6 +252,7 @@ impl WebAuth {
             )
         };
         let allow = flag("ALLOW_PROXY_WITHOUT_PASSWORD");
+        let open_lan = flag("ALLOW_OPEN_LAN");
         let reset = flag("RESET_PASSWORD");
         let ttl_hours = crate::env::var("SESSION_TTL_HOURS")
             .ok()
@@ -249,7 +266,8 @@ impl WebAuth {
             allow,
         )
         .with_access(EnvSettings::from_env(), Some(auth_file_path().with_extension("settings.json")))
-        .with_log(AuthLog::from_env());
+        .with_log(AuthLog::from_env())
+        .with_open_lan(open_lan);
         let proxy = auth.proxy();
         if proxy.bypass_localhost {
             tracing::info!(
@@ -261,10 +279,17 @@ impl WebAuth {
         }
         if auth.password_required() {
             tracing::info!("ADBoard accounts configured — the browser UI requires sign-in");
-        } else if !allow {
-            tracing::info!(
-                "no ADBoard account yet — requests through a reverse proxy are refused; set a password from the UI on the LAN or with ADBOARD_PASSWORD"
+        } else if open_lan {
+            tracing::warn!(
+                "no ADBoard account yet and ADBOARD_ALLOW_OPEN_LAN=1: anyone on this network can control the phones. Set a password"
             );
+        } else {
+            tracing::info!(
+                "no ADBoard account yet — only this computer may use ADBoard until a password is set (set one from the UI here, or with ADBOARD_PASSWORD)"
+            );
+            if !allow {
+                tracing::info!("requests through a reverse proxy are refused until a password is set");
+            }
         }
         auth
     }

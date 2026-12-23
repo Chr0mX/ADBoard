@@ -177,6 +177,54 @@ async fn without_an_account_nothing_is_gated_as_before() {
 }
 
 #[tokio::test]
+async fn with_no_account_only_this_computer_gets_the_token_or_sets_the_first_password() {
+    let app = router_with_auth(state(), WebAuth::new(None, false));
+    let lan = [("host", "192.168.1.5:3848")];
+
+    // Another computer on the network: no token, a clear reason, and no "Set password" offer.
+    let boot = app.clone().oneshot(request("GET", "/api/bootstrap", "192.168.1.77", &lan, None)).await.unwrap();
+    assert_eq!(boot.status(), StatusCode::FORBIDDEN);
+    let body = json(boot).await;
+    assert_eq!(body["localSetupRequired"], true, "{body}");
+    assert!(!body.to_string().contains("adbt_"), "no token in the refusal");
+    let session = json(app.clone().oneshot(request("GET", "/api/session", "192.168.1.77", &lan, None)).await.unwrap()).await;
+    assert_eq!(session["localSetupRequired"], true);
+    assert_eq!(session["canSetPassword"], false);
+
+    // It cannot claim the first account either.
+    let claim = r#"{"newPassword":"a long passphrase"}"#;
+    let refused = app.clone().oneshot(request("POST", "/api/account/password", "192.168.1.77", &lan, Some(claim))).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(text(refused).await.contains("only the computer it runs on"));
+
+    // This computer (loopback) works as before.
+    let local = [("host", "127.0.0.1:3848")];
+    let boot = app.clone().oneshot(request("GET", "/api/bootstrap", "127.0.0.1", &local, None)).await.unwrap();
+    assert_eq!(boot.status(), StatusCode::OK);
+    let session = json(app.clone().oneshot(request("GET", "/api/session", "127.0.0.1", &local, None)).await.unwrap()).await;
+    assert_eq!(session["localSetupRequired"], false);
+    assert_eq!(session["canSetPassword"], true);
+}
+
+#[tokio::test]
+async fn allow_open_lan_keeps_the_old_open_network_behaviour() {
+    let app = router_with_auth(state(), WebAuth::new(None, false).with_open_lan(true));
+    let boot = app
+        .oneshot(request("GET", "/api/bootstrap", "192.168.1.77", &[("host", "192.168.1.5:3848")], None))
+        .await
+        .unwrap();
+    assert_eq!(boot.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn once_an_account_exists_the_open_network_rule_no_longer_applies() {
+    let rig = rig(ProxyConfig::default());
+    let boot = rig.send(request("GET", "/api/bootstrap", "192.168.1.77", &[("host", "192.168.1.5:3848")], None)).await;
+    // Signed out: the usual 401, not the "set a password on this computer" refusal.
+    assert_eq!(boot.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn the_redirect_follows_the_trusted_base_path_only() {
     let trusted = rig(ProxyConfig { trust: Trust::parse("loopback"), bypass_localhost: false, ..ProxyConfig::default() });
     let proxied = [("host", "adboard.example.com"), ("x-forwarded-for", "203.0.113.5"), ("x-forwarded-prefix", "/adboard")];

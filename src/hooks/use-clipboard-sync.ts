@@ -5,7 +5,7 @@ import { agentWsProtocols } from "@/lib/api/auth";
 import { devicesClient } from "@/lib/api/client";
 import type { ControlMode, Device } from "@/lib/devices/types";
 import { eventsWsUrlAsync, postClipboard } from "@/lib/scrcpy/client";
-import { isTypingTarget, keyDownInject, keyUpInject } from "@/lib/scrcpy/keyboard";
+import { inKeyboardSurface, isTypingTarget, keyDownInject, keyUpInject } from "@/lib/scrcpy/keyboard";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
 
 export const CLIPBOARD_SYNC_KEY = "adboard-clipboard-sync";
@@ -135,7 +135,7 @@ export function useClipboardSync({
   useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!keyboardOn || event.isComposing || isTypingTarget(event.target) || !isPasteShortcut(event)) return;
+      if (!keyboardOn || event.isComposing || isTypingTarget(event.target) || !inKeyboardSurface(event.target) || !isPasteShortcut(event)) return;
       const targets = targetsRef.current;
       if (targets.length === 0) return;
       // Take the key before keyboard injection forwards Ctrl+V to the phone.
@@ -176,7 +176,7 @@ export function useClipboardSync({
     };
     const onKeyUp = (event: KeyboardEvent) => {
       // The matching key-up of an intercepted Ctrl+V must not reach the phone either.
-      if (!keyboardOn || isTypingTarget(event.target) || !isPasteShortcut(event)) return;
+      if (!keyboardOn || isTypingTarget(event.target) || !inKeyboardSurface(event.target) || !isPasteShortcut(event)) return;
       if (targetsRef.current.length === 0) return;
       event.preventDefault();
       event.stopImmediatePropagation();

@@ -74,7 +74,7 @@ interface ReadyState {
   viaBypass: boolean;
 }
 
-type GateState = { kind: "checking" } | ReadyState | { kind: "redirecting" } | { kind: "blocked" };
+type GateState = { kind: "checking" } | ReadyState | { kind: "redirecting" } | { kind: "blocked" } | { kind: "local-setup" };
 
 /** The open state: no accounts, an older agent, or an agent that cannot be reached (the app shows its own error). */
 const OPEN_STATE: ReadyState = {
@@ -132,6 +132,7 @@ export function SignInGate({ children }: { children: ReactNode }) {
             setState(OPEN_STATE);
           }
           else if (session.proxyBlocked) setState({ kind: "blocked" });
+          else if (!session.authRequired && session.localSetupRequired) setState({ kind: "local-setup" });
           else if (session.authRequired && !session.authenticated) {
             setState({ kind: "redirecting" });
             window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
@@ -171,6 +172,9 @@ export function SignInGate({ children }: { children: ReactNode }) {
   }
   if (state.kind === "blocked") {
     return <ProxyBlocked />;
+  }
+  if (state.kind === "local-setup") {
+    return <LocalSetupRequired />;
   }
   if (state.mustChangePassword) {
     // Nothing of the app is loaded until the person has chosen their own password.
@@ -251,6 +255,26 @@ export function ProxyBlocked() {
           Cloudflare Access already protects this address, set{" "}
           <code className="font-mono text-[var(--pc-ink)] [overflow-wrap:anywhere]">ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD=1</code>{" "}
           instead.
+        </p>
+      </Card>
+    </Screen>
+  );
+}
+
+/** No password yet and this visitor is not on the ADBoard computer: the agent keeps its token to itself. */
+export function LocalSetupRequired() {
+  return (
+    <Screen>
+      <Card title="Set a password on the ADBoard computer first">
+        <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
+          ADBoard has no password yet, so only the computer it runs on may use it. Anyone else on this network
+          could otherwise control the phones.
+        </p>
+        <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
+          Open ADBoard on that computer and choose <strong className="text-[var(--pc-ink)]">Set password</strong>, or
+          start it with{" "}
+          <code className="font-mono text-[var(--pc-ink)] [overflow-wrap:anywhere]">ADBOARD_PASSWORD</code>. Then
+          sign in here.
         </p>
       </Card>
     </Screen>
