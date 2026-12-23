@@ -2,14 +2,18 @@
 //!
 //! `schema` is the one definition of a flow, `validate` checks it, `convert`
 //! turns an original macro into one, `matching` and `coords` are the pure math,
-//! `engine` runs one against the `ports`.
+//! `engine` runs one against the `ports`; `adapters` are the real ones and
+//! `runner` makes it one of the agent's macro runs.
 
+pub mod adapters;
 pub mod convert;
 pub mod coords;
 pub mod engine;
 pub mod matching;
 pub mod ports;
+pub mod runner;
 pub mod schema;
+pub mod snapshots;
 pub mod validate;
 
 #[cfg(test)]

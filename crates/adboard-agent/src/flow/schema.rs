@@ -347,6 +347,7 @@ impl Transition {
     pub fn fail() -> Self {
         Self { go: Go::Fail, step_id: None }
     }
+    #[cfg(test)]
     pub fn step(id: &str) -> Self {
         Self { go: Go::Step, step_id: Some(id.into()) }
     }

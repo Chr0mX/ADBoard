@@ -188,8 +188,8 @@ async fn two_phones_run_different_macros_at_once() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let a = named(tab_with(("infinite", 0.0, 1.0), 1, 15.0), "Farm");
     let b = named(tab_with(("infinite", 0.0, 1.0), 2, 15.0), "Collect");
-    reg.start_device(a.clone(), phone("s24"), None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None }).unwrap();
-    reg.start_device(b.clone(), phone("s23"), None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None }).unwrap();
+    reg.start_device(a.clone(), phone("s24"), None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None, flow: None }).unwrap();
+    reg.start_device(b.clone(), phone("s23"), None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None, flow: None }).unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     let view = reg.view();
     let by = |id: &str| view.runs.iter().find(|r| r.device_id == id).cloned().unwrap();
@@ -198,7 +198,7 @@ async fn two_phones_run_different_macros_at_once() {
     assert!(reg.is_running(&a.id) && reg.is_running(&b.id));
 
     // A second start on a busy phone is refused; the first run is untouched.
-    let dup = reg.start_device(b.clone(), phone("s24"), None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None });
+    let dup = reg.start_device(b.clone(), phone("s24"), None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None, flow: None });
     assert!(dup.unwrap_err().contains("already running \"Farm\""));
 
     // Stopping one phone leaves the other running.
@@ -225,7 +225,7 @@ async fn one_phone_failing_does_not_stop_the_other() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let tab = tab_with(("infinite", 0.0, 1.0), 1, 15.0);
     // Same macro on both phones = two runs; s23's gestures fail.
-    let started = reg.start(tab.clone(), vec![phone("s24"), phone("s23")], None, RunTools { send: recording_sender(log.clone(), Some("s23")), is_online: None, read: None, command: None }).unwrap().started;
+    let started = reg.start(tab.clone(), vec![phone("s24"), phone("s23")], None, RunTools { send: recording_sender(log.clone(), Some("s23")), is_online: None, read: None, command: None, flow: None }).unwrap().started;
     assert_eq!(started.len(), 2);
     let failed = reg.wait_devices(&["s23".to_string()]).await;
     assert_eq!(failed[0].status, "failed");
@@ -233,9 +233,9 @@ async fn one_phone_failing_does_not_stop_the_other() {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert!(touches(&log, "s24") > before);
     // A tab-level start skips the busy phone and reports when none is free.
-    assert!(reg.start(tab.clone(), vec![phone("s24")], None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None }).is_err());
+    assert!(reg.start(tab.clone(), vec![phone("s24")], None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None, flow: None }).is_err());
     let other = tab_with(("cycles", 0.0, 1.0), 1, 0.0);
-    let report = reg.start(other, vec![phone("s24"), phone("p3")], None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None }).unwrap();
+    let report = reg.start(other, vec![phone("s24"), phone("p3")], None, RunTools { send: recording_sender(log.clone(), None), is_online: None, read: None, command: None, flow: None }).unwrap();
     assert_eq!(report.started, vec!["p3".to_string()]);
     assert_eq!(report.skipped["s24"].state, "busy");
     assert_eq!(report.skipped["s24"].detail.as_deref(), Some("running \"Tab\""));
@@ -258,7 +258,7 @@ async fn a_disconnected_phone_ends_only_its_run() {
         Box::pin(async move { !gone })
     });
     let tab = tab_with(("infinite", 0.0, 1.0), 1, 15.0);
-    reg.start(tab.clone(), vec![phone("s24"), phone("s23")], None, RunTools { send: recording_sender(log.clone(), None), is_online: Some(online), read: None, command: None }).unwrap();
+    reg.start(tab.clone(), vec![phone("s24"), phone("s23")], None, RunTools { send: recording_sender(log.clone(), None), is_online: Some(online), read: None, command: None, flow: None }).unwrap();
     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
     unplugged.store(true, Ordering::SeqCst);
     let ended = reg.wait_devices(&["s24".to_string()]).await;
@@ -276,7 +276,7 @@ async fn offline_phones_are_skipped_at_start() {
     let reg = leak();
     let mut off = phone("a52");
     off.online = false;
-    let err = reg.start(tab_with(("cycles", 0.0, 1.0), 1, 0.0), vec![off], None, RunTools { send: counting_sender(Arc::default(), None), is_online: None, read: None, command: None }).unwrap_err();
+    let err = reg.start(tab_with(("cycles", 0.0, 1.0), 1, 0.0), vec![off], None, RunTools { send: counting_sender(Arc::default(), None), is_online: None, read: None, command: None, flow: None }).unwrap_err();
     assert!(err.contains("offline"));
     assert!(reg.view().runs.is_empty());
 }
@@ -616,7 +616,7 @@ async fn each_phone_branches_on_its_own_screen() {
         t.on_failure = Outcome::next();
     });
     let tab = tab_of(vec![check, touch_step("go", 540.0)]);
-    let report = reg.start(tab, vec![phone("s24"), phone("s23")], None, RunTools { send: point_sender(log.clone()), is_online: None, read: Some(reader), command: None }).unwrap();
+    let report = reg.start(tab, vec![phone("s24"), phone("s23")], None, RunTools { send: point_sender(log.clone()), is_online: None, read: Some(reader), command: None, flow: None }).unwrap();
     let done = reg.wait_devices(&report.started).await;
     let by = |id: &str| done.iter().find(|r| r.device_id == id).unwrap().clone();
     assert_eq!(by("s24").message.as_deref(), Some("Ended at step 1: Found “Error”"));
@@ -631,8 +631,8 @@ async fn runs_are_recorded_in_the_event_history() {
     let reg = leak();
     let ok = named(tab_with(("cycles", 0.0, 2.0), 2, 0.0), "History OK");
     let bad = named(tab_with(("cycles", 0.0, 1.0), 1, 0.0), "History Bad");
-    reg.start_device(ok, phone("hist-a"), None, RunTools { send: counting_sender(Arc::default(), None), is_online: None, read: None, command: None }).unwrap();
-    reg.start_device(bad, phone("hist-b"), None, RunTools { send: counting_sender(Arc::default(), Some("hist-b")), is_online: None, read: None, command: None }).unwrap();
+    reg.start_device(ok, phone("hist-a"), None, RunTools { send: counting_sender(Arc::default(), None), is_online: None, read: None, command: None, flow: None }).unwrap();
+    reg.start_device(bad, phone("hist-b"), None, RunTools { send: counting_sender(Arc::default(), Some("hist-b")), is_online: None, read: None, command: None, flow: None }).unwrap();
     let done = reg.wait_devices(&["hist-a".to_string(), "hist-b".to_string()]).await;
     for run in &done {
         let page = crate::events::log().query(&crate::events::Query { run: Some(run.run_id.clone()), ..Default::default() });
@@ -654,7 +654,7 @@ async fn runs_are_recorded_in_the_event_history() {
     // Testing one step is not a run worth recording.
     let quiet = named(tab_with(("cycles", 0.0, 1.0), 1, 0.0), "History Step");
     let step = quiet.steps[0].id.clone();
-    reg.start_device(quiet, phone("hist-c"), Some(step), RunTools { send: counting_sender(Arc::default(), None), is_online: None, read: None, command: None }).unwrap();
+    reg.start_device(quiet, phone("hist-c"), Some(step), RunTools { send: counting_sender(Arc::default(), None), is_online: None, read: None, command: None, flow: None }).unwrap();
     reg.wait_devices(&["hist-c".to_string()]).await;
     let page = crate::events::log().query(&crate::events::Query { device: Some("hist-c".into()), ..Default::default() });
     assert_eq!(page.total, 0);

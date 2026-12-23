@@ -118,6 +118,19 @@ pub fn validate(flow: &Flow) -> Vec<Issue> {
     issues.0
 }
 
+/// The checks the studio's preview needs, on an area and a match not yet in a step.
+pub fn check_preview(roi: Option<&Roi>, spec: Option<&MatchSpec>) -> Vec<Issue> {
+    let mut issues = Issues(Vec::new());
+    if let Some(roi) = roi {
+        check_roi(roi, "roi", None, &mut issues);
+    }
+    // An empty text is fine here: the preview then only reads the area.
+    if let Some(spec) = spec.filter(|s| s.texts.iter().any(|t| !t.trim().is_empty())) {
+        check_match(spec, "match", None, &mut issues);
+    }
+    issues.0
+}
+
 fn limits(limits: &Limits, issues: &mut Issues) {
     match limits.max_steps {
         None => issues.error(None, "limits.maxSteps", "set the most steps one run may play"),

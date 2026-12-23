@@ -5,7 +5,7 @@
 //! several browsers are open.
 
 use crate::device_manager::AppState;
-use crate::macro_runner::{self, now_ms, CommandRunner, MacroTab, OnlineCheck, RunDevice, RunSnapshot, RunTools, ScreenReader, SendResult, Sender, Size};
+use crate::macro_runner::{self, now_ms, CommandRunner, MacroTab, OnlineCheck, RunDevice, RunSnapshot, RunTools, ScreenReader, SendResult, Sender, Size, StartOptions};
 use crate::shared_store;
 use adboard_protocol::{ControlMode, DeviceStatus, GestureRequest, InjectStatus};
 use serde::{Deserialize, Serialize};
@@ -104,21 +104,31 @@ pub fn run_tools(state: &AppState) -> RunTools {
         is_online: Some(online_check(state.clone())),
         read: Some(screen_reader(state.clone())),
         command: Some(command_runner(state.clone())),
+        flow: Some(crate::flow::adapters::phone_ports(state.clone())),
+    }
+}
+
+/// Why `tab` cannot be started like this: an invalid flow, or a dry run of an
+/// original macro (which would run it live).
+pub fn check_start(tab: &MacroTab, how: &StartOptions) -> Result<(), String> {
+    if let Some(refusal) = how.refusal(tab) {
+        return Err(refusal.into());
+    }
+    match tab.flow.as_ref().filter(|f| !f.is_null()).map(crate::flow::validate::parse) {
+        Some(Err(issues)) => Err(crate::flow::validate::summary(&issues)),
+        _ => Ok(()),
     }
 }
 
 /// Start `tab` on `device_ids` (the tab's own phones when empty): one run per
 /// phone, skipping phones that are offline or already running. Returns the
 /// phones started.
-pub async fn start_tab(state: &AppState, tab: MacroTab, device_ids: Vec<String>, only_step_id: Option<String>) -> Result<macro_runner::StartReport, String> {
+pub async fn start_tab(state: &AppState, tab: MacroTab, device_ids: Vec<String>, how: impl Into<StartOptions>) -> Result<macro_runner::StartReport, String> {
+    let how: StartOptions = how.into();
+    check_start(&tab, &how)?;
     let ids = if device_ids.is_empty() { tab.target_ids.clone() } else { device_ids };
     let devices = run_devices(state, &ids).await;
-    macro_runner::runs().start(
-        tab,
-        devices,
-        only_step_id,
-        run_tools(state),
-    )
+    macro_runner::runs().start(tab, devices, how, run_tools(state))
 }
 
 /// Phone → tab id chosen in the Phones card (shared store `macro-assignments`).
@@ -136,11 +146,13 @@ pub enum DeviceStartError {
     UnknownDevice,
     Offline(String),
     NoMacro(String),
+    Invalid(String),
     Busy(String),
 }
 
 /// Start one phone: `tab` when given, else the tab assigned to it in the shared macros.
-pub async fn start_device(state: &AppState, device_id: &str, tab: Option<MacroTab>, only_step_id: Option<String>) -> Result<RunSnapshot, DeviceStartError> {
+pub async fn start_device(state: &AppState, device_id: &str, tab: Option<MacroTab>, how: impl Into<StartOptions>) -> Result<RunSnapshot, DeviceStartError> {
+    let how: StartOptions = how.into();
     let device = run_devices(state, &[device_id.to_string()]).await.into_iter().next().ok_or(DeviceStartError::UnknownDevice)?;
     if !device.online {
         return Err(DeviceStartError::Offline(format!("{} is offline", device.name)));
@@ -157,14 +169,9 @@ pub async fn start_device(state: &AppState, device_id: &str, tab: Option<MacroTa
                 .ok_or_else(|| DeviceStartError::NoMacro(format!("The macro chosen for {} was deleted", device.name)))?
         }
     };
+    check_start(&tab, &how).map_err(DeviceStartError::Invalid)?;
     let runs = macro_runner::runs();
-    runs.start_device(
-        tab,
-        device,
-        only_step_id,
-        run_tools(state),
-    )
-    .map_err(DeviceStartError::Busy)?;
+    runs.start_device(tab, device, how, run_tools(state)).map_err(DeviceStartError::Busy)?;
     Ok(runs.view().runs.into_iter().find(|r| r.device_id == device_id).expect("just started"))
 }
 

@@ -404,7 +404,7 @@ pub async fn read_png(engine: Arc<dyn TextEngine>, png: Vec<u8>, area: Area, cac
 
 /* ------------------------------ phones ------------------------------ */
 
-async fn capture(adb: &Path, serial: &str) -> Result<Vec<u8>, String> {
+pub(crate) async fn capture(adb: &Path, serial: &str) -> Result<Vec<u8>, String> {
     let child = tokio::process::Command::new(adb)
         .args(["-s", serial, "exec-out", "screencap", "-p"])
         .stdin(std::process::Stdio::null())

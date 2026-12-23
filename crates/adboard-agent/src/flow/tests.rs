@@ -548,3 +548,145 @@ async fn real_ocr_drives_a_flow_on_the_fixture_when_models_are_installed() {
         assert!((target.x - 0.5).abs() < 0.05 && (target.y - 1215.0 / 2400.0).abs() < 0.015, "{target:?}");
     }
 }
+
+/* -------------------- the agent's adapters and runs -------------------- */
+
+mod agent {
+    use super::*;
+    use crate::device_manager::AppState;
+    use crate::macro_runner::{new_snapshot, MacroRuns, MacroTab, RunDevice, RunSnapshot, RunTools, Size, StartOptions};
+    use adboard_protocol::{DeviceStatus, Role};
+    use serde_json::json;
+
+    fn tab(flow: Flow) -> MacroTab {
+        let mut tab: MacroTab = serde_json::from_value(json!({
+            "id": format!("flow-{}", uuid::Uuid::new_v4()), "name": "Login", "reference": { "width": 1080, "height": 2400 },
+            "stop": { "mode": "cycles", "cycles": 1 }, "steps": []
+        }))
+        .unwrap();
+        tab.flow = Some(serde_json::to_value(flow).unwrap());
+        tab
+    }
+
+    /// An `adb` that logs what it is asked and answers screenshots with `png`.
+    #[cfg(unix)]
+    fn logging_adb(png: &[u8]) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("adboard-flow-adb-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, log, shot) = (dir.join("adb"), dir.join("calls.log"), dir.join("shot.png"));
+        std::fs::write(&shot, png).unwrap();
+        let script = format!("#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in *'exec-out screencap -p'*) cat '{}';; esac\nexit 0\n", log.display(), shot.display());
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (path, log)
+    }
+
+    fn png_of(image: &RgbImage) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, image.width, image.height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&image.pixels).unwrap();
+        writer.finish().unwrap();
+        out
+    }
+
+    /// One online phone served by `adb`. Its `wm size` (1080×2400) is not the screenshot's size.
+    async fn state_with_phone(adb: std::path::PathBuf) -> (AppState, RunDevice) {
+        let state = AppState::new(Role::Controller, "flow-test".into(), "flow-test".into(), 0, Some(adb));
+        let mut device = AppState::new(Role::Controller, "tpl".into(), "tpl".into(), 0, None)
+            .list_devices()
+            .await
+            .into_iter()
+            .find(|d| d.status == DeviceStatus::Online && d.platform == adboard_protocol::Platform::Android)
+            .unwrap();
+        device.id = "flow-phone".into();
+        device.serial = format!("FLOW{}", uuid::Uuid::new_v4().simple());
+        device.host_id = Some("flow-test".into());
+        device.resolution.width = 1080;
+        device.resolution.height = 2400;
+        let run = RunDevice { id: device.id.clone(), name: device.name.clone(), online: true, resolution: Size { width: 1080.0, height: 2400.0 } };
+        *state.inner.devices.write().await = vec![device];
+        (state, run)
+    }
+
+    async fn play_through_adapters(state: &AppState, device: &RunDevice, dry_run: bool) -> RunSnapshot {
+        let mut phone = crate::flow::adapters::phone_ports(state.clone())(device.clone());
+        // The real frames and input; only the recognizer is the drawn-block one.
+        phone.ocr = reader(Arc::new(Blocks::default()));
+        let mut typed = Step::blank("type", StepKind::Action);
+        typed.action = Some(Action::Text { value: "hello".into() });
+        let mut open = Step::blank("open", StepKind::Action);
+        open.action = Some(Action::OpenApp { package_name: "com.example.app".into(), activity: String::new(), restart: true });
+        let steps = if dry_run { vec![act("tap", "Sign in"), typed, key("back", "BACK"), open] } else { vec![act("tap", "Sign in")] };
+        let macro_tab = tab(flow(steps));
+        let snapshot = Arc::new(Mutex::new(new_snapshot(&macro_tab, device)));
+        let how = StartOptions { dry_run, ..Default::default() };
+        crate::flow::runner::play(macro_tab, device.clone(), how, Some(phone), Arc::default(), snapshot.clone()).await;
+        let done = snapshot.lock().unwrap().clone();
+        done
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dry_run_through_the_agent_sends_no_input() {
+        let screen = draw(&[block("Sign in", 0.6)], 108, 240);
+        let (adb, log) = logging_adb(&png_of(&screen));
+        let (state, device) = state_with_phone(adb).await;
+        let done = play_through_adapters(&state, &device, true).await;
+        assert_eq!((done.status.as_str(), done.dry_run, done.touches), ("done", true, 4), "{:?}", done.message);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(!calls.is_empty() && calls.lines().all(|l| l.ends_with("exec-out screencap -p")), "only screenshots: {calls}");
+
+        // The same harness does see input from a live run.
+        std::fs::write(&log, "").unwrap();
+        let done = play_through_adapters(&state, &device, false).await;
+        assert_eq!(done.status, "done", "{:?}", done.message);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        // (0.5, 0.625) on the 108×240 screenshot, clamped to 0..=size-1 — not on `wm size`.
+        assert!(calls.contains("shell input swipe 54 149 54 149 50"), "{calls}");
+    }
+
+    fn tools(state: &AppState) -> RunTools {
+        crate::macro_automation::run_tools(state)
+    }
+
+    fn registry() -> &'static MacroRuns {
+        Box::leak(Box::new(MacroRuns::default()))
+    }
+
+    #[tokio::test]
+    async fn one_run_per_phone_across_flows_and_macros_and_stop_frees_it() {
+        let state = AppState::new(Role::Controller, "lock-test".into(), "lock-test".into(), 0, None);
+        let phone = state.list_devices().await.into_iter().find(|d| d.status == DeviceStatus::Online).unwrap();
+        let device = RunDevice { id: phone.id.clone(), name: phone.name.clone(), online: true, resolution: Size { width: 1080.0, height: 2400.0 } };
+        let reg = registry();
+        let mut waiting = act("wait", "Never there");
+        waiting.timeout_ms = 60_000;
+        let flow_tab = tab(flow(vec![waiting]));
+        reg.start_device(flow_tab.clone(), device.clone(), None, tools(&state)).unwrap();
+        let mut original = flow_tab.clone();
+        original.flow = None;
+        for again in [flow_tab.clone(), original.clone()] {
+            let refused = reg.start_device(again, device.clone(), None, tools(&state)).unwrap_err();
+            assert!(refused.contains("already running"), "{refused}");
+        }
+        assert!(reg.stop_device(&device.id));
+        let done = tokio::time::timeout(Duration::from_secs(2), reg.wait_devices(std::slice::from_ref(&device.id))).await.expect("stops promptly");
+        assert_eq!(done[0].status, "stopped");
+        assert_eq!(done[0].flow.as_ref().unwrap().reason, Some(FlowReason::Cancelled));
+
+        // A dry run is never turned into a live one.
+        let how = StartOptions { dry_run: true, ..Default::default() };
+        assert_eq!(reg.start_device(original, device.clone(), how, tools(&state)).unwrap_err(), "Only flow macros have a dry run");
+
+        // An invalid flow ends at once, saying why.
+        let mut broken = flow_tab;
+        broken.flow = Some(json!({ "schema": 2, "steps": [] }));
+        reg.start_device(broken, device.clone(), None, tools(&state)).unwrap();
+        let done = reg.wait_devices(std::slice::from_ref(&device.id)).await;
+        assert_eq!((done[0].status.as_str(), done[0].flow.as_ref().unwrap().reason), ("failed", Some(FlowReason::ValidationError)));
+    }
+}

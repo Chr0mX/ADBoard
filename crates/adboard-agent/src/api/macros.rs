@@ -1,6 +1,7 @@
 //! Macro runs, schedules (cron preview), the offline OCR used by text steps, and the named JSON store.
 use super::*;
 use crate::auth_log;
+use crate::macro_runner::StartOptions;
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,6 +19,12 @@ pub(super) struct MacroRunBody {
     device_ids: Vec<String>,
     #[serde(default)]
     only_step_id: Option<String>,
+    /// Flows: start at this step.
+    #[serde(default)]
+    from_step_id: Option<String>,
+    /// Flows: read and match the screen, send nothing to the phone.
+    #[serde(default)]
+    dry_run: bool,
 }
 
 /// GET /api/macro/runs — live runs, last results and the queue, for every browser.
@@ -57,10 +64,15 @@ pub(super) async fn macro_run_start(
         }
     };
     let tab_name = tab.name.clone();
-    match crate::macro_automation::start_tab(&state, tab, body.device_ids, body.only_step_id).await
+    let how = StartOptions { only_step_id: body.only_step_id, from_step_id: body.from_step_id, dry_run: body.dry_run };
+    if let Err(error) = crate::macro_automation::check_start(&tab, &how) {
+        return auth_error(StatusCode::BAD_REQUEST, &error);
+    }
+    let action = if how.dry_run { "macro dry run" } else { "macro run" };
+    match crate::macro_automation::start_tab(&state, tab, body.device_ids, how).await
     {
         Ok(report) => {
-            ctx.audit(auth_log::DEVICE_ACTION, &phones, "macro run", &tab_name);
+            ctx.audit(auth_log::DEVICE_ACTION, &phones, action, &tab_name);
             Json(
             serde_json::json!({ "ok": true, "started": report.started, "skipped": report.skipped }),
         )
@@ -80,6 +92,10 @@ pub(super) struct MacroDeviceBody {
     tab_id: Option<String>,
     #[serde(default)]
     only_step_id: Option<String>,
+    #[serde(default)]
+    from_step_id: Option<String>,
+    #[serde(default)]
+    dry_run: bool,
 }
 
 /// POST /api/macro/devices/{deviceId}/start|stop|pause|resume — one phone's run,
@@ -134,13 +150,11 @@ pub(super) async fn macro_device_action(
                 },
                 (None, None) => None,
             };
-            return match crate::macro_automation::start_device(
-                &state,
-                &device_id,
-                tab,
-                body.only_step_id,
-            )
-            .await
+            let how = StartOptions { only_step_id: body.only_step_id, from_step_id: body.from_step_id, dry_run: body.dry_run };
+            if how.dry_run {
+                ctx.audit(auth_log::DEVICE_ACTION, &device_id, "macro dry run", "");
+            }
+            return match crate::macro_automation::start_device(&state, &device_id, tab, how).await
             {
                 Ok(run) => Json(serde_json::json!({ "ok": true, "run": run })).into_response(),
                 Err(DeviceStartError::UnknownDevice) => {
@@ -148,6 +162,7 @@ pub(super) async fn macro_device_action(
                 }
                 Err(DeviceStartError::Offline(m)) => auth_error(StatusCode::BAD_REQUEST, &m),
                 Err(DeviceStartError::NoMacro(m)) => auth_error(StatusCode::NOT_FOUND, &m),
+                Err(DeviceStartError::Invalid(m)) => auth_error(StatusCode::BAD_REQUEST, &m),
                 Err(DeviceStartError::Busy(m)) => auth_error(StatusCode::CONFLICT, &m),
             };
         }

@@ -266,6 +266,10 @@ async fn full_admin_on_a_phone_may_use_phone_wide_operations_and_nothing_server_
         ("POST", "/api/devices/wireless"),
         ("GET", "/api/store/desk"),
         ("PUT", "/api/store/macros"),
+        ("POST", "/api/macro/snapshot"),
+        ("POST", "/api/macro/preview"),
+        ("POST", "/api/macro/validate"),
+        ("POST", "/api/macro/convert"),
         ("GET", "/api/ios/tools"),
         ("POST", "/api/quiet-cycle/stop"),
     ] {

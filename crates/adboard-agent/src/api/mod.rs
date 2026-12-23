@@ -4,6 +4,7 @@ mod ios;
 mod virtual_display;
 mod wireless;
 mod macros;
+mod flows;
 mod account;
 mod admin;
 mod auth;
@@ -25,6 +26,7 @@ use monitoring::*;
 use ws::*;
 use wireless::*;
 use macros::*;
+use flows::*;
 use ws_close::*;
 use virtual_display::{
     close_virtual_display, create_virtual_display, launch_on_virtual_display, list_virtual_displays,
@@ -295,6 +297,10 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/macro/devices/{device_id}/{action}", post(macro_device_action))
         .route("/api/macro/queue/{action}", post(macro_queue_action))
         .route("/api/macro/cron", get(macro_cron_preview))
+        .route("/api/macro/validate", post(flow_validate))
+        .route("/api/macro/convert", post(flow_convert))
+        .route("/api/macro/snapshot", post(flow_snapshot))
+        .route("/api/macro/preview", post(flow_preview))
         .route(
             "/api/diagnostics/video",
             post(video_problem_report).layer(DefaultBodyLimit::max(32 * 1024)),
@@ -739,3 +745,6 @@ mod users_tests;
 
 #[cfg(test)]
 mod host_check_tests;
+
+#[cfg(test)]
+mod flow_tests;

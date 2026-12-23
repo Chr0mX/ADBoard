@@ -1,6 +1,6 @@
-//! Coordinate math for flows: everything is 0–1 of the screen until just before
-//! dispatch, then integer pixels clamped to `0..=size-1` (the same rounding the
-//! gesture path uses).
+//! Coordinate math: everything is 0–1 of the screen until just before
+//! dispatch, when the gesture path turns it into integer pixels clamped to
+//! `0..=size-1` with `to_pixel`.
 
 use super::schema::{Point, Roi};
 use crate::ocr::Area;
@@ -12,6 +12,7 @@ pub fn to_pixel(v: f64, size: u32) -> u32 {
     ((v * f64::from(last)).round() as u32).min(last)
 }
 
+#[cfg(test)]
 pub fn to_pixels(point: Point, width: u32, height: u32) -> (u32, u32) {
     (to_pixel(point.x, width), to_pixel(point.y, height))
 }

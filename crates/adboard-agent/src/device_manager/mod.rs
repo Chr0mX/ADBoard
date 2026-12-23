@@ -4,6 +4,7 @@ mod commands;
 mod connections;
 mod fanout;
 mod input;
+pub use input::GestureOptions;
 use input::frame_tap;
 mod sessions;
 mod transfers;
