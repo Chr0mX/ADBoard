@@ -264,6 +264,61 @@ async fn five_bad_passwords_through_an_untrusted_proxy_do_not_lock_everyone_out(
 }
 
 #[tokio::test]
+async fn a_token_in_the_query_string_works_on_websocket_paths_only() {
+    let rig = rig(ProxyConfig::default());
+    let host = ("host", "192.168.1.5:3848");
+    let in_url = format!("/api/devices?token={}", rig.token);
+    let refused = rig.send(request("GET", &in_url, "192.168.1.77", &[host], None)).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "REST routes want the header");
+    let header = rig.send(request("GET", "/api/devices", "192.168.1.77", &[host, ("x-adboard-token", rig.token.as_str())], None)).await;
+    assert_eq!(header.status(), StatusCode::OK);
+    // A WebSocket path still reads it (the upgrade itself then fails: this is not a real socket).
+    let ws = rig.send(request("GET", &format!("/ws?token={}", rig.token), "192.168.1.77", &[host], None)).await;
+    assert_ne!(ws.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_websocket_from_another_site_is_refused_before_anything_else() {
+    let rig = rig(ProxyConfig::default());
+    let token = ("x-adboard-token", rig.token.as_str());
+    let host = ("host", "192.168.1.5:3848");
+    let foreign = rig.send(request("GET", "/ws", "192.168.1.77", &[host, token, ("origin", "https://evil.example")], None)).await;
+    assert_eq!(foreign.status(), StatusCode::FORBIDDEN);
+    let own = rig.send(request("GET", "/ws", "192.168.1.77", &[host, token, ("origin", "http://192.168.1.5:3848")], None)).await;
+    assert_ne!(own.status(), StatusCode::FORBIDDEN, "the page's own origin gets as far as the upgrade");
+    // A script or agent sends no Origin at all.
+    let script = rig.send(request("GET", "/ws", "192.168.1.77", &[host, token], None)).await;
+    assert_ne!(script.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn media_links_do_not_work_for_a_page_on_another_site() {
+    let rig = rig(https_proxy());
+    let (cookie, _) = signed_in_cookie(&rig).await;
+    let uri = "/api/apps/icon?serial=nope&package=com.example.app";
+    let mut cross = with_cookie_headers(&PROXIED, &cookie);
+    cross.push(("sec-fetch-site", "cross-site"));
+    assert_eq!(rig.send(request("GET", uri, "127.0.0.1", &cross, None)).await.status(), StatusCode::UNAUTHORIZED);
+    let mut same = with_cookie_headers(&PROXIED, &cookie);
+    same.push(("sec-fetch-site", "same-origin"));
+    assert_ne!(rig.send(request("GET", uri, "127.0.0.1", &same, None)).await.status(), StatusCode::UNAUTHORIZED, "the page's own request still works");
+}
+
+#[tokio::test]
+async fn reading_the_screen_text_is_limited_per_person_and_phone() {
+    let rig = rig(ProxyConfig::default());
+    let headers = [("host", "192.168.1.5:3848"), ("x-adboard-token", rig.token.as_str())];
+    let mut limited = 0;
+    for _ in 0..16 {
+        let response = rig.send(request("POST", "/api/ocr/read", "192.168.1.77", &headers, Some(r#"{"deviceId":"nope"}"#))).await;
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            limited += 1;
+        }
+    }
+    assert!(limited >= 3, "{limited} of 16 reads were refused");
+}
+
+#[tokio::test]
 async fn the_redirect_follows_the_trusted_base_path_only() {
     let trusted = rig(ProxyConfig { trust: Trust::parse("loopback"), bypass_localhost: false, ..ProxyConfig::default() });
     let proxied = [("host", "adboard.example.com"), ("x-forwarded-for", "203.0.113.5"), ("x-forwarded-prefix", "/adboard")];

@@ -71,7 +71,7 @@ Start ADBoard once with `ADBOARD_PASSWORD` set to a new password and `ADBOARD_RE
 The message under **Add virtual display** says why:
 
 - **"Android API … is too old"**: virtual displays need Android 13 or newer.
-- **"scrcpy-server … is too old"**: they need scrcpy 3.0 or newer. Run `fetch-deps` again (set `SCRCPY_VERSION` to pin a version) and restart ADBoard.
+- **"scrcpy-server … is too old"**: they need scrcpy 3.0 or newer. Run `fetch-deps` again and restart ADBoard. It installs the version pinned in `scripts/deps.versions` (checked against `scripts/deps.sha256`); set `SCRCPY_VERSION` to try another one, with `FETCH_ALLOW_UNVERIFIED=1` if its checksum is not listed.
 - **"already has 1 virtual display(s)"**: the phone is at its limit. Close one, or raise **Displays per phone** in [Settings](settings.md#virtual-displays).
 - **"not a phone on this computer"**: a phone plugged into another computer has to get its display from that computer's ADBoard.
 - **"is not online"**: the phone must show as online first.

@@ -164,7 +164,7 @@ export function ModalFrame({
   // On the document body, not inside the page: the page and the mobile navigation sit in their own stacking layers.
   if (typeof document === "undefined") return null;
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-labelledby={titleId} data-access-dialog className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4">
+    <div role="dialog" aria-modal="true" aria-labelledby={titleId} data-access-dialog className="fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/60 p-3 sm:p-4">
       <section
         ref={frame}
         tabIndex={-1}

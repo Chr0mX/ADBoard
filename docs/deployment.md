@@ -29,6 +29,8 @@ make fetch-deps FETCH_FORCE=1           # re-download
 
 The agent auto-discovers vendored binaries (env `ADB_PATH` / `SCRCPY_PATH` / `SCRCPY_SERVER_PATH` still win).
 
+**Pinned and checked.** The versions come from `scripts/deps.versions` (scrcpy and Android platform-tools), and every download is compared with the SHA-256 recorded in `scripts/deps.sha256` before it is unpacked; a mismatch deletes the file and stops the script. To move to a newer release, download its files, check them, add their sums to `deps.sha256` and change the version in `deps.versions`. `SCRCPY_VERSION=x.y.z` tries another version (it needs a recorded sum, or `FETCH_ALLOW_UNVERIFIED=1`, which prints the sum so you can record it); `SCRCPY_VERSION=latest` asks GitHub for the newest release.
+
 ## Windows host pack (`dist/windows/`)
 
 Zip-ready folder (no MSI / signed installer). Same binary as Linux; renamed to `ADBoard.exe`.

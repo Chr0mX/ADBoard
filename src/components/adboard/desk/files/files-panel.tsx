@@ -234,7 +234,7 @@ export function FilesPanel() {
           `${file.name} → PC ${paths.pc || "files"}`,
           async (ctl) => {
             const blob = await devicesClient.pullFromDevice(phone.id, file.path, { signal: ctl.signal, onProgress: ctl.leg(0, 2) });
-            await devicesClient.uploadHostFile(new File([blob], file.name), paths.pc || "Downloads", { signal: ctl.signal, onProgress: ctl.leg(1, 2) });
+            await devicesClient.uploadHostFile(new File([blob], file.name), paths.pc || "Downloads", { signal: ctl.signal, onProgress: ctl.leg(1, 2), conflict });
             return "Saved on this computer";
           },
           "pc",
@@ -242,7 +242,7 @@ export function FilesPanel() {
         );
       }
     },
-    [phone, paths.pc, track],
+    [phone, paths.pc, conflict, track],
   );
 
   const upload = (side: Side, files: FileList | null) => {
@@ -251,7 +251,7 @@ export function FilesPanel() {
       if (side === "pc") {
         void track(
           `Upload ${file.name}`,
-          async (ctl) => void (await devicesClient.uploadHostFile(file, paths.pc || "Downloads", { signal: ctl.signal, onProgress: ctl.leg(0, 1) })),
+          async (ctl) => void (await devicesClient.uploadHostFile(file, paths.pc || "Downloads", { signal: ctl.signal, onProgress: ctl.leg(0, 1), conflict })),
           "pc",
           { dir: "to-pc", legs: 1, sizeBytes: file.size },
         );
@@ -631,7 +631,7 @@ function RowMenu({ menu, phoneOnline, onClose, onPick }: { menu: { side: Side; i
   }, [onClose]);
   const left = Math.max(8, Math.min(menu.x - 180, (typeof window === "undefined" ? 800 : window.innerWidth) - 196));
   return (
-    <div className="fixed inset-0 z-[200]" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-[var(--z-menu)]" onClick={onClose} role="presentation">
       <div
         role="menu"
         aria-label={`Actions for ${item.name}`}
@@ -657,7 +657,7 @@ function TextDialog({ dialog, onClose, onSubmit, onConfirmDelete }: { dialog: No
   const valid = value.trim().length > 0 && !/[\\/\0]/.test(value);
   const title = dialog.kind === "rename" ? "Rename" : dialog.kind === "folder" ? "New folder" : `Delete ${dialog.items.length === 1 ? dialog.items[0].name : `${dialog.items.length} items`}?`;
   return (
-    <div className="fixed inset-0 z-[200] grid place-items-end bg-black/40 p-2 lg:place-items-center" onClick={onClose} role="presentation">
+    <div className="fixed inset-0 z-[var(--z-menu)] grid place-items-end bg-black/40 p-2 lg:place-items-center" onClick={onClose} role="presentation">
       <form
         ref={formRef}
         role="dialog"

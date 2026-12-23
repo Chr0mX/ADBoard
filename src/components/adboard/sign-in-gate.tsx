@@ -73,6 +73,8 @@ interface ReadyState {
   mustChangePassword: boolean;
   canSetPassword: boolean;
   viaBypass: boolean;
+  /** The agent says this browser is no longer signed in. The app stays on screen so nothing in it is lost; a notice offers sign-in. */
+  signedOut?: boolean;
 }
 
 type GateState = { kind: "checking" } | ReadyState | { kind: "redirecting" } | { kind: "blocked" } | { kind: "local-setup" };
@@ -135,14 +137,20 @@ export function SignInGate({ children }: { children: ReactNode }) {
           else if (session.proxyBlocked) setState({ kind: "blocked" });
           else if (!session.authRequired && session.localSetupRequired) setState({ kind: "local-setup" });
           else if (session.authRequired && !session.authenticated) {
-            setState({ kind: "redirecting" });
-            window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
+            if (first) {
+              setState({ kind: "redirecting" });
+              window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`));
+            } else {
+              // Signed out while the app was open (the account was disabled, the agent restarted, the session ended):
+              // keep what is on screen and say so, instead of throwing the page away mid-task.
+              setState((current) => (current.kind === "ready" ? { ...current, signedOut: true } : current));
+            }
           } else {
             const next = readyFrom(session);
             // Code outside React (the shared-store sync, the event poll) asks this; set it before the app mounts.
             setGlobalAdminSession(next.isGlobalAdmin);
             // Only replace the state when something the page shows has changed (a re-check must not re-render the app).
-            setState((current) => (current.kind === "ready" && sameReady(current, next) ? current : next));
+            setState((current) => (current.kind === "ready" && !current.signedOut && sameReady(current, next) ? current : next));
           }
         })
         .catch(() => {
@@ -210,6 +218,7 @@ export function SignInGate({ children }: { children: ReactNode }) {
   return (
     <SessionContext.Provider value={info}>
       {children}
+      {state.signedOut && <SignedOutNotice />}
       {accountOpen && (
         <AccountDialog
           hasAccount={state.authRequired}
@@ -223,6 +232,38 @@ export function SignInGate({ children }: { children: ReactNode }) {
         />
       )}
     </SessionContext.Provider>
+  );
+}
+
+/** Over the running app when its sign-in has ended. The app underneath is left alone. */
+function SignedOutNotice() {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref);
+  return (
+    <div className="fixed inset-0 z-[var(--z-notice)] grid place-items-center bg-black/60 p-4" data-signed-out>
+      <div
+        ref={ref}
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="adboard-signed-out-title"
+        className="flex w-full max-w-sm flex-col gap-3 rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-5 shadow-lg"
+      >
+        <h2 id="adboard-signed-out-title" className="t-heading text-[var(--pc-ink)]">
+          You were signed out
+        </h2>
+        <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
+          The sign-in for this browser has ended (ADBoard restarted, the session timed out, or an admin ended it).
+          What is on the page is still here; macros that were running keep going on the ADBoard computer.
+        </p>
+        <button
+          type="button"
+          className="pc-toggle pc-toggle-md px-4"
+          onClick={() => window.location.replace(loginUrl(`${window.location.pathname}${window.location.search}`))}
+        >
+          Sign in again
+        </button>
+      </div>
+    </div>
   );
 }
 

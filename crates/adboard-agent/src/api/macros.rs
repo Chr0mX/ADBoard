@@ -212,9 +212,16 @@ pub(super) struct OcrReadBody {
 /// of the screen (and the query's matches when one is given).
 pub(super) async fn ocr_read(
     State(state): State<AppState>,
+    ctx: Ctx,
     Json(body): Json<OcrReadBody>,
 ) -> Response {
     use crate::ocr::ReadErrorKind;
+    // Each read takes a screenshot of the phone and a turn of the one OCR engine; a page asking in a loop must not
+    // starve macros or the stream. The macro runner reads in process and is not limited here.
+    let limit = ctx.auth.limiter.burst(&format!("ocr:{}:{}", ctx.owner_key(), body.device_id), 12, std::time::Duration::from_secs(10));
+    if let Some(wait) = limit.retry_after_secs() {
+        return super::auth::too_many(wait);
+    }
     let mut screen = match crate::ocr::read_screen(&state, &body.device_id, body.area).await {
         Ok(screen) => screen,
         Err(error) => {

@@ -40,7 +40,10 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `ADBOARD_TOKEN` | unset | API token clients must send (`x-adboard-token`). Set it when the bind is not loopback |
+| `ADBOARD_TOKEN` | unset | The shared token that remote agents and scripts send (`x-adboard-token`); it is full control, so keep it secret and use it with a password. It does not protect an install that has no account (that is what the "only this computer" rule does) |
+| `ADBOARD_ALLOW_OPEN_LAN` | unset | `1` lets other computers on the network fetch a token and set the first password while no account exists (the old behaviour) |
+| `ADBOARD_ALLOW_PLAINTEXT_MESH` | unset | `1` lets the agent token cross a non-private network over `ws://` / `http://` |
+| `ADBOARD_SESSION_IDLE_HOURS` | `168` | A sign-in nobody uses for this long ends |
 | `ADBOARD_PASSWORD` / `ADBOARD_USERNAME` | unset / `admin` | First account; see [Remote access](remote-access.md) |
 | `ADBOARD_RESET_PASSWORD` | unset | `1` with `ADBOARD_PASSWORD` replaces a forgotten password |
 | `ADBOARD_AUTH_FILE` | `config\auth.json` in the data folder | Where the accounts are stored. `auth.users.json`, `auth.access.json` and `auth.passkeys.json` sit next to it and move with it |

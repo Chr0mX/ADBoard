@@ -394,8 +394,13 @@ fn read_entry(zip: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Result<Ve
     if file.size() > 64 * 1024 * 1024 {
         return Err(format!("{name} is too large"));
     }
-    let mut bytes = Vec::with_capacity(file.size() as usize);
-    file.read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    // The size in the zip header is whatever the file says; read at most the limit however much it really holds.
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut bytes = Vec::with_capacity((file.size() as usize).min(1 << 20));
+    file.by_ref().take(LIMIT + 1).read_to_end(&mut bytes).map_err(|e| format!("{name}: {e}"))?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(format!("{name} is too large"));
+    }
     Ok(bytes)
 }
 

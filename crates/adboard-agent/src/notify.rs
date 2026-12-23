@@ -306,11 +306,23 @@ fn save(settings: &Settings) -> Result<(), String> {
     }
     let tmp = path.with_extension("json.tmp");
     let body = serde_json::to_vec_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, body).map_err(|e| format!("cannot save the notification settings: {e}"))?;
+    {
+        use std::io::Write;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        // Holds the webhook token: created readable by this user only, not tightened afterwards.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp).map_err(|e| format!("cannot save the notification settings: {e}"))?;
+        file.write_all(&body).map_err(|e| format!("cannot save the notification settings: {e}"))?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        // Holds the webhook token: readable by this user only.
+        // A leftover temporary file from before keeps its old mode when reopened.
         let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
     }
     std::fs::rename(&tmp, path).map_err(|e| format!("cannot save the notification settings: {e}"))

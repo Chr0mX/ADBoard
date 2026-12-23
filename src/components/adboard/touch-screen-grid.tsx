@@ -292,7 +292,7 @@ export function TouchScreenGrid({
           aria-label="Show grid controls"
           title="Show grid controls"
           onClick={() => setStoredBar("shown")}
-          className="group absolute right-0 top-0 z-20 inline-flex size-8 min-h-8 items-center justify-center gap-1.5 overflow-hidden rounded-full border border-[var(--pc-line)] bg-[var(--pc-panel)]/90 text-xs text-[var(--pc-ink)] opacity-70 shadow-lg backdrop-blur transition-[width,opacity] hover:w-auto hover:px-3 hover:opacity-100 hover:bg-[var(--pc-accent-soft)] focus-visible:w-auto focus-visible:px-3 focus-visible:opacity-100"
+          className="group absolute right-0 top-0 z-20 inline-flex size-8 min-h-8 pointer-coarse:size-11 pointer-coarse:min-h-11 items-center justify-center gap-1.5 overflow-hidden rounded-full border border-[var(--pc-line)] bg-[var(--pc-panel)]/90 text-xs text-[var(--pc-ink)] opacity-70 shadow-lg backdrop-blur transition-[width,opacity] hover:w-auto hover:px-3 hover:opacity-100 hover:bg-[var(--pc-accent-soft)] focus-visible:w-auto focus-visible:px-3 focus-visible:opacity-100"
         >
           <SlidersHorizontal className="size-3.5 shrink-0" />
           <span className="hidden whitespace-nowrap group-hover:inline group-focus-visible:inline">Controls</span>
@@ -761,7 +761,7 @@ const TouchScreenTile = memo(function TouchScreenTile({
               mouseOn && !offline ? "cursor-crosshair" : "cursor-default",
             )}
             onPointerDown={(event) => {
-              if (offline || !mouseOn) return;
+              if (offline || !mouseOn || (dragRef.current && dragRef.current.id !== event.pointerId)) return;
               event.currentTarget.focus({ preventScroll: true });
               event.currentTarget.setPointerCapture(event.pointerId);
               const tool: PointerTool = cursorMode || event.pointerType !== "touch" ? "mouse" : "finger";
@@ -908,7 +908,7 @@ const TouchScreenTile = memo(function TouchScreenTile({
         )}
         style={{ aspectRatio: `${width} / ${height}` }}
         onPointerDown={(event) => {
-          if (offline || !mouseOn) return;
+          if (offline || !mouseOn || (dragRef.current && dragRef.current.id !== event.pointerId)) return;
           event.currentTarget.focus({ preventScroll: true });
           event.currentTarget.setPointerCapture(event.pointerId);
           const tool: PointerTool = cursorMode || event.pointerType !== "touch" ? "mouse" : "finger";

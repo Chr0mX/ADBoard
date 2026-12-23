@@ -52,6 +52,11 @@ pub(super) fn token_from_request(headers: &HeaderMap, uri: &axum::http::Uri) -> 
     {
         return Some(value.to_string());
     }
+    // The page never sends it (WebSockets carry the token as a subprotocol, requests as a header). It is accepted on
+    // the WebSocket paths only, for a client that can set neither, and never on a URL a proxy would log with the page.
+    if !uri.path().starts_with("/ws") {
+        return None;
+    }
     uri.query().and_then(|q| {
         q.split('&').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
@@ -276,6 +281,15 @@ pub(super) async fn require_api_token(
         }
         return Ok(next.run(request).await);
     }
+    // A page on another site can open a WebSocket to this address from the browser; it cannot know a token, but a socket
+    // from a foreign origin is refused up front anyway. (Agents and scripts send no Origin header.)
+    if (path == "/ws" || path.starts_with("/ws/")) && path != "/ws/agent" {
+        if let Some(ra) = ra.as_ref() {
+            if request.headers().contains_key(header::ORIGIN) && !same_origin_ok(&auth, ra, request.headers()) {
+                return Err(auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard."));
+            }
+        }
+    }
     let provided = token_from_request(request.headers(), request.uri());
     let principal = match provided {
         Some(token) if tokens_match(&token, state.api_token()) => Some(Principal::Server),
@@ -285,7 +299,14 @@ pub(super) async fn require_api_token(
     // Plain <video>/<img>/download links cannot carry the token header: a signed-in browser's cookie is enough
     // for these read-only media routes. Everything else still needs the token.
     .or_else(|| {
-        if is_media_get(request.method(), &path) {
+        // A page on another site (or another origin on the same domain) must not borrow the cookie or the local visit
+        // to load these: browsers say who asked in Sec-Fetch-Site; a request that never says is not from a browser page.
+        let from_here = request
+            .headers()
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .is_none_or(|site| matches!(site, "same-origin" | "none"));
+        if from_here && is_media_get(request.method(), &path) {
             ra.as_ref().and_then(|ra| ra.principal.clone())
         } else {
             None

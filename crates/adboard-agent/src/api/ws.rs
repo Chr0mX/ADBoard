@@ -3,6 +3,11 @@ use super::*;
 use super::live::{event_frame, snapshot_frames, watched, Live};
 use crate::access::Level;
 
+/// Largest message a browser may send on a socket (commands, a logcat filter, a keyframe request).
+const CLIENT_FRAME_LIMIT: usize = 256 * 1024;
+/// Largest message an agent may send (its phone list and stream sessions).
+const AGENT_FRAME_LIMIT: usize = 8 * 1024 * 1024;
+
 /// The browser's token, from the same places the gate reads it (it is held to re-check the user while the socket lives).
 fn live_for(ctx: &Ctx, headers: &HeaderMap, uri: &axum::http::Uri) -> Live {
     Live::new(ctx, token_from_request(headers, uri))
@@ -17,6 +22,9 @@ pub(super) async fn ws_upgrade(
 ) -> impl IntoResponse {
     let live = live_for(&ctx, &headers, &uri);
     ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
+        // Browsers send small JSON commands here; nothing legitimate needs more.
+        .max_message_size(CLIENT_FRAME_LIMIT)
+        .max_frame_size(CLIENT_FRAME_LIMIT)
         .on_upgrade(move |socket| handle_socket(socket, state, live))
 }
 
@@ -33,6 +41,8 @@ pub(super) async fn ws_agent_upgrade(
         // Still upgrade so the peer gets a clean close rather than HTTP 404 mid-handshake.
         return ws
             .protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
+            .max_message_size(AGENT_FRAME_LIMIT)
+            .max_frame_size(AGENT_FRAME_LIMIT)
             .on_upgrade(|mut socket| async move {
                 let _ = socket
                     .send(Message::Text(
@@ -44,6 +54,8 @@ pub(super) async fn ws_agent_upgrade(
             .into_response();
     }
     ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL])
+        .max_message_size(AGENT_FRAME_LIMIT)
+        .max_frame_size(AGENT_FRAME_LIMIT)
         .on_upgrade(move |socket| handle_agent_socket(socket, state))
         .into_response()
 }
@@ -57,7 +69,7 @@ pub(super) async fn ws_video_upgrade(
     uri: axum::http::Uri,
 ) -> impl IntoResponse {
     let live = live_for(&ctx, &headers, &uri);
-    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(move |socket| {
+    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).max_message_size(CLIENT_FRAME_LIMIT).max_frame_size(CLIENT_FRAME_LIMIT).on_upgrade(move |socket| {
         let (watch_state, key) = (state.clone(), serial.clone());
         watched(live, watch_state, key, Level::View, handle_video_socket(socket, state, serial))
     })
@@ -72,7 +84,7 @@ pub(super) async fn ws_audio_upgrade(
     uri: axum::http::Uri,
 ) -> impl IntoResponse {
     let live = live_for(&ctx, &headers, &uri);
-    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(move |socket| {
+    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).max_message_size(CLIENT_FRAME_LIMIT).max_frame_size(CLIENT_FRAME_LIMIT).on_upgrade(move |socket| {
         let (watch_state, key) = (state.clone(), serial.clone());
         watched(live, watch_state, key, Level::View, handle_audio_socket(socket, state, serial))
     })
@@ -87,7 +99,7 @@ pub(super) async fn ws_logcat_upgrade(
     uri: axum::http::Uri,
 ) -> impl IntoResponse {
     let live = live_for(&ctx, &headers, &uri);
-    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).on_upgrade(move |socket| {
+    ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).max_message_size(CLIENT_FRAME_LIMIT).max_frame_size(CLIENT_FRAME_LIMIT).on_upgrade(move |socket| {
         let (watch_state, key) = (state.clone(), serial.clone());
         watched(live, watch_state, key, Level::Admin, handle_logcat_socket(socket, state, serial))
     })

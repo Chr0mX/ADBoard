@@ -61,7 +61,7 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   },
   {
     id: "nord", name: "Nord", mode: "dark",
-    palette: { paper: "#2e3440", panel: "#3b4252", popover: "#3b4252", secondary: "#434c5e", ink: "#eceff4", muted: "#b9c2d2", accent: "#88c0d0", accentFill: "#4d6c95", onAccent: "#eceff4", signal: "#a3be8c", warn: "#d08770", danger: "#bf616a", frame: "#242933" },
+    palette: { paper: "#2e3440", panel: "#3b4252", popover: "#3b4252", secondary: "#434c5e", ink: "#eceff4", muted: "#b9c2d2", accent: "#88c0d0", accentFill: "#4d6c95", onAccent: "#eceff4", signal: "#a3be8c", warn: "#dba493", danger: "#bf616a", frame: "#242933" },
   },
   {
     id: "tokyo-night", name: "Tokyo Night", mode: "dark",
@@ -73,7 +73,7 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   },
   {
     id: "solarized-dark", name: "Solarized Dark", mode: "dark",
-    palette: { paper: "#002b36", panel: "#073642", popover: "#073642", secondary: "#0f4755", ink: "#eee8d5", muted: "#a4b1b1", accent: "#3ab5ab", accentFill: "#2aa198", onAccent: "#002b36", signal: "#9bb300", warn: "#e0612b", danger: "#ff5c58", frame: "#00212b" },
+    palette: { paper: "#002b36", panel: "#073642", popover: "#073642", secondary: "#0f4755", ink: "#eee8d5", muted: "#a4b1b1", accent: "#3ab5ab", accentFill: "#2aa198", onAccent: "#002b36", signal: "#9bb300", warn: "#e67f53", danger: "#ff5c58", frame: "#00212b" },
   },
   {
     id: "one-dark", name: "One Dark", mode: "dark",
@@ -90,23 +90,23 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   // ---- Light ----
   {
     id: "adboard-light", name: "ADBoard Light", mode: "light",
-    palette: { paper: "#f2f6f8", panel: "#ffffff", popover: "#ffffff", secondary: "#e4ebef", ink: "#16212a", muted: "#55697a", accent: "#0b756e", accentFill: "#0e7a73", onAccent: "#ffffff", signal: "#14864f", warn: "#b4500f", danger: "#c92a2a", frame: "#0f151b" },
+    palette: { paper: "#f2f6f8", panel: "#ffffff", popover: "#ffffff", secondary: "#e4ebef", ink: "#16212a", muted: "#55697a", accent: "#0b756e", accentFill: "#0e7a73", onAccent: "#ffffff", signal: "#137d4a", warn: "#b4500f", danger: "#c92a2a", frame: "#0f151b" },
   },
   {
     id: "catppuccin-latte", name: "Catppuccin Latte", mode: "light",
-    palette: { paper: "#e6e9ef", panel: "#eff1f5", popover: "#f5f6f9", secondary: "#ccd0da", ink: "#40435c", muted: "#4f5269", accent: "#8839ef", accentFill: "#8839ef", onAccent: "#eff1f5", signal: "#2f7d1f", warn: "#b84608", danger: "#d20f39", frame: "#11111b" },
+    palette: { paper: "#e6e9ef", panel: "#eff1f5", popover: "#f5f6f9", secondary: "#ccd0da", ink: "#40435c", muted: "#4f5269", accent: "#8839ef", accentFill: "#8839ef", onAccent: "#eff1f5", signal: "#2c751d", warn: "#b34408", danger: "#d20f39", frame: "#11111b" },
   },
   {
     id: "nord-light", name: "Nord Light", mode: "light",
-    palette: { paper: "#e5e9f0", panel: "#f2f4f8", popover: "#f8f9fb", secondary: "#d8dee9", ink: "#2e3440", muted: "#4c566a", accent: "#44688f", accentFill: "#4c6f98", onAccent: "#ffffff", signal: "#4e7a38", warn: "#a85a35", danger: "#a8434d", frame: "#242933" },
+    palette: { paper: "#e5e9f0", panel: "#f2f4f8", popover: "#f8f9fb", secondary: "#d8dee9", ink: "#2e3440", muted: "#4c566a", accent: "#44688f", accentFill: "#4c6f98", onAccent: "#ffffff", signal: "#477033", warn: "#9c5431", danger: "#a8434d", frame: "#242933" },
   },
   {
     id: "solarized-light", name: "Solarized Light", mode: "light",
-    palette: { paper: "#eee8d5", panel: "#fdf6e3", popover: "#fdf6e3", secondary: "#e3dcc6", ink: "#073642", muted: "#4d636a", accent: "#1c6f9e", accentFill: "#1b72a2", onAccent: "#fdf6e3", signal: "#667600", warn: "#b5470f", danger: "#c42b28", frame: "#002b36" },
+    palette: { paper: "#eee8d5", panel: "#fdf6e3", popover: "#fdf6e3", secondary: "#e3dcc6", ink: "#073642", muted: "#4d636a", accent: "#1c6f9e", accentFill: "#1b72a2", onAccent: "#fdf6e3", signal: "#5d6c00", warn: "#b0450f", danger: "#c42b28", frame: "#002b36" },
   },
   {
     id: "gruvbox-light", name: "Gruvbox Light", mode: "light",
-    palette: { paper: "#f2e5bc", panel: "#fbf1c7", popover: "#fbf1c7", secondary: "#ebdbb2", ink: "#3c3836", muted: "#665c54", accent: "#3b7352", accentFill: "#3a7250", onAccent: "#fbf1c7", signal: "#6d6a0c", warn: "#af3a03", danger: "#9d0006", frame: "#282828" },
+    palette: { paper: "#f2e5bc", panel: "#fbf1c7", popover: "#fbf1c7", secondary: "#ebdbb2", ink: "#3c3836", muted: "#665c54", accent: "#3b7352", accentFill: "#3a7250", onAccent: "#fbf1c7", signal: "#68660b", warn: "#af3a03", danger: "#9d0006", frame: "#282828" },
   },
   {
     id: "github-light", name: "GitHub Light", mode: "light",
@@ -114,7 +114,7 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   },
   {
     id: "rose-pine-dawn", name: "Rosé Pine Dawn", mode: "light",
-    palette: { paper: "#faf4ed", panel: "#fffaf3", popover: "#fffaf3", secondary: "#f2e9e1", ink: "#4a4569", muted: "#625e7c", accent: "#76598f", accentFill: "#7a5f94", onAccent: "#fffaf3", signal: "#2f6e78", warn: "#b6701a", danger: "#b4637a", frame: "#26233a" },
+    palette: { paper: "#faf4ed", panel: "#fffaf3", popover: "#fffaf3", secondary: "#f2e9e1", ink: "#4a4569", muted: "#625e7c", accent: "#76598f", accentFill: "#7a5f94", onAccent: "#fffaf3", signal: "#2f6e78", warn: "#9b6016", danger: "#b4637a", frame: "#26233a" },
   },
   // ---- Sky (sky_hours, "one day, ten skies"): one theme per sky, in the order of the day ----
   {
@@ -127,23 +127,23 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
   },
   {
     id: "sky-0647", name: "First Light", mode: "light",
-    palette: { paper: "#ffebd0", panel: "#fff9ec", popover: "#fff9ec", secondary: "#f7dcc1", ink: "#161f3f", muted: "#4f5a78", accent: "#4c5f9d", accentFill: "#4c5f9d", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#060b35" },
+    palette: { paper: "#ffebd0", panel: "#fff9ec", popover: "#fff9ec", secondary: "#f7dcc1", ink: "#161f3f", muted: "#4f5a78", accent: "#4c5f9d", accentFill: "#4c5f9d", onAccent: "#ffffff", signal: "#167746", warn: "#ad4e0f", danger: "#c42b2b", frame: "#060b35" },
   },
   {
     id: "sky-0830", name: "Morning Haze", mode: "light",
-    palette: { paper: "#f4efe8", panel: "#fefbf7", popover: "#fefbf7", secondary: "#e5e1d9", ink: "#0f2335", muted: "#4b5d6f", accent: "#41678b", accentFill: "#41678b", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#001229" },
+    palette: { paper: "#f4efe8", panel: "#fefbf7", popover: "#fefbf7", secondary: "#e5e1d9", ink: "#0f2335", muted: "#4b5d6f", accent: "#41678b", accentFill: "#41678b", onAccent: "#ffffff", signal: "#167746", warn: "#ad4e0f", danger: "#c42b2b", frame: "#001229" },
   },
   {
     id: "sky-1204", name: "High Noon", mode: "light",
-    palette: { paper: "#ebf1f6", panel: "#f9fcff", popover: "#f9fcff", secondary: "#dce2e8", ink: "#00214b", muted: "#3b5d84", accent: "#0264b5", accentFill: "#0264b5", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#000744" },
+    palette: { paper: "#ebf1f6", panel: "#f9fcff", popover: "#f9fcff", secondary: "#dce2e8", ink: "#00214b", muted: "#3b5d84", accent: "#0264b5", accentFill: "#0264b5", onAccent: "#ffffff", signal: "#167746", warn: "#ad4e0f", danger: "#c42b2b", frame: "#000744" },
   },
   {
     id: "sky-1540", name: "Afternoon Gold", mode: "light",
-    palette: { paper: "#ffebc8", panel: "#fff9e8", popover: "#fff9e8", secondary: "#fadcb9", ink: "#08233c", muted: "#465d75", accent: "#346698", accentFill: "#346698", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#001131" },
+    palette: { paper: "#ffebc8", panel: "#fff9e8", popover: "#fff9e8", secondary: "#fadcb9", ink: "#08233c", muted: "#465d75", accent: "#346698", accentFill: "#346698", onAccent: "#ffffff", signal: "#167746", warn: "#ad4e0f", danger: "#c42b2b", frame: "#001131" },
   },
   {
     id: "sky-1755", name: "Golden Hour", mode: "light",
-    palette: { paper: "#ffedaf", panel: "#fffadc", popover: "#fffadc", secondary: "#fbdea0", ink: "#331c00", muted: "#6d5828", accent: "#af2e18", accentFill: "#af2e18", onAccent: "#ffffff", signal: "#18804b", warn: "#b2500f", danger: "#c42b2b", frame: "#260600" },
+    palette: { paper: "#ffedaf", panel: "#fffadc", popover: "#fffadc", secondary: "#fbdea0", ink: "#331c00", muted: "#6d5828", accent: "#af2e18", accentFill: "#af2e18", onAccent: "#ffffff", signal: "#167746", warn: "#ad4e0f", danger: "#c42b2b", frame: "#260600" },
   },
   {
     id: "sky-1822", name: "Sunset Fire", mode: "dark",

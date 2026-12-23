@@ -32,6 +32,8 @@ use crate::users::{NewUser, Role, Status};
 pub const SESSION_COOKIE: &str = "adboard_session";
 pub const DEFAULT_USERNAME: &str = "admin";
 const DEFAULT_SESSION_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// A session nobody uses for this long ends (`ADBOARD_SESSION_IDLE_HOURS`); the 30 days above are the most it can last.
+const DEFAULT_SESSION_IDLE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 const MAX_SESSIONS: usize = 1024;
 const MAX_TOKENS: usize = 4096;
 
@@ -49,6 +51,8 @@ pub struct SessionView {
 
 struct SessionRec {
     expires: Instant,
+    /// Ends the session when it has not been used for the idle time; every use pushes it forward.
+    idle_until: Instant,
     csrf: String,
     method: &'static str,
     user_id: String,
@@ -85,6 +89,7 @@ pub struct WebAuth {
     /// Keyed by the SHA-256 of the API token handed to a browser.
     tokens: Mutex<HashMap<String, TokenRec>>,
     session_ttl: Duration,
+    session_idle: Duration,
     /// Bounds concurrent password checks: each one costs ~19 MiB and tens of milliseconds.
     login_slots: tokio::sync::Semaphore,
     /// Swapped whole when settings are saved; read per request through `proxy()`.
@@ -121,6 +126,7 @@ impl WebAuth {
             sessions: Mutex::new(HashMap::new()),
             tokens: Mutex::new(HashMap::new()),
             session_ttl: DEFAULT_SESSION_TTL,
+            session_idle: DEFAULT_SESSION_IDLE,
             login_slots: tokio::sync::Semaphore::new(LOGIN_SLOTS),
             proxy: RwLock::new(Arc::new(ProxyConfig::default())),
             env_settings: EnvSettings::default(),
@@ -277,6 +283,9 @@ impl WebAuth {
         if let Some(hours) = ttl_hours {
             auth.session_ttl = Duration::from_secs(hours * 3600);
         }
+        if let Some(hours) = crate::env::var("SESSION_IDLE_HOURS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|h| (1..=24 * 365).contains(h)) {
+            auth.session_idle = Duration::from_secs(hours * 3600);
+        }
         if auth.password_required() {
             tracing::info!("ADBoard accounts configured — the browser UI requires sign-in");
         } else if open_lan {
@@ -411,13 +420,16 @@ impl WebAuth {
         let csrf = users::random_hex(16);
         let now = Instant::now();
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        sessions.retain(|_, rec| rec.expires > now);
+        sessions.retain(|_, rec| rec.expires > now && rec.idle_until > now);
         if sessions.len() >= MAX_SESSIONS {
             if let Some(oldest) = sessions.iter().min_by_key(|(_, rec)| rec.expires).map(|(key, _)| key.clone()) {
                 sessions.remove(&oldest);
             }
         }
-        sessions.insert(session_key(&id), SessionRec { expires: now + self.session_ttl, csrf: csrf.clone(), method, user_id: user_id.to_string() });
+        sessions.insert(
+            session_key(&id),
+            SessionRec { expires: now + self.session_ttl, idle_until: now + self.session_idle.min(self.session_ttl), csrf: csrf.clone(), method, user_id: user_id.to_string() },
+        );
         (id, csrf)
     }
 
@@ -425,8 +437,10 @@ impl WebAuth {
     pub fn session_lookup(&self, headers: &HeaderMap) -> Option<SessionView> {
         let id = session_cookie(headers)?;
         let key = session_key(&id);
-        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let rec = sessions.get(&key).filter(|rec| rec.expires > Instant::now())?;
+        let now = Instant::now();
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let rec = sessions.get_mut(&key).filter(|rec| rec.expires > now && rec.idle_until > now)?;
+        rec.idle_until = (now + self.session_idle).min(rec.expires);
         Some(SessionView { key, csrf: rec.csrf.clone(), method: rec.method, user_id: rec.user_id.clone() })
     }
 
@@ -475,7 +489,7 @@ impl WebAuth {
 
     pub fn session_count_of(&self, user_id: &str) -> usize {
         let now = Instant::now();
-        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|r| r.expires > now && r.user_id == user_id).count()
+        self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|r| r.expires > now && r.idle_until > now && r.user_id == user_id).count()
     }
 
     // ---- API tokens ----
@@ -512,7 +526,8 @@ impl WebAuth {
             (rec.owner.clone(), rec.session_key.clone())
         };
         if let Some(session) = &session_key {
-            if !self.sessions.lock().unwrap_or_else(|e| e.into_inner()).contains_key(session) {
+            // Using the API counts as using the session, so a page left open and working never idles out.
+            if !self.touch_session(session) {
                 self.tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
                 return None;
             }
@@ -521,6 +536,25 @@ impl WebAuth {
             TokenOwner::LocalAdmin => Some(Principal::LocalAdmin),
             TokenOwner::User(id) => self.user_ref(&id).map(Principal::User),
         }
+    }
+
+    /// Is this session still alive? Counts as use, so it stays alive while something is working through it.
+    fn touch_session(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        match sessions.get_mut(key).filter(|rec| rec.expires > now && rec.idle_until > now) {
+            Some(rec) => {
+                rec.idle_until = (now + self.session_idle).min(rec.expires);
+                true
+            }
+            None => false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn with_session_idle(mut self, idle: Duration) -> Self {
+        self.session_idle = idle;
+        self
     }
 
     // ---- access changes ----
@@ -785,6 +819,18 @@ mod tests {
         assert_eq!(auth.revoke_others(&alice.id, &keep), 1);
         assert!(auth.session_valid(&cookie(&mine)) && !auth.session_valid(&cookie(&other)));
         assert!(auth.session_valid(&cookie(&bobs)), "another user's browsers are not touched");
+    }
+
+    #[test]
+    fn a_session_nobody_uses_ends_but_one_in_use_goes_on() {
+        let auth = WebAuth::new(Some("hunter2!".into()), false).with_session_idle(Duration::from_millis(80));
+        let idle = auth.create_session();
+        let busy = auth.create_session();
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(40));
+            assert!(auth.session_valid(&cookie(&busy)), "use keeps it alive");
+        }
+        assert!(!auth.session_valid(&cookie(&idle)), "160 ms without use is over the 80 ms idle time");
     }
 
     #[test]

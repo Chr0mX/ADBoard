@@ -163,6 +163,8 @@ export interface TransferOptions {
   signal?: AbortSignal;
   /** Bytes sent or received so far, and the total (0 when the server did not say). */
   onProgress?: (done: number, total: number) => void;
+  /** What a host upload does when the file name is taken (the agent replaces it when this is not given). */
+  conflict?: "overwrite" | "rename" | "skip";
 }
 
 /** The body of a download as a Blob, reporting progress when the server sent a length. */
@@ -614,6 +616,7 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
         headers: {
           "X-Adboard-Filename": file.name,
           "X-Adboard-Dir": dir,
+          ...(options?.conflict ? { "X-Adboard-Conflict": options.conflict } : {}),
           ...upload.headers,
         },
         body: upload.body,

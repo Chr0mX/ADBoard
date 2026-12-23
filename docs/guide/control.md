@@ -70,13 +70,13 @@ ADBoard talks to phones through ADB (Android Debug Bridge), Android's standard t
 | Click (or tap) on the picture | A tap at that spot. A small ring shows where you clicked. |
 | Click and drag | A swipe or scroll. Press, drag and release. The mouse wheel is not sent to the phone, so scroll by dragging. |
 | Move the mouse over the picture | In **Cursor** mode, the phone's pointer follows you (see below). |
-| Type on your keyboard | The text goes to the phone, as long as **Keyboard** is on. |
+| Click the picture, then type | The text goes to the phone while the picture has focus and **Keyboard** is on. |
 
 Only the left mouse button is used. Taps and swipes are sent live while you drag.
 
 ### Keyboard switch
 
-**Keyboard** is on by default. While it is on, what you type on your computer is sent to the phone instead of the page:
+**Keyboard** is on by default. While it is on **and the phone's picture has focus**, what you type on your computer is sent to the phone instead of the page. Click the picture (or Tab to it) to give it the keyboard; a ring around the picture shows when it has it. **Shift+Esc** gives the keyboard back to the page. Anywhere else on the page, Tab, Enter, Space and Esc work on the page itself, so every button can be used from the keyboard. Ctrl/Cmd+V sends your clipboard to the phone only while the picture has focus too.
 
 - Letters, numbers and symbols are typed as text.
 - Backspace, Enter, Esc, Tab, the arrow keys, Delete, Home, End, Page Up and Page Down are sent as keys.
@@ -85,7 +85,7 @@ Only the left mouse button is used. Taps and swipes are sent live while you drag
 - The Alt+Shift shortcuts listed [below](#keyboard-shortcuts) are never sent to the phone.
 - Typing inside a text box on the page (for example the Clipboard box) is not sent.
 
-Turn **Keyboard** off when you want to use your keyboard for the page only.
+Turn **Keyboard** off when you want to use your keyboard for the page only, even with the picture focused.
 
 On the phone app (`/m/`) there is no hardware keyboard to forward, so with **Keyboard** on a **Type on the phone** field sits under the screen: **Send** types the text, the two buttons beside it send Backspace and Enter. It types on the same phones the screen controls. If a phone does not take the text, the field keeps it and says why.
 

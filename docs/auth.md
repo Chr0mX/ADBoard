@@ -8,7 +8,7 @@ Back to the [README](../README.md). The set-up for publishing ADBoard (Nginx Pro
 - **Data routes never redirect.** `/api/*` and `/ws/*` answer `401` without credentials. They need the API token, which `GET /api/bootstrap` only hands to a signed-in browser (or a direct visit from the ADBoard computer, below).
 - Read-only media downloads (`/api/host/files/raw`, `/api/device/pull`, `/api/apps/icon`) also accept the session cookie, so a plain `<video src>`, `<img src>` or download link works. Nothing that changes state accepts the cookie alone.
 - Live phone video, audio and logcat are WebSockets and keep their token subprotocol. Sign-in adds no work to them: a media request costs one header check and, for the cookie route, a SHA-256 and a map lookup. The response bodies are never touched.
-- No account yet: nothing changes. ADBoard stays open on the LAN and refuses requests that came through a proxy (the existing "Set password" flow).
+- No account yet: only the computer ADBoard runs on can use it. Another computer on the network is told to set a password on the ADBoard computer first (it gets no API token and cannot claim the first account), and requests through a proxy are refused, as before. Set `ADBOARD_ALLOW_OPEN_LAN=1` to keep the old open-network behaviour (the log warns when it is on). The Windows launcher binds all interfaces, which is now safe because of this rule.
 
 ## Passwords
 
@@ -59,7 +59,7 @@ A group is also a tag: a phone can be in several, each with a name and a colour,
 
 ## Sessions and cookies
 
-A signed-in browser gets the `adboard_session` cookie: **HttpOnly**, **SameSite=Lax**, and **Secure** when the visit came over https: through the public address (`ADBOARD_PUBLIC_ORIGIN` is https and the request used that address or came through a proxy), or a trusted proxy said `X-Forwarded-Proto: https`. A direct visit over plain http, for example from a LAN address, gets an ordinary cookie so it can still sign in. The server keeps only a SHA-256 of the cookie value, in memory, so a restart signs everyone out.
+A signed-in browser gets the `adboard_session` cookie: **HttpOnly**, **SameSite=Lax**, and **Secure** when the visit came over https: through the public address (`ADBOARD_PUBLIC_ORIGIN` is https and the request used that address or came through a proxy), or a trusted proxy said `X-Forwarded-Proto: https`. A direct visit over plain http, for example from a LAN address, gets an ordinary cookie so it can still sign in. The server keeps only a SHA-256 of the cookie value, in memory, so a restart signs everyone out. A session also ends after 7 days without any use (`ADBOARD_SESSION_IDLE_HOURS`, default 168; using ADBoard keeps it alive) and after `ADBOARD_SESSION_TTL_HOURS` whatever happens. A browser tab that finds itself signed out keeps what is on screen and shows a "You were signed out" notice with a button to sign in again.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -69,7 +69,7 @@ Sign out ends that browser. **Settings → Security → Sign out other browsers*
 
 ## Brute-force protection
 
-Five wrong passwords (or passkeys) within 15 minutes block that address, and that user name, for 30 s; every further failure doubles the wait, up to 15 min. Blocked requests get `429` with `Retry-After` and cost no password hashing. A good sign-in clears the user name's count. Everything is logged as `rate_limited`.
+Five wrong passwords (or passkeys) within 15 minutes block that address (an IPv6 visitor counts by its /64), and that user name, for 30 s; names that are not accounts share one count, and behind a proxy ADBoard does not trust (every visitor then has the proxy's address) the address needs 100 failures before it is blocked, so a stranger cannot lock everyone out; every further failure doubles the wait, up to 15 min. Blocked requests get `429` with `Retry-After` and cost no password hashing. A good sign-in clears the user name's count. Everything is logged as `rate_limited`.
 
 ## Settings page: Access and proxy
 
@@ -93,7 +93,7 @@ Forwarding headers can be typed by anyone, so ADBoard ignores them unless the co
 | `1`, `2`, … | That many proxies sit in front; believe the client address that many hops from the right of `X-Forwarded-For` |
 | `10.0.0.0/8,192.168.1.5` | Believe them only from these addresses; the chain is read from the right, skipping trusted hops. `loopback` means `127.0.0.0/8` and `::1` |
 
-When trusted, ADBoard reads `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Prefix`. `ADBOARD_PUBLIC_ORIGIN` always wins for the address, scheme and host. `ADBOARD_BASE_PATH` (or a trusted `X-Forwarded-Prefix`) is used for the login redirect and the cookie path.
+When trusted, ADBoard reads `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Prefix`. `ADBOARD_PUBLIC_ORIGIN` always wins for the address, scheme and host. `ADBOARD_BASE_PATH` (or a trusted `X-Forwarded-Prefix`) is used for the login redirect and the cookie path only; it does not make the UI itself work under a sub-path (next paragraph).
 
 Whole-app hosting under a sub-path (`example.com/adboard/`) is **not** supported: the exported UI and its `/api` calls are root-absolute. Give ADBoard its own (sub)domain.
 
@@ -103,6 +103,7 @@ What your proxy must forward:
 # nginx
 location / {
   proxy_pass http://127.0.0.1:3848;
+  client_max_body_size 64m;          # the page uploads in 32 MB chunks; nginx's default of 1 MB would refuse them
   proxy_http_version 1.1;
   proxy_set_header Upgrade $http_upgrade;
   proxy_set_header Connection "upgrade";
@@ -160,7 +161,7 @@ Changing the password from a local visit still asks for the current password.
 
 Events: `login_success`, `login_failed`, `logout`, `passkey_registered`, `passkey_removed`, `passkey_login_success`, `passkey_login_failed`, `password_changed`, `rate_limited`, `localhost_bypass`, `settings_changed`, and the account events below. `client_ip` is the address ADBoard acted on; `socket_ip` is who actually connected; `forwarded` is the header as received and `proxy_trusted` says whether it was believed. Passwords, hashes, session values and passkey data are never written. `localhost_bypass` is written once per address per window so a page of media requests is one line.
 
-Account and access changes go in the same file and format, with two optional fields: `actor` (who did it) and `target` (the person, group or phone it was done to). Events: `user_created`, `user_updated`, `user_disabled`, `user_enabled`, `user_deleted`, `password_reset`, `passkey_revoked`, `group_created`, `group_updated`, `group_deleted`, `phone_group_added`, `phone_group_removed`, `phone_updated`, `permission_granted`, `permission_changed`, `permission_revoked`. A refused attempt is `access_denied` with the person, what they tried (`action`), the phone or page (`target`) and their address; repeats of the same attempt are written once a minute so a page that polls cannot fill the log. Only Global Admins see the log.
+Account and access changes go in the same file and format, with two optional fields: `actor` (who did it) and `target` (the person, group or phone it was done to). Events: `user_created`, `user_updated`, `user_disabled`, `user_enabled`, `user_deleted`, `password_reset`, `passkey_revoked`, `group_created`, `group_updated`, `group_deleted`, `phone_group_added`, `phone_group_removed`, `phone_updated`, `permission_granted`, `permission_changed`, `permission_revoked`. Two more record who changed or controlled something: `device_action` (a device command that is not a read, such as reboot, delete, shell, text or a macro run, with the phone and what kind; paths and package names are kept, but never typed text, shell commands or clipboard) and `file_action` (push, pull, install, and Files-folder upload, download, delete and rename, with the phone or path, the size and whether it worked). A refused attempt is `access_denied` with the person, what they tried (`action`), the phone or page (`target`) and their address; repeats of the same attempt are written once a minute so a page that polls cannot fill the log. Only Global Admins see the log.
 
 | Variable | Default | Meaning |
 |---|---|---|

@@ -1770,3 +1770,12 @@ html[data-m-text="standard"] [data-m-sheet] {
     font-size: max(16px, 1em);
   }
 }
+
+/* Layers of things that sit over the page, lowest to highest. One place, so a new menu or dialog does not guess. */
+:root {
+  --z-sheet: 40;
+  --z-modal: 50;
+  --z-confirm: 60;
+  --z-menu: 200;
+  --z-notice: 300;
+}

@@ -295,7 +295,10 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/macro/devices/{device_id}/{action}", post(macro_device_action))
         .route("/api/macro/queue/{action}", post(macro_queue_action))
         .route("/api/macro/cron", get(macro_cron_preview))
-        .route("/api/diagnostics/video", post(video_problem_report))
+        .route(
+            "/api/diagnostics/video",
+            post(video_problem_report).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
         .route(
             "/api/diagnostics/video-snapshot",
             post(video_diag::video_snapshot).layer(DefaultBodyLimit::max(512 * 1024)),

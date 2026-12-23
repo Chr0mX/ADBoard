@@ -85,16 +85,35 @@ pub async fn upload_file(
 ) -> Result<Json<HostFileEntry>, (StatusCode, String)> {
     // A large upload arrives as staged chunks on disk; it is moved into place, never read into memory.
     let staged = crate::uploads::staged_upload(&ctx.owner_key(), &headers).transpose()?;
-    let filename =
+    let mut filename =
         header_value(&headers, "x-adboard-filename").unwrap_or_else(|| "upload.bin".into());
     let dir = header_value(&headers, "x-adboard-dir").unwrap_or_else(|| "Downloads".into());
-    if filename.contains('/') || filename.contains('\\') || filename.contains("..") {
-        return Err((StatusCode::BAD_REQUEST, "invalid filename".into()));
+    if let Err(why) = valid_host_filename(&filename, cfg!(windows)) {
+        return Err((StatusCode::BAD_REQUEST, format!("invalid filename: {why}")));
     }
     let root = crate::device_ops::files_root();
-    let rel = format!("{}/{}", dir.trim_matches('/'), filename);
-    let path =
+    let mut rel = format!("{}/{}", dir.trim_matches('/'), filename);
+    let mut path =
         crate::device_ops::host_path(&root, &rel).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
+    // A file with that name is there already. Without an `x-adboard-conflict` header it is replaced, as it always was;
+    // the Files panel sends its "If a file exists" choice.
+    if path.exists() {
+        match header_value(&headers, "x-adboard-conflict").map(|v| crate::device_ops::Conflict::parse(&v)) {
+            None | Some(crate::device_ops::Conflict::Overwrite) => {}
+            Some(crate::device_ops::Conflict::Skip) => {
+                return Err((StatusCode::CONFLICT, format!("{filename} is already there (skipped)")));
+            }
+            Some(crate::device_ops::Conflict::Rename) => {
+                let free = (1..1000)
+                    .map(|n| crate::device_ops::numbered_name(&filename, n))
+                    .find(|candidate| !path.with_file_name(candidate).exists())
+                    .ok_or((StatusCode::CONFLICT, "too many files with this name".to_string()))?;
+                filename = free;
+                rel = format!("{}/{}", dir.trim_matches('/'), filename);
+                path = path.with_file_name(&filename);
+            }
+        }
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
     }
@@ -115,6 +134,32 @@ pub async fn upload_file(
         dir: false,
         size,
     }))
+}
+
+/// A file name that is safe to create in the Files folder on this computer: one path segment, no control characters,
+/// no trailing dot or space, a sensible length, and on Windows no `:` (NTFS alternate data streams) or device names.
+pub fn valid_host_filename(name: &str, windows: bool) -> Result<(), &'static str> {
+    if name.is_empty() || name.len() > 200 {
+        return Err("it must be 1 to 200 bytes long");
+    }
+    if name.contains(['/', '\\']) || name.contains("..") || name.chars().any(char::is_control) {
+        return Err("it has a path separator, \"..\" or a control character");
+    }
+    if name.ends_with(['.', ' ']) {
+        return Err("it ends with a dot or a space");
+    }
+    if windows {
+        if name.contains(':') {
+            return Err("it has a colon");
+        }
+        let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
+        if device {
+            return Err("it is a reserved Windows device name");
+        }
+    }
+    Ok(())
 }
 
 /// Move `from` to `to` (a rename, or a copy and delete across drives); returns the size.
@@ -191,4 +236,26 @@ fn header_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .and_then(|v| v.to_str().ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_host_filename;
+
+    #[test]
+    fn host_file_names_are_one_safe_segment() {
+        for ok in ["photo.png", "Screenshot 2026-09-28.png", "a b (1).txt", ".hidden"] {
+            assert!(valid_host_filename(ok, true).is_ok(), "{ok}");
+            assert!(valid_host_filename(ok, false).is_ok(), "{ok}");
+        }
+        for bad in ["", "a/b", "a\\b", "..", "a..b", "x\ny", "tab\there", "trail.", "trail ", &"n".repeat(201)] {
+            assert!(valid_host_filename(bad, false).is_err(), "{bad:?}");
+        }
+        // Colons and device names only matter where Windows creates the file.
+        assert!(valid_host_filename("a:b.txt", false).is_ok());
+        for bad in ["a:b.txt", "file.txt:stream", "CON", "nul.txt", "COM1", "lpt9.log"] {
+            assert!(valid_host_filename(bad, true).is_err(), "{bad}");
+        }
+        assert!(valid_host_filename("COMMON.txt", true).is_ok());
+    }
 }

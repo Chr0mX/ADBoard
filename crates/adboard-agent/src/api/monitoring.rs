@@ -188,7 +188,11 @@ pub(super) fn video_report_line(body: &serde_json::Value) -> (String, String, St
 /// POST /api/diagnostics/video — the page saw a video problem (pictures arriving but none shown, a request that
 /// did not answer, a stalled player) and says what each stage looked like. Logged, so the agent log alone shows
 /// what the browser saw; nothing else is done with it.
-pub(super) async fn video_problem_report(Json(body): Json<serde_json::Value>) -> StatusCode {
+pub(super) async fn video_problem_report(ctx: Ctx, Json(body): Json<serde_json::Value>) -> StatusCode {
+    // Every signed-in page may report; none may fill the log.
+    if ctx.auth.limiter.burst(&format!("diag:{}", ctx.owner_key()), 20, std::time::Duration::from_secs(60)).retry_after_secs().is_some() {
+        return StatusCode::TOO_MANY_REQUESTS;
+    }
     let (serial, event, detail) = video_report_line(&body);
     warn!(%serial, %event, "page reports a video problem: {detail}");
     StatusCode::NO_CONTENT

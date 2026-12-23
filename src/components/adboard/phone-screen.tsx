@@ -434,6 +434,7 @@ export function PhoneScreen({
   const pipPointer: PipPointer = (phase, event, rect) => {
     if (phase === "down") {
       if (noInput || !mouseOn || event.button !== 0 || replaying) return;
+      if (dragRef.current && dragRef.current.id !== event.pointerId) return;
       const tool: PointerTool = cursorMode ? "mouse" : event.pointerType === "touch" ? "finger" : "mouse";
       dragRef.current = { id: event.pointerId, lastX: event.clientX, lastY: event.clientY, lastSent: performance.now(), tool };
       emitPointer("down", event.clientX, event.clientY, tool, rect);
@@ -625,6 +626,8 @@ export function PhoneScreen({
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (noInput || !mouseOn || e.button !== 0 || replaying) return;
+    // A second finger (or a resting palm) while one is already on the picture must not take the gesture over.
+    if (dragRef.current && dragRef.current.id !== e.pointerId) return;
     e.preventDefault();
     // The picture takes the keyboard: typing goes to the phone while it has focus (Shift+Escape gives it back).
     e.currentTarget.focus({ preventScroll: true });

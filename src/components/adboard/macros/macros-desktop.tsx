@@ -227,7 +227,7 @@ export function MacrosDesktop() {
               </button>
             );
           })}
-          <button type="button" className="ml-auto text-[var(--pc-accent)] hover:underline" onClick={() => stopAllRuns()} data-macro-stop-all>
+          <button type="button" className="ml-auto inline-flex min-h-9 items-center rounded-lg bg-[var(--pc-warn)] px-3 text-sm font-semibold text-[var(--pc-on-warn)]" onClick={() => stopAllRuns()} data-macro-stop-all>
             Stop all
           </button>
         </div>

@@ -59,8 +59,10 @@ test("every palette is complete and readable", () => {
     assert.ok(ratio(p.muted, p.secondary) >= 3.5, `${t.id} muted on secondary ${ratio(p.muted, p.secondary).toFixed(2)}`);
     assert.ok(ratio(p.accent, p.panel) >= 4.5, `${t.id} accent on panel ${ratio(p.accent, p.panel).toFixed(2)}`);
     assert.ok(ratio(p.onAccent, p.accentFill) >= 4.5, `${t.id} text on button ${ratio(p.onAccent, p.accentFill).toFixed(2)}`);
+    // Status words ("Failed", "Online", error lines) are small text, so they need the full 4.5:1 on the page and on a card.
     for (const status of ["signal", "warn"] as const) {
-      assert.ok(ratio(p[status], p.panel) >= 3, `${t.id} ${status} on panel ${ratio(p[status], p.panel).toFixed(2)}`);
+      assert.ok(ratio(p[status], p.panel) >= 4.5, `${t.id} ${status} on panel ${ratio(p[status], p.panel).toFixed(2)}`);
+      assert.ok(ratio(p[status], p.paper) >= 4.5, `${t.id} ${status} on paper ${ratio(p[status], p.paper).toFixed(2)}`);
     }
   }
 });

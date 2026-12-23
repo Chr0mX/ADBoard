@@ -28,6 +28,17 @@ pub(crate) fn sh_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+/// A phone folder that holds everything (`/sdcard`, `/sdcard/`, `/storage/emulated/0`, `//sdcard/.` …): deleting it is
+/// never what anyone meant. The path is tidied first, so a trailing slash or a doubled one does not slip past.
+pub fn is_storage_root(path: &str) -> bool {
+    let tidy: Vec<&str> = path.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+    matches!(
+        tidy.as_slice(),
+        [] | ["sdcard"] | ["storage"] | ["storage", "emulated"] | ["storage", "emulated", "0"] | ["storage", "self"] | ["storage", "self", "primary"]
+            | ["data"] | ["system"] | ["mnt"] | ["mnt", "sdcard"] | ["sdcard0"]
+    )
+}
+
 pub fn shell_line(command: &str) -> Result<&str, String> {
     let command = command.trim();
     if command.is_empty() || command.len() > 2000 || command.contains('\n') || command.contains('\0')
@@ -393,7 +404,7 @@ pub async fn run_adb_op(
         }
         "delete" => {
             let path = device_path(arg.unwrap_or(""))?;
-            if path == "/" || path == "/sdcard" || path == "/storage" {
+            if is_storage_root(path) {
                 return Err("refusing to delete a storage root".into());
             }
             let command = format!("rm -rf {}", sh_quote(path));
@@ -834,6 +845,9 @@ pub fn apply_host_op(root: &Path, op: &str, path: &str, dest: &str) -> Result<St
             Ok(path.trim_matches('/').to_string())
         }
         "rename" | "move" => {
+            if inside_itself(path, dest) {
+                return Err("cannot move a folder into itself".into());
+            }
             let from = require_child(root, path)?;
             let to = require_child(root, dest)?;
             if let Some(parent) = to.parent() {
@@ -843,6 +857,9 @@ pub fn apply_host_op(root: &Path, op: &str, path: &str, dest: &str) -> Result<St
             Ok(dest.trim_matches('/').to_string())
         }
         "copy" => {
+            if inside_itself(path, dest) {
+                return Err("cannot copy a folder into itself".into());
+            }
             let from = require_child(root, path)?;
             let to = require_child(root, dest)?;
             copy_path(&from, &to)?;
@@ -850,6 +867,16 @@ pub fn apply_host_op(root: &Path, op: &str, path: &str, dest: &str) -> Result<St
         }
         other => Err(format!("unknown file operation: {other}")),
     }
+}
+
+/// Is `dest` the same place as `src`, or somewhere inside it? (Copying a folder into itself would recurse until the
+/// path gets too long.) Compared as tidy, lower-case segment lists, so `a/b` and `A\\b\\` count as the same.
+pub fn inside_itself(src: &str, dest: &str) -> bool {
+    let tidy = |p: &str| -> Vec<String> {
+        p.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").map(str::to_lowercase).collect()
+    };
+    let (s, d) = (tidy(src), tidy(dest));
+    !s.is_empty() && d.len() >= s.len() && d[..s.len()] == s[..]
 }
 
 /// True when a relative path names the file root itself ("", "/", ".", "\\").
@@ -1030,6 +1057,30 @@ mod tests {
         assert!(am_start_command("com.game", ".Main --es k v; reboot").is_err());
         assert!(am_start_command("com.game", ".Main $(id)").is_err());
         assert!(am_start_command("com.game", "bad;name").is_err());
+    }
+
+    #[test]
+    fn a_folder_cannot_be_copied_into_itself() {
+        let root = std::env::temp_dir().join(format!("pc-self-{}", now_ms()));
+        std::fs::create_dir_all(root.join("Downloads/a")).unwrap();
+        assert!(inside_itself("Downloads/a", "Downloads/a/b"));
+        assert!(inside_itself("Downloads/a/", "downloads\\A"));
+        assert!(!inside_itself("Downloads/a", "Downloads/ab"));
+        assert!(!inside_itself("Downloads/a", "Downloads"));
+        assert!(apply_host_op(&root, "copy", "Downloads/a", "Downloads/a/b").is_err());
+        assert!(apply_host_op(&root, "move", "Downloads/a", "Downloads/a/b").is_err());
+        assert!(apply_host_op(&root, "copy", "Downloads/a", "Downloads/c").is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn storage_roots_are_recognised_however_they_are_spelled() {
+        for root in ["/", "/sdcard", "/sdcard/", "//sdcard//", "/sdcard/.", "/storage/emulated/0", "/storage/emulated/0/", "/storage/self/primary", "/data", "/system/"] {
+            assert!(is_storage_root(root), "{root}");
+        }
+        for fine in ["/sdcard/Download", "/sdcard/Download/", "/storage/emulated/0/DCIM", "/data/local/tmp/x", "/sdcard/.hidden"] {
+            assert!(!is_storage_root(fine), "{fine}");
+        }
     }
 
     #[test]
