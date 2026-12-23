@@ -57,6 +57,8 @@ idevice = { version = "=0.1.68", default-features = false, features = [
   "mobile_image_mounter", "tss", "amfi", "remote_pairing", "xpc", "cryptexd",
 ] }
 plist = "1"
+rmcp = { version = "3.17", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }
+tokio-util = "0.7"
 
 [dev-dependencies]
 # Paused time, so flow tests with timeouts and backoff run instantly.

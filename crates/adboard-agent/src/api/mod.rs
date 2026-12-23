@@ -18,8 +18,8 @@ mod video_diag;
 use account::*;
 use auth::*;
 use guard::{authorize, op_is_read_only};
-pub(crate) use guard::Ctx;
-pub(crate) use auth::{host_is_direct, host_name};
+pub(crate) use guard::{device_json, scrub_target_ids, visible_devices, visible_ids, Ctx};
+pub(crate) use auth::{host_is_direct, host_name, tokens_match};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 use monitoring::*;
@@ -353,7 +353,10 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         router = router.route("/", get(ui_not_bundled));
     }
 
-    router
+    // MCP has its own sign-in, so it is added after the layers below, not under them.
+    let mcp = crate::mcp::from_env(&state, &auth);
+
+    let router = router
         .layer(middleware::from_fn_with_state(state.clone(), authorize))
         .layer(middleware::from_fn_with_state(state.clone(), require_api_token))
         .layer(middleware::from_fn(auth_context))
@@ -363,7 +366,11 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .layer(middleware::from_fn(security_headers))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state);
+    match mcp {
+        Some(mcp) => router.merge(mcp),
+        None => router,
+    }
 }
 
 fn build_cors_layer() -> CorsLayer {

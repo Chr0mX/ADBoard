@@ -37,6 +37,7 @@ mod session;
 mod stream_watch;
 mod macro_automation;
 mod macro_runner;
+mod mcp;
 mod shared_store;
 mod system_api;
 mod uploads;
@@ -63,7 +64,7 @@ const DEFAULT_PORT: u16 = 3848;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // TLS for wss:// controller URLs (mesh agents behind https proxies).
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,tower_http=info"));
+    let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,tower_http=info,rmcp=warn"));
     // Log to the console and to logs/adboard.log in the ADBoard data folder.
     match data_dir::open_log_file() {
         Ok(file) => {
@@ -182,6 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => served?,
         _ = stop_signal() => info!("stopping"),
     }
+    mcp::shutdown();
     events::shutdown();
     Ok(())
 }

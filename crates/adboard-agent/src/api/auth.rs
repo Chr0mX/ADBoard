@@ -147,7 +147,7 @@ pub(super) fn origin_matches_host(origin: &str, headers: &HeaderMap) -> bool {
 
 /// Compare the token a request carries with the real one without stopping at
 /// the first difference, so the time taken does not hint at how much matched.
-pub(super) fn tokens_match(provided: &str, expected: &str) -> bool {
+pub(crate) fn tokens_match(provided: &str, expected: &str) -> bool {
     let (a, b) = (provided.as_bytes(), expected.as_bytes());
     let mut diff = (a.len() ^ b.len()) as u32;
     for i in 0..a.len().max(b.len()) {

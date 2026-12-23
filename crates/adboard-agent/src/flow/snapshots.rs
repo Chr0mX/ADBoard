@@ -151,35 +151,61 @@ fn mock_picture(width: u32, height: u32) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-pub async fn take(state: &AppState, device_id: &str) -> Result<Snapshot, Failed> {
+/// The screen now, wherever the phone is: what [`take`] keeps, and a PNG of it.
+struct Shot {
+    device_id: String,
+    kind: Kind,
+    /// The screen's own size (the mock picture is drawn smaller).
+    width: u32,
+    height: u32,
+    png: Vec<u8>,
+}
+
+async fn shoot(state: &AppState, device_id: &str) -> Result<Shot, Failed> {
     let device: Device = state.list_devices().await.into_iter().find(|d| d.id == device_id).ok_or(Failed::NoPhone)?;
     if device.status != DeviceStatus::Online {
         return Err(Failed::Other(format!("{} is offline", device.name)));
     }
-    let taken = Instant::now();
-    let entry = |kind, width, height| Kept { device_id: device.id.clone(), taken, width, height, kind };
+    let shot = |kind, width, height, png| Shot { device_id: device.id.clone(), kind, width, height, png };
     if !state.local_serial_set().await.contains(&device.serial) {
         let host = device.effective_host_id().to_string();
         let theirs: Snapshot = ask_host(state, &host, "/api/macro/snapshot", serde_json::json!({ "deviceId": device.id })).await?;
-        let snapshot_id = keep(entry(Kind::Host { host, id: theirs.snapshot_id }, theirs.width, theirs.height));
-        return Ok(Snapshot { snapshot_id, ..theirs });
+        let png = theirs
+            .image
+            .strip_prefix("data:image/png;base64,")
+            .and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok())
+            .ok_or_else(|| Failed::Other(format!("{host} did not send a picture")))?;
+        return Ok(shot(Kind::Host { host, id: theirs.snapshot_id }, theirs.width, theirs.height, png));
     }
     let Some(adb) = state.inner.adb_path.clone() else {
         let (width, height) = (device.resolution.width.max(1), device.resolution.height.max(1));
         let shown = ((u64::from(MOCK_WIDTH) * u64::from(height) / u64::from(width)) as u32).clamp(1, 4 * MOCK_WIDTH);
         let png = tokio::task::spawn_blocking(move || mock_picture(MOCK_WIDTH, shown)).await.map_err(|e| Failed::Other(e.to_string()))?.map_err(Failed::Other)?;
-        return Ok(Snapshot { snapshot_id: keep(entry(Kind::Mock, width, height)), width, height, image: data_url(&png) });
+        return Ok(shot(Kind::Mock, width, height, png));
     };
     if device.platform == Platform::Ios {
         return Err(Failed::Other("Flows cannot read an iPhone's screen yet".into()));
     }
     let png = ocr::capture(&adb, &device.serial).await.map_err(Failed::Other)?;
-    let (image, url) = tokio::task::spawn_blocking(move || ocr::decode_png(&png).map(|image| (image, data_url(&png))))
+    let (image, png) = tokio::task::spawn_blocking(move || ocr::decode_png(&png).map(|image| (image, png)))
         .await
         .map_err(|e| Failed::Other(e.to_string()))?
         .map_err(Failed::Other)?;
     let (width, height) = (image.width, image.height);
-    Ok(Snapshot { snapshot_id: keep(entry(Kind::Picture(Arc::new(image)), width, height)), width, height, image: url })
+    Ok(shot(Kind::Picture(Arc::new(image)), width, height, png))
+}
+
+/// A PNG of the screen now, for a caller that keeps nothing here (the MCP server).
+pub async fn picture(state: &AppState, device_id: &str) -> Result<Vec<u8>, Failed> {
+    Ok(shoot(state, device_id).await?.png)
+}
+
+pub async fn take(state: &AppState, device_id: &str) -> Result<Snapshot, Failed> {
+    let taken = Instant::now();
+    let Shot { device_id, kind, width, height, png } = shoot(state, device_id).await?;
+    let image = data_url(&png);
+    let snapshot_id = keep(Kept { device_id, taken, width, height, kind });
+    Ok(Snapshot { snapshot_id, width, height, image })
 }
 
 /// The lines in `roi` of a snapshot, and where `spec` finds its texts.

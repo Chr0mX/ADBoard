@@ -158,6 +158,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 }
 
 impl Ctx {
+    /// For a caller signed in some other way than a web request (the MCP server).
+    pub(crate) fn new(auth: Arc<WebAuth>, principal: Principal, client: crate::proxy::ClientInfo, agent: Option<HeaderValue>) -> Self {
+        Ctx { auth, principal, client, agent }
+    }
+
     pub(crate) fn from_request_data(extensions: &axum::http::Extensions, headers: &HeaderMap) -> Option<Self> {
         let auth = extensions.get::<Arc<WebAuth>>()?.clone();
         let principal = extensions.get::<Principal>()?.clone();

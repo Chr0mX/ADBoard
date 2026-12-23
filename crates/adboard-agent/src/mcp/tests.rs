@@ -1,0 +1,813 @@
+//! `/mcp` end to end, in process: real requests through the gate and the MCP server, against the mock fleet or a
+//! stand-in `adb` that records what it is asked to do.
+
+use super::*;
+use crate::access::{Level, Target};
+use crate::auth_log::AuthLog;
+use crate::users::{NewUser, Role as UserRole, Status, UserPatch};
+use adboard_protocol::Role;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{Request, StatusCode};
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use tower::ServiceExt;
+
+const TOKEN: &str = "test-mcp-token-0123456789";
+
+struct World {
+    app: Router,
+    cx: Context,
+    alice: String,
+    auth_log: PathBuf,
+    scratch: PathBuf,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.auth_log);
+        let _ = std::fs::remove_dir_all(&self.scratch);
+    }
+}
+
+fn settings(change: impl FnOnce(&mut Settings)) -> Settings {
+    let mut settings = Settings {
+        token: TOKEN.into(),
+        user: Some("alice".into()),
+        ..Settings::default()
+    };
+    change(&mut settings);
+    settings
+}
+
+/// An agent with one account besides the first admin: `alice`, a Standard User with no grants yet.
+fn world_on(state: AppState, settings: Settings, role: UserRole) -> World {
+    let scratch =
+        std::env::temp_dir().join(format!("adboard-mcp-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(scratch.join("files/Downloads")).unwrap();
+    let auth_log = scratch.with_extension("jsonl");
+    let auth = WebAuth::new(Some("admin password".into()), false).with_log(AuthLog::with(
+        Some(auth_log.clone()),
+        1 << 20,
+        3,
+        Duration::from_secs(600),
+    ));
+    let auth = Arc::new(auth);
+    let (user, _) = auth
+        .create_user(NewUser {
+            username: "alice".into(),
+            display_name: String::new(),
+            notes: String::new(),
+            role,
+            status: Status::Active,
+            password: Some("a good password".into()),
+            must_change_password: false,
+        })
+        .unwrap();
+    let store: &'static SharedStore = Box::leak(Box::new(SharedStore::new(scratch.join("data"))));
+    let runs: &'static MacroRuns = Box::leak(Box::new(MacroRuns::default()));
+    let cx = Context::new(state, auth, settings, store, runs, scratch.join("files"));
+    World {
+        app: router(cx.clone()),
+        cx,
+        alice: user.id,
+        auth_log,
+        scratch,
+    }
+}
+
+fn mock_state() -> AppState {
+    AppState::new(
+        Role::Controller,
+        "mcp-test".into(),
+        "mcp-test".into(),
+        0,
+        None,
+    )
+}
+
+fn mock_world(role: UserRole, change: impl FnOnce(&mut Settings)) -> World {
+    world_on(mock_state(), settings(change), role)
+}
+
+/// One 1080×2400 phone behind an `adb` that writes every call to a log and answers `screencap` with a fixture.
+#[cfg(unix)]
+async fn recorded_world(change: impl FnOnce(&mut Settings)) -> (World, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir =
+        std::env::temp_dir().join(format!("adboard-mcp-adb-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (adb, log) = (dir.join("adb"), dir.join("calls.txt"));
+    let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/ocr-login.png");
+    let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *screencap*) cat '{picture}';; esac\nexit 0\n", log.display());
+    std::fs::write(&adb, script).unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let state = AppState::new(
+        Role::Controller,
+        "mcp-test".into(),
+        "mcp-test".into(),
+        0,
+        Some(adb),
+    );
+    let mut phone = mock_state()
+        .list_devices()
+        .await
+        .into_iter()
+        .find(|d| d.status == DeviceStatus::Online)
+        .unwrap();
+    phone.id = "fake-0".into();
+    phone.serial = "FAKE1".into();
+    phone.host_id = Some("mcp-test".into());
+    phone.resolution = adboard_protocol::DeviceResolution {
+        width: 1080,
+        height: 2400,
+    };
+    *state.inner.devices.write().await = vec![phone];
+    (
+        world_on(state, settings(change), UserRole::GlobalAdmin),
+        log,
+    )
+}
+
+fn local() -> SocketAddr {
+    "127.0.0.1:50000".parse().unwrap()
+}
+
+impl World {
+    fn grant(&self, phone: &str, level: Level) {
+        self.cx
+            .auth
+            .access
+            .set_grant(&self.alice, Target::Phone(phone.into()), Some(level))
+            .unwrap();
+        self.cx.auth.bump_access();
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        peer: SocketAddr,
+        headers: &[(&str, &str)],
+        body: String,
+    ) -> (StatusCode, String) {
+        let mut request = Request::builder().method(method).uri("/mcp");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let mut request = request.body(Body::from(body)).unwrap();
+        request.extensions_mut().insert(ConnectInfo(peer));
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 32 * 1024 * 1024)
+            .await
+            .unwrap();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// One JSON-RPC request as a signed-in client of the 2025-11-25 protocol sends it.
+    async fn rpc(&self, method: &str, params: Value) -> Value {
+        let bearer = format!("Bearer {TOKEN}");
+        let body =
+            json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }).to_string();
+        let headers = [
+            ("host", "127.0.0.1:3848"),
+            ("authorization", bearer.as_str()),
+            ("content-type", "application/json"),
+            ("accept", "application/json, text/event-stream"),
+            ("mcp-protocol-version", "2025-11-25"),
+        ];
+        let (status, text) = self.send("POST", local(), &headers, body).await;
+        assert!(!text.contains(TOKEN), "the token came back: {text}");
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("{status}: {text}"))
+    }
+
+    /// Call a tool: its structured answer, and its error code when it failed.
+    async fn tool(&self, name: &str, arguments: Value) -> (Value, Option<String>) {
+        let answer = self
+            .rpc(
+                "tools/call",
+                json!({ "name": name, "arguments": arguments }),
+            )
+            .await;
+        let result = &answer["result"];
+        assert!(result.is_object(), "{name}: {answer}");
+        let code = (result["isError"] == true).then(|| {
+            result["structuredContent"]["error"]["code"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        });
+        (result["structuredContent"].clone(), code)
+    }
+
+    async fn error_of(&self, name: &str, arguments: Value) -> String {
+        let (value, code) = self.tool(name, arguments).await;
+        code.unwrap_or_else(|| panic!("{name} did not fail: {value}"))
+    }
+
+    async fn ok(&self, name: &str, arguments: Value) -> Value {
+        let (value, code) = self.tool(name, arguments).await;
+        assert_eq!(code, None, "{name}: {value}");
+        value
+    }
+
+    fn save_macros(&self, tabs: Value) {
+        self.cx
+            .store
+            .put("macros", json!({ "tabs": tabs }), 0)
+            .unwrap();
+    }
+
+    async fn run_ended(&self, device: &str) -> Value {
+        for _ in 0..80 {
+            let runs = self.ok("get_runs", json!({ "deviceId": device })).await;
+            if runs["runs"][0]["finishedAt"].is_u64() {
+                return runs["runs"][0].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        panic!("the run did not end");
+    }
+}
+
+fn flow_tab(id: &str, steps: Value) -> Value {
+    json!({ "id": id, "name": id, "reference": { "width": 1080, "height": 2400 }, "stop": { "mode": "cycles", "cycles": 1 }, "steps": [],
+        "targetIds": ["s24", "s23"],
+        "flow": { "schema": 2, "limits": { "maxSteps": 10, "maxRuntimeMs": 60000 }, "steps": steps } })
+}
+
+fn tap_step(id: &str) -> Value {
+    json!({ "id": id, "kind": "action", "action": { "type": "tap", "point": { "x": 0.5, "y": 0.5 } } })
+}
+
+#[tokio::test]
+async fn a_client_can_initialize_list_and_call() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let hello = world
+        .rpc("initialize", json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } }))
+        .await;
+    assert_eq!(hello["result"]["serverInfo"]["name"], "adboard", "{hello}");
+    assert!(
+        hello["result"]["capabilities"]["tools"].is_object()
+            && hello["result"]["capabilities"]["resources"].is_object()
+    );
+
+    let listed = world.rpc("tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 20, "{listed}");
+    let hint = |name: &str, hint: &str| {
+        tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
+    };
+    assert_eq!(hint("list_devices", "readOnlyHint"), true);
+    assert_eq!(hint("tap", "destructiveHint"), true);
+    assert_ne!(hint("tap", "readOnlyHint"), true);
+
+    let devices = world.ok("list_devices", json!({})).await;
+    assert!(
+        devices["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["id"] == "s24"),
+        "{devices}"
+    );
+    let phone = world.ok("get_device", json!({ "deviceId": "s24" })).await;
+    assert!(
+        matches!(
+            phone["screen"]["orientation"].as_str(),
+            Some("portrait" | "landscape")
+        ),
+        "{phone}"
+    );
+
+    let unknown = world
+        .rpc(
+            "tools/call",
+            json!({ "name": "format_disk", "arguments": {} }),
+        )
+        .await;
+    assert_eq!(unknown["error"]["code"], -32602, "{unknown}");
+    assert_eq!(
+        world.error_of("get_device", json!({ "deviceId": 7 })).await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of("get_device", json!({ "deviceId": "s24", "extra": true }))
+            .await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of("get_device", json!({ "deviceId": "nope" }))
+            .await,
+        "notFound"
+    );
+
+    let resources = world.rpc("resources/list", json!({})).await;
+    assert_eq!(
+        resources["result"]["resources"].as_array().unwrap().len(),
+        4
+    );
+    let health = world
+        .rpc("resources/read", json!({ "uri": "adboard://health" }))
+        .await;
+    let health: Value =
+        serde_json::from_str(health["result"]["contents"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        (
+            health["mockFleet"].as_bool(),
+            health["controlEnabled"].as_bool()
+        ),
+        (Some(true), Some(false))
+    );
+    let missing = world
+        .rpc("resources/read", json!({ "uri": "adboard://secrets" }))
+        .await;
+    assert!(missing["error"].is_object(), "{missing}");
+}
+
+#[tokio::test]
+async fn the_newest_protocol_is_served_without_a_session() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let bearer = format!("Bearer {TOKEN}");
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "t", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let body = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "list_devices", "arguments": {}, "_meta": meta } });
+    let headers = [
+        ("host", "localhost:3848"),
+        ("authorization", bearer.as_str()),
+        ("content-type", "application/json"),
+        ("accept", "application/json, text/event-stream"),
+        ("mcp-protocol-version", "2026-07-28"),
+        ("mcp-method", "tools/call"),
+        ("mcp-name", "list_devices"),
+    ];
+    let (status, text) = world
+        .send("POST", local(), &headers, body.to_string())
+        .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        answer["result"]["structuredContent"]["devices"].is_array(),
+        "{text}"
+    );
+}
+
+type Headers = Vec<(&'static str, String)>;
+
+#[tokio::test]
+async fn the_gate_refuses_strangers_pages_and_other_computers() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let bearer = format!("Bearer {TOKEN}");
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();
+    let base: Vec<(&str, &str)> = vec![
+        ("host", "127.0.0.1:3848"),
+        ("content-type", "application/json"),
+        ("accept", "application/json, text/event-stream"),
+        ("mcp-protocol-version", "2025-11-25"),
+    ];
+    let with = |extra: &[(&'static str, &str)]| -> Headers {
+        base.iter()
+            .chain(extra)
+            .map(|(k, v)| (*k, v.to_string()))
+            .collect()
+    };
+    let mut rebound = with(&[("authorization", &bearer)]);
+    rebound[0].1 = "evil.example".into();
+    let other: SocketAddr = "192.168.1.9:50000".parse().unwrap();
+    let cases: [(&str, Headers, SocketAddr, StatusCode); 6] = [
+        ("no token", with(&[]), local(), StatusCode::UNAUTHORIZED),
+        (
+            "wrong token",
+            with(&[("authorization", "Bearer nope-nope-nope-nope")]),
+            local(),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (
+            "a page",
+            with(&[
+                ("authorization", &bearer),
+                ("origin", "http://127.0.0.1:3848"),
+            ]),
+            local(),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "another computer",
+            with(&[("authorization", &bearer)]),
+            other,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "through a proxy",
+            with(&[
+                ("authorization", &bearer),
+                ("x-forwarded-for", "203.0.113.5"),
+            ]),
+            local(),
+            StatusCode::FORBIDDEN,
+        ),
+        ("a rebound name", rebound, local(), StatusCode::FORBIDDEN),
+    ];
+    for (why, headers, peer, expected) in cases {
+        let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (status, text) = world.send("POST", peer, &headers, body.clone()).await;
+        assert_eq!(status, expected, "{why}: {text}");
+        assert!(!text.contains(TOKEN), "{why}");
+    }
+
+    let mut signed: Vec<(&str, &str)> = base.clone();
+    signed.push(("authorization", &bearer));
+    let (status, _) = world.send("GET", local(), &signed, String::new()).await;
+    assert_eq!(
+        status,
+        StatusCode::METHOD_NOT_ALLOWED,
+        "no sessions, so no event stream"
+    );
+    let huge = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": { "x": "a".repeat(MAX_BODY_BYTES) } }).to_string();
+    let (status, _) = world.send("POST", local(), &signed, huge).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let log = std::fs::read_to_string(&world.auth_log).unwrap_or_default();
+    assert!(
+        log.contains("access_denied") && !log.contains(TOKEN),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn too_many_wrong_tokens_are_slowed_down() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let headers = [
+        ("host", "127.0.0.1"),
+        ("authorization", "Bearer wrong-wrong-wrong-wrong"),
+    ];
+    let mut limited = false;
+    for _ in 0..40 {
+        let (status, _) = world.send("POST", local(), &headers, "{}".into()).await;
+        limited |= status == StatusCode::TOO_MANY_REQUESTS;
+    }
+    assert!(limited);
+}
+
+#[tokio::test]
+async fn the_token_acts_as_its_account_with_that_accounts_levels() {
+    let world = mock_world(UserRole::Standard, |s| s.control = true);
+    world.grant("s24", Level::View);
+
+    let devices = world.ok("list_devices", json!({})).await;
+    let ids: Vec<&str> = devices["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["s24"]);
+    world.ok("get_device", json!({ "deviceId": "s24" })).await;
+    let read = world
+        .ok(
+            "read_screen",
+            json!({ "deviceId": "s24", "texts": ["sign in"] }),
+        )
+        .await;
+    assert_eq!(read["matches"][0]["text"], "Sign in", "{read}");
+    assert!(read["lines"][0]["confidence"].is_null());
+    assert_eq!(
+        world
+            .error_of("get_device", json!({ "deviceId": "s23" }))
+            .await,
+        "notFound",
+        "a hidden phone looks missing"
+    );
+
+    // View is not enough to act, to take a screenshot, or for anything server-wide.
+    for (tool, arguments) in [
+        ("screenshot", json!({ "deviceId": "s24" })),
+        ("tap", json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 })),
+        ("type_text", json!({ "deviceId": "s24", "text": "hi" })),
+        ("start_macro", json!({ "deviceId": "s24", "macroId": "m" })),
+        ("stop_run", json!({ "deviceId": "s24" })),
+        ("validate_flow", json!({ "flow": {} })),
+        ("list_macro_revisions", json!({})),
+        ("list_files", json!({})),
+        (
+            "push_file",
+            json!({ "deviceId": "s24", "file": "Downloads/a" }),
+        ),
+        (
+            "pull_file",
+            json!({ "deviceId": "s24", "remotePath": "/sdcard/a" }),
+        ),
+    ] {
+        assert_eq!(world.error_of(tool, arguments).await, "forbidden", "{tool}");
+    }
+
+    world.grant("s24", Level::Control);
+    let tapped = world
+        .ok("tap", json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }))
+        .await;
+    assert_eq!(
+        (tapped["action"].as_str(), tapped["simulated"].as_bool()),
+        (Some("tap"), Some(true))
+    );
+    let shot = world.ok("screenshot", json!({ "deviceId": "s24" })).await;
+    assert!(shot["width"].as_u64().unwrap() > 0, "{shot}");
+
+    // The shared macro list names only the phones this account may see.
+    world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
+    let macros = world.ok("list_macros", json!({})).await;
+    assert_eq!(macros["macros"][0]["targetIds"], json!(["s24"]), "{macros}");
+    assert_eq!(
+        world.ok("get_macro", json!({ "macroId": "m" })).await["macro"]["targetIds"],
+        json!(["s24"])
+    );
+
+    // Disabling the account takes effect on the very next request.
+    world
+        .cx
+        .auth
+        .users()
+        .update(
+            &world.alice,
+            UserPatch {
+                status: Some(Status::Disabled),
+                ..UserPatch::default()
+            },
+        )
+        .unwrap();
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [("host", "127.0.0.1"), ("authorization", bearer.as_str())];
+    let (status, _) = world.send("POST", local(), &headers, "{}".into()).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn input_and_live_runs_need_the_control_setting_even_for_an_admin() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
+    for (tool, arguments) in [
+        ("tap", json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 })),
+        (
+            "open_app",
+            json!({ "deviceId": "s24", "packageName": "com.android.settings" }),
+        ),
+        (
+            "pull_file",
+            json!({ "deviceId": "s24", "remotePath": "/sdcard/a" }),
+        ),
+        (
+            "start_macro",
+            json!({ "deviceId": "s24", "macroId": "m", "dryRun": false }),
+        ),
+    ] {
+        assert_eq!(world.error_of(tool, arguments).await, "forbidden", "{tool}");
+    }
+    let started = world
+        .ok("start_macro", json!({ "deviceId": "s24", "macroId": "m" }))
+        .await;
+    assert_eq!(
+        (
+            started["dryRun"].as_bool(),
+            started["run"]["dryRun"].as_bool()
+        ),
+        (Some(true), Some(true)),
+        "{started}"
+    );
+    let log = std::fs::read_to_string(&world.auth_log).unwrap();
+    assert!(
+        log.contains("mcp start_macro") && log.contains("dry run: ok"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+async fn bad_values_and_offline_phones_get_their_own_codes() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = true);
+    let offline = mock_state()
+        .list_devices()
+        .await
+        .into_iter()
+        .find(|d| d.status != DeviceStatus::Online)
+        .expect("an offline mock phone")
+        .id;
+    assert_eq!(
+        world
+            .error_of("tap", json!({ "deviceId": offline, "x": 0.5, "y": 0.5 }))
+            .await,
+        "deviceOffline"
+    );
+    assert_eq!(
+        world
+            .error_of("screenshot", json!({ "deviceId": offline }))
+            .await,
+        "deviceOffline"
+    );
+    assert_eq!(
+        world
+            .error_of(
+                "type_text",
+                json!({ "deviceId": "s24", "text": "x".repeat(301) })
+            )
+            .await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of(
+                "press_key",
+                json!({ "deviceId": "s24", "key": "POWER_OFF_NOW" })
+            )
+            .await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of(
+                "open_app",
+                json!({ "deviceId": "s24", "packageName": "a; reboot" })
+            )
+            .await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of(
+                "read_screen",
+                json!({ "deviceId": "s24", "roi": { "x": 2, "y": 2, "width": 1, "height": 1 } })
+            )
+            .await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of(
+                "read_screen",
+                json!({ "deviceId": "s24", "texts": ["("], "mode": "regex" })
+            )
+            .await,
+        "invalidArgs"
+    );
+    assert_eq!(
+        world
+            .error_of(
+                "start_macro",
+                json!({ "deviceId": "s24", "macroId": "none" })
+            )
+            .await,
+        "notFound"
+    );
+    world.save_macros(json!([flow_tab(
+        "broken",
+        json!([{ "id": "a", "kind": "nonsense" }])
+    )]));
+    assert_eq!(
+        world
+            .error_of(
+                "start_macro",
+                json!({ "deviceId": "s24", "macroId": "broken" })
+            )
+            .await,
+        "validationFailed"
+    );
+    let checked = world
+        .ok(
+            "validate_flow",
+            json!({ "flow": { "schema": 2, "steps": [] } }),
+        )
+        .await;
+    assert_eq!(checked["valid"], false, "{checked}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn positions_are_clamped_to_the_screen_either_way_up() {
+    let (world, log) = recorded_world(|s| s.control = true).await;
+    world
+        .ok("tap", json!({ "deviceId": "fake-0", "x": 7.5, "y": -3 }))
+        .await;
+    world.ok("tap", json!({ "deviceId": "fake-0", "x": 7.5, "y": 9, "screen": { "width": 2400, "height": 1080 } })).await;
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("1079 0 1079 0"), "{calls}");
+    assert!(calls.contains("2399 1079 2399 1079"), "{calls}");
+    let shot = world
+        .ok("screenshot", json!({ "deviceId": "fake-0", "maxPx": 400 }))
+        .await;
+    assert!(
+        shot["width"].as_u64().unwrap() <= 400 && shot["height"].as_u64().unwrap() <= 400,
+        "{shot}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_dry_run_sends_nothing_and_holds_the_phone_until_stopped() {
+    let (world, log) = recorded_world(|s| s.control = true).await;
+    let inputs = || {
+        std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.contains(" input "))
+            .count()
+    };
+    world.save_macros(json!([
+        flow_tab("quick", json!([tap_step("a")])),
+        flow_tab("slow", json!([{ "id": "w", "kind": "action", "action": { "type": "wait", "ms": 30000 } }, tap_step("a")])),
+    ]));
+
+    world
+        .ok(
+            "start_macro",
+            json!({ "deviceId": "fake-0", "macroId": "quick" }),
+        )
+        .await;
+    let run = world.run_ended("fake-0").await;
+    assert_eq!(
+        (run["status"].as_str(), run["dryRun"].as_bool()),
+        (Some("done"), Some(true)),
+        "{run}"
+    );
+    assert!(
+        run["events"].as_array().is_some_and(|e| !e.is_empty()),
+        "{run}"
+    );
+    assert_eq!(inputs(), 0, "a dry run sends no input");
+
+    world
+        .ok(
+            "start_macro",
+            json!({ "deviceId": "fake-0", "macroId": "slow" }),
+        )
+        .await;
+    assert_eq!(
+        world
+            .error_of(
+                "start_macro",
+                json!({ "deviceId": "fake-0", "macroId": "quick" })
+            )
+            .await,
+        "deviceBusy"
+    );
+    assert_eq!(
+        world
+            .error_of("tap", json!({ "deviceId": "fake-0", "x": 0.5, "y": 0.5 }))
+            .await,
+        "deviceBusy"
+    );
+    let started = std::time::Instant::now();
+    assert_eq!(
+        world.ok("stop_run", json!({ "deviceId": "fake-0" })).await["stopped"],
+        true
+    );
+    let run = world.run_ended("fake-0").await;
+    assert_eq!(run["status"], "stopped", "{run}");
+    assert!(started.elapsed() < Duration::from_secs(5), "stop is prompt");
+    assert_eq!(inputs(), 0);
+
+    // The same stand-in does record input, so the zero above means something.
+    world
+        .ok("tap", json!({ "deviceId": "fake-0", "x": 0.5, "y": 0.5 }))
+        .await;
+    assert_eq!(inputs(), 1);
+}
+
+#[test]
+fn screenshots_are_scaled_to_both_caps() {
+    let png = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/fixtures/ocr-login.png"
+    ))
+    .unwrap();
+    let original = crate::ocr::decode_png(&png).unwrap();
+    let small = read::fit(png.clone(), 512, 4 * 1024 * 1024).unwrap();
+    assert_eq!(small.width.max(small.height), 512);
+    assert_eq!(small.original, (original.width, original.height));
+    let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h);
+    assert!(
+        (ratio(small.width, small.height) - ratio(original.width, original.height)).abs() < 0.01
+    );
+    let tight = read::fit(png.clone(), 4096, 20 * 1024).unwrap();
+    assert!(tight.png.len() <= 20 * 1024 && tight.width < original.width);
+    assert!(
+        read::fit(png, 4096, 100).is_err(),
+        "nothing fits in 100 bytes"
+    );
+}
+
+#[test]
+fn mcp_is_off_unless_asked_for_and_needs_a_long_token() {
+    // Read from the environment only here; no other test sets these.
+    std::env::remove_var("ADBOARD_MCP");
+    assert!(matches!(Settings::from_env(), Ok(None)));
+    std::env::set_var("ADBOARD_MCP", "1");
+    std::env::set_var("ADBOARD_MCP_TOKEN", "short");
+    assert!(Settings::from_env().is_err());
+    std::env::set_var("ADBOARD_MCP_TOKEN", TOKEN);
+    let settings = Settings::from_env().unwrap().unwrap();
+    assert!(!settings.control && !settings.remote && settings.user.is_none());
+    for name in ["ADBOARD_MCP", "ADBOARD_MCP_TOKEN"] {
+        std::env::remove_var(name);
+    }
+}
