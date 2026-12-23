@@ -1351,7 +1351,9 @@ impl MacroRuns {
         }
         let device_id = device.id.clone();
         let control = Arc::new(RunControl::default());
-        let snapshot = Arc::new(Mutex::new(new_snapshot(&tab, &device)));
+        // Said from the first look: a dry run must never show as a live one, even for a moment.
+        let first = RunSnapshot { dry_run: how.dry_run, ..new_snapshot(&tab, &device) };
+        let snapshot = Arc::new(Mutex::new(first));
         {
             let mut live = self.live();
             if let Some(other) = live.get(&device_id) {
