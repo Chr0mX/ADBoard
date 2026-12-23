@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { createPortal } from "react-dom";
 import { Check, Eye, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -147,6 +148,7 @@ export function ModalFrame({
 }) {
   const titleId = useId();
   const frame = useRef<HTMLElement>(null);
+  useFocusTrap(frame);
   useEffect(() => {
     frame.current?.focus();
     const onKey = (event: KeyboardEvent) => {

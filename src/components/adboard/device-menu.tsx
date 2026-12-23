@@ -62,13 +62,17 @@ export function DeviceMenu({
       if (!ref.current?.contains(event.target as Node)) onClose();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      // Capture phase: close the menu instead of sending Escape to the phone. The details dialog, when open, closes first.
+      if (document.querySelector("[data-access-dialog]")) return;
+      event.stopPropagation();
+      onClose();
     };
     window.addEventListener("pointerdown", onPointer);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [onClose]);
 

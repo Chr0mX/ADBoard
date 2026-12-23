@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { parseTextSize, viewportFor } from "./text-size-core.ts";
+import { isIosDevice, parseTextSize, viewportFor } from "./text-size-core.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
 
@@ -17,6 +17,16 @@ test("standard keeps pinch zoom on, compact stops the iOS focus zoom", () => {
   assert.match(viewportFor("standard", meta), /maximum-scale=5, viewport-fit=cover/);
   assert.match(viewportFor("compact", viewportFor("standard", meta)), /maximum-scale=1, viewport-fit=cover/);
   assert.match(viewportFor("compact", "width=device-width"), /maximum-scale=1$/);
+});
+
+test("only iOS gets the zoom limit: Android Chrome would obey it and lock pinch-zoom", () => {
+  const meta = "width=device-width, initial-scale=1, viewport-fit=cover";
+  assert.match(viewportFor("compact", meta, true), /maximum-scale=1$/);
+  assert.match(viewportFor("compact", meta, false), /maximum-scale=5$/);
+  assert.equal(isIosDevice({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)" }), true);
+  assert.equal(isIosDevice({ userAgent: "Mozilla/5.0 (Macintosh)", platform: "MacIntel", maxTouchPoints: 5 }), true, "iPadOS");
+  assert.equal(isIosDevice({ userAgent: "Mozilla/5.0 (Macintosh)", platform: "MacIntel", maxTouchPoints: 0 }), false, "a Mac");
+  assert.equal(isIosDevice({ userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 7)" }), false);
 });
 
 test("the phone scale is token-driven: compact and standard define every token, small text is at least 11 px", () => {

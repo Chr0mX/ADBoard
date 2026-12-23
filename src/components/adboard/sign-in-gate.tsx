@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { KeyRound } from "lucide-react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { Button } from "@/components/ui/button";
 import { SESSION_ENDED_EVENT, changePassword, fetchAgentSession, signIn, signInWithPasskey, signOut, type AgentSession } from "@/lib/api/auth";
 import { setGlobalAdminSession } from "@/lib/access/session-flags";
@@ -447,6 +448,8 @@ function AccountDialog({
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef);
 
   useEffect(() => {
     if (forced) return;
@@ -493,6 +496,7 @@ function AccountDialog({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-labelledby="adboard-account-title"

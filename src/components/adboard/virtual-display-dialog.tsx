@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import type { Device } from "@/lib/devices/types";
 import { useStoredString } from "@/hooks/use-stored-flag";
 import {
@@ -31,15 +32,20 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
   const [spec, setSpec] = useState<VirtualDisplaySpec>(() => parseDefaults(storedDefaults));
   const [preset, setPreset] = useState(() => presetIdFor(parseDefaults(storedDefaults)));
   const [component, setComponent] = useState("");
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape") return;
+      // Capture phase: close the dialog instead of sending Escape to the phone.
+      event.stopPropagation();
+      onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   async function act(work: () => Promise<string | void>) {
@@ -67,6 +73,7 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-virtual-display-dialog>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

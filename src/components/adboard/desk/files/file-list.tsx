@@ -17,7 +17,45 @@ const ICONS: Record<FileKind, typeof FileIcon> = {
 };
 
 // Small global queue so a long folder does not fetch every picture at once.
+// Pictures are shrunk to a thumbnail and the cache keeps the most recent ones: every entry is a blob URL, and a folder
+// of thousands of photos would otherwise hold every picture in memory for as long as the tab lives.
 const thumbCache = new Map<string, string>();
+const thumbInUse = new Map<string, number>();
+const THUMB_CACHE_MAX = 200;
+const THUMB_PX = 96;
+
+function rememberThumb(key: string, url: string) {
+  thumbCache.delete(key);
+  thumbCache.set(key, url);
+  for (const [oldKey, oldUrl] of thumbCache) {
+    if (thumbCache.size <= THUMB_CACHE_MAX) break;
+    if ((thumbInUse.get(oldKey) ?? 0) > 0) continue; // still on screen
+    thumbCache.delete(oldKey);
+    URL.revokeObjectURL(oldUrl);
+  }
+}
+
+/** A small JPEG of the picture; the original when the browser cannot shrink it. */
+async function shrink(blob: Blob): Promise<Blob> {
+  try {
+    if (typeof createImageBitmap !== "function" || typeof document === "undefined") return blob;
+    const bitmap = await createImageBitmap(blob, { resizeWidth: THUMB_PX, resizeQuality: "low" });
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return blob;
+    }
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const small = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.7));
+    return small && small.size < blob.size ? small : blob;
+  } catch {
+    return blob;
+  }
+}
 let thumbBusy = 0;
 const thumbWaiting: Array<() => void> = [];
 function thumbSlot(): Promise<() => void> {
@@ -34,6 +72,7 @@ function thumbSlot(): Promise<() => void> {
   });
 }
 
+const PAGE_ROWS = 150;
 const THUMB_MAX_BYTES = 6 * 1024 * 1024;
 
 function Thumb({ item, cacheKey, load }: { item: FileItem; cacheKey: string; load: (item: FileItem) => Promise<Blob> }) {
@@ -42,6 +81,14 @@ function Thumb({ item, cacheKey, load }: { item: FileItem; cacheKey: string; loa
   const ref = useRef<HTMLSpanElement>(null);
   const key = `${cacheKey}:${item.path}:${item.mtime}:${item.size}`;
   const [url, setUrl] = useState<string | null>(() => thumbCache.get(key) ?? null);
+  useEffect(() => {
+    thumbInUse.set(key, (thumbInUse.get(key) ?? 0) + 1);
+    return () => {
+      const left = (thumbInUse.get(key) ?? 1) - 1;
+      if (left > 0) thumbInUse.set(key, left);
+      else thumbInUse.delete(key);
+    };
+  }, [key]);
   const wantsThumb = kind === "image" && item.size > 0 && item.size <= THUMB_MAX_BYTES && !/\.(heic|heif)$/i.test(item.name);
 
   useEffect(() => {
@@ -53,9 +100,9 @@ function Thumb({ item, cacheKey, load }: { item: FileItem; cacheKey: string; loa
       void thumbSlot().then(async (release) => {
         try {
           if (cancelled) return;
-          const blob = await load(item);
+          const blob = await shrink(await load(item));
           const next = URL.createObjectURL(blob);
-          thumbCache.set(key, next);
+          rememberThumb(key, next);
           if (!cancelled) setUrl(next);
         } catch {
           /* keep the icon */
@@ -97,22 +144,34 @@ export interface FileListProps {
 }
 
 export function FileList(props: FileListProps) {
-  const { items, selected, selecting } = props;
+  const { selected, selecting } = props;
   const press = useRef<number | null>(null);
-  if (items.length === 0) {
+  // A folder of thousands of files renders a page at a time (the list is remounted when the folder changes).
+  const [shown, setShown] = useState(PAGE_ROWS);
+  const items = props.items.slice(0, shown);
+  const more = props.items.length - items.length;
+  const sentinel = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (more <= 0 || !sentinel.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) setShown((n) => n + PAGE_ROWS);
+    });
+    observer.observe(sentinel.current);
+    return () => observer.disconnect();
+  }, [more]);
+  if (props.items.length === 0) {
     return <p className="px-2 py-8 text-center text-sm text-[var(--pc-muted)]">{props.emptyText}</p>;
   }
   return (
-    <ul className="flex min-w-0 flex-col" role="listbox" aria-multiselectable="true">
+    <ul className="flex min-w-0 flex-col">
       {items.map((item) => {
         const on = selected.has(item.path);
         const meta = [item.dir ? "" : formatSize(item.size), formatDate(item.mtime)].filter(Boolean).join(" · ");
         return (
           <li
             key={item.path}
-            role="option"
-            aria-selected={on}
             data-file-row
+            data-selected={on ? "true" : undefined}
             draggable={!item.dir}
             onDragStart={(event) => props.onDragStart(event, item)}
             onContextMenu={(event) => {
@@ -169,6 +228,13 @@ export function FileList(props: FileListProps) {
           </li>
         );
       })}
+      {more > 0 && (
+        <li ref={sentinel} className="grid place-items-center py-2">
+          <button type="button" className="pc-toggle pc-toggle-sm px-4 text-xs" onClick={() => setShown((n) => n + PAGE_ROWS)}>
+            Show {Math.min(more, PAGE_ROWS)} more ({more} left)
+          </button>
+        </li>
+      )}
     </ul>
   );
 }

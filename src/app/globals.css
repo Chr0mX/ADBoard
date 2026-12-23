@@ -1761,3 +1761,12 @@ html[data-m-text="standard"] [data-m-sheet] {
 .pc-alert-close:hover {
   color: var(--pc-ink);
 }
+
+/* Touch screens, outside the phone app: fields are 16 px. iOS Safari zooms the page in when a smaller field gets focus,
+   and the viewport no longer forbids zooming (that blocked pinch-zoom on Android, WCAG 1.4.4). The phone app keeps its
+   own Text size setting (Compact / Standard). */
+@media (pointer: coarse) {
+  html:not(:has([data-m-app])) :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea) {
+    font-size: max(16px, 1em);
+  }
+}

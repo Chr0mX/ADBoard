@@ -18,6 +18,9 @@ export function useVisualViewportLock(active = true) {
     let frame = 0;
     const sync = () => {
       const viewport = window.visualViewport;
+      // Pinch-zoomed in: the visual viewport is smaller than the screen on purpose. Sizing the shell to it (or pulling
+      // the page back to the top) would make the layout jump under the person's fingers, so leave it to the browser.
+      if ((viewport?.scale ?? 1) > 1.01) return;
       // The smallest of the visual viewport, innerHeight and the layout
       // viewport. An iOS Home Screen app (standalone, black-translucent
       // status bar) can report a visual viewport taller than the area it

@@ -85,17 +85,18 @@ export interface DevicesClient {
     arg2?: string,
   ): Promise<DeviceCommandResponse>;
   listHostFiles(path?: string): Promise<HostFileEntry[]>;
-  uploadHostFile(file: File, dir: string): Promise<HostFileEntry>;
+  uploadHostFile(file: File, dir: string, options?: TransferOptions): Promise<HostFileEntry>;
   deleteHostFile(path: string): Promise<void>;
   /** Download a host file with the API token in a header (never in the URL). */
-  fetchHostFile(path: string): Promise<Blob>;
+  fetchHostFile(path: string, options?: TransferOptions): Promise<Blob>;
   pushToDevices(
     targets: Device[],
     file: File,
     dest: string,
     conflict?: "overwrite" | "rename" | "skip",
+    options?: TransferOptions,
   ): Promise<DeviceCommandResponse>;
-  pullFromDevice(deviceId: string, path: string): Promise<Blob>;
+  pullFromDevice(deviceId: string, path: string, options?: TransferOptions): Promise<Blob>;
   hostFileOp(
     op: "mkdir" | "rename" | "move" | "copy",
     path: string,
@@ -157,6 +158,34 @@ function delay(ms: number): Promise<void> {
 }
 
 
+/** What a caller may ask of a file transfer: to see how far it is, and to stop it. */
+export interface TransferOptions {
+  signal?: AbortSignal;
+  /** Bytes sent or received so far, and the total (0 when the server did not say). */
+  onProgress?: (done: number, total: number) => void;
+}
+
+/** The body of a download as a Blob, reporting progress when the server sent a length. */
+async function readBlob(res: Response, options?: TransferOptions): Promise<Blob> {
+  const total = Number(res.headers.get("content-length")) || 0;
+  if (!options?.onProgress || !res.body || total <= 0) {
+    const blob = await res.blob();
+    options?.onProgress?.(blob.size, blob.size || total);
+    return blob;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let done = 0;
+  for (;;) {
+    const next = await reader.read();
+    if (next.done) break;
+    chunks.push(next.value);
+    done += next.value.length;
+    options.onProgress(done, total);
+  }
+  return new Blob(chunks as BlobPart[], { type: res.headers.get("content-type") ?? "" });
+}
+
 /** Files above this go up in chunks: Cloudflare Free/Pro reject request bodies over 100 MB. */
 export const DIRECT_UPLOAD_MAX = 64 * 1024 * 1024;
 export const UPLOAD_CHUNK = 32 * 1024 * 1024;
@@ -168,16 +197,24 @@ export const UPLOAD_CHUNK = 32 * 1024 * 1024;
 async function stageUpload(
   base: string,
   file: Blob,
+  options?: TransferOptions,
 ): Promise<{ body: Blob | null; headers: Record<string, string> }> {
-  if (file.size <= DIRECT_UPLOAD_MAX) return { body: file, headers: {} };
+  if (file.size <= DIRECT_UPLOAD_MAX) {
+    options?.onProgress?.(0, file.size);
+    return { body: file, headers: {} };
+  }
   const id = crypto.randomUUID();
+  options?.onProgress?.(0, file.size);
   for (let offset = 0; offset < file.size; offset += UPLOAD_CHUNK) {
+    options?.signal?.throwIfAborted();
     const res = await agentFetch(`${base}/api/uploads/${id}`, {
       method: "PUT",
       headers: { "X-Adboard-Offset": String(offset) },
       body: file.slice(offset, offset + UPLOAD_CHUNK),
+      signal: options?.signal,
     });
     if (!res.ok) throw await responseError(res, "upload failed");
+    options?.onProgress?.(Math.min(file.size, offset + UPLOAD_CHUNK), file.size);
   }
   return { body: null, headers: { "X-Adboard-Upload": id } };
 }
@@ -570,8 +607,8 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
       return (await res.json()) as HostFileEntry[];
     },
 
-    async uploadHostFile(file, dir) {
-      const upload = await stageUpload(base, file);
+    async uploadHostFile(file, dir, options) {
+      const upload = await stageUpload(base, file, options);
       const res = await agentFetch(`${base}/api/host/files`, {
         method: "POST",
         headers: {
@@ -580,8 +617,10 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
           ...upload.headers,
         },
         body: upload.body,
+        signal: options?.signal,
       });
       if (!res.ok) throw await responseError(res, "request failed");
+      options?.onProgress?.(file.size, file.size);
       return (await res.json()) as HostFileEntry;
     },
 
@@ -592,14 +631,14 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
       if (!res.ok && res.status !== 204) throw await responseError(res, "request failed");
     },
 
-    async fetchHostFile(path) {
-      const res = await agentFetch(`${base}/api/host/files/raw?path=${encodeURIComponent(path)}`);
+    async fetchHostFile(path, options) {
+      const res = await agentFetch(`${base}/api/host/files/raw?path=${encodeURIComponent(path)}`, { signal: options?.signal });
       if (!res.ok) throw await responseError(res, "download failed");
-      return res.blob();
+      return readBlob(res, options);
     },
 
-    async pushToDevices(targets, file, dest, conflict) {
-      const upload = await stageUpload(base, file);
+    async pushToDevices(targets, file, dest, conflict, options) {
+      const upload = await stageUpload(base, file, options);
       const res = await agentFetch(`${base}/api/device/push`, {
         method: "POST",
         headers: {
@@ -610,17 +649,20 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
           ...upload.headers,
         },
         body: upload.body,
+        signal: options?.signal,
       });
       if (!res.ok) throw await responseError(res, "request failed");
+      options?.onProgress?.(file.size, file.size);
       return (await res.json()) as DeviceCommandResponse;
     },
 
-    async pullFromDevice(deviceId, path) {
+    async pullFromDevice(deviceId, path, options) {
       const res = await agentFetch(
         `${base}/api/device/pull?deviceId=${encodeURIComponent(deviceId)}&path=${encodeURIComponent(path)}`,
+        { signal: options?.signal },
       );
       if (!res.ok) throw await responseError(res, "request failed");
-      return res.blob();
+      return readBlob(res, options);
     },
 
     async hostFileOp(op, path, dest) {

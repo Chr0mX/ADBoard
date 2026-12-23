@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { devicesClient } from "@/lib/api/client";
 import { loadAppIcon, loadAppMeta, typedIcon, badgeColor, type AppMeta } from "@/lib/api/app-icon";
 import type { Device } from "@/lib/devices/types";
@@ -37,6 +38,8 @@ export function AppEditor({
   onClose: () => void;
 }) {
   const library = useLibrary();
+  const formRef = useRef<HTMLFormElement>(null);
+  useFocusTrap(formRef);
   const categories = useMemo(() => categoriesOf(library.apps), [library.apps]);
   const online = devices.filter((d) => d.status === "online");
 
@@ -191,6 +194,7 @@ export function AppEditor({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" data-app-editor>
       <form
+        ref={formRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="add-app-title"

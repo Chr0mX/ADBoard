@@ -139,8 +139,9 @@ test("mobile manifest and metadata settings", () => {
   assert.match(layout, /capable: true/);
   assert.match(layout, /black-translucent/);
   assert.match(layout, /title: "ADBoard"/);
-  // maximum-scale=1 is deliberate: small fields must not trigger the iOS focus zoom.
-  assert.match(layout, /maximumScale: 1,/);
+  // No static maximum-scale: Android Chrome would obey it and lock pinch-zoom. iOS gets it at run time from the
+  // Text size setting (text-size-core.ts), where Safari ignores it for pinch but it stops the focus zoom.
+  assert.doesNotMatch(layout, /maximumScale/);
 });
 
 test("mobile header does not add a second top safe-area pad (the shell owns it)", () => {

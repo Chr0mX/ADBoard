@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import {
   MAX_REFERENCE,
   MIN_REFERENCE,
@@ -38,6 +39,8 @@ export function ImportDialog({
 }) {
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef);
   const [reference, setReference] = useState<Size | null>(null);
   const [mode, setMode] = useState<"add" | "replace">("add");
 
@@ -66,6 +69,7 @@ export function ImportDialog({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" data-macro-import>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

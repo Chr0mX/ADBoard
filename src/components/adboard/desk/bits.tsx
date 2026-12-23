@@ -3,6 +3,7 @@
 import { Check, Minus, X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useId, useRef, useState } from "react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import type { Device, DeviceOpResult } from "@/lib/devices/types";
 import { cn, sentenceCase } from "@/lib/utils";
 
@@ -189,6 +190,8 @@ export function ConfirmDialog({
   requirePhrase?: string;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef);
   const titleId = useId();
   const [typed, setTyped] = useState("");
   const phraseOk =
@@ -206,6 +209,7 @@ export function ConfirmDialog({
   return (
     <div data-confirm-open className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4">
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

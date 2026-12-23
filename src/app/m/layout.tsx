@@ -17,14 +17,13 @@ export const metadata: Metadata = {
 };
 
 /**
- * Edge to edge on iPhone (the shell pads the safe areas itself). Unlike the
- * desktop root, fields here are small (13 px), so maximum-scale=1 stops iOS
- * zooming in on focus. iPhone Safari ignores it for pinch-zoom, which still works.
+ * Edge to edge on iPhone (the shell pads the safe areas itself). No static maximum-scale: pinch-zoom stays on
+ * (WCAG 1.4.4). On iOS the Text size setting adds maximum-scale=1 for Compact (it stops the focus zoom and Safari
+ * ignores it for pinch); see components/adboard-m/text-size.ts.
  */
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   viewportFit: "cover",
   themeColor: "#0e141b",
 };

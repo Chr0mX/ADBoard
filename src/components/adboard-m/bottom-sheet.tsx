@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
@@ -24,6 +25,7 @@ export function BottomSheet({
   dataSheet?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  useFocusTrap(panel);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;

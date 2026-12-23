@@ -149,7 +149,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  // No maximumScale: people who need to pinch-zoom the page can (WCAG 1.4.4). iOS focus-zoom is avoided with
+  // 16 px fields on touch screens instead (globals.css, "Touch screens, outside the phone app").
   viewportFit: "cover",
   themeColor: "#0e141b",
 };

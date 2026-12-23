@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useStoredString } from "@/hooks/use-stored-flag";
-import { TEXT_SIZE_KEY, parseTextSize, viewportFor, type TextSize } from "@/components/adboard-m/text-size-core";
+import { TEXT_SIZE_KEY, isIosDevice, parseTextSize, viewportFor, type TextSize } from "@/components/adboard-m/text-size-core";
 
 /** More → Text size. Sets html[data-m-text] (the CSS scale) and the viewport zoom limit. */
 export function useTextSize() {
@@ -16,7 +16,7 @@ export function useTextSize() {
     const apply = () => {
       const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
       if (!meta) return;
-      const next = viewportFor(size, meta.content);
+      const next = viewportFor(size, meta.content, isIosDevice(navigator));
       if (meta.content !== next) meta.content = next;
     };
     apply();
