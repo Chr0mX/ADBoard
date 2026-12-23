@@ -468,6 +468,29 @@ async fn a_refused_action_follows_on_error() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_screen_that_cannot_be_captured_is_an_error_not_a_missing_text() {
+    struct Broken;
+    impl FrameProvider for Broken {
+        fn connected(&self) -> BoxFuture<'_, bool> {
+            Box::pin(async { true })
+        }
+        fn grab(&self) -> BoxFuture<'_, Result<Frame, FrameError>> {
+            Box::pin(async { Err(FrameError::Failed("screencap failed".into())) })
+        }
+    }
+    // A check that looks once: "not shown" must not be concluded from no picture.
+    let rig = Rig::new(Phone::still(Vec::new()));
+    let mut step = check("a", "Wrong password", Expect::Present);
+    step.timeout_ms = 0;
+    step.on_timeout = Transition::step("go");
+    let io = Io::live(Arc::new(Broken), reader(rig.reader.clone()), rig.phone.clone(), rig.trace.clone());
+    let done = engine::run(run_spec(flow(vec![step, key("go", "HOME")])), io, rig.control.clone()).await;
+    assert_eq!(done.reason, FlowReason::StaleFrame, "{}", done.message);
+    assert!(done.message.contains("screencap failed"), "{}", done.message);
+    assert!(rig.phone.done().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn missing_ocr_models_end_the_run() {
     struct Missing;
     impl OcrEngine for Missing {

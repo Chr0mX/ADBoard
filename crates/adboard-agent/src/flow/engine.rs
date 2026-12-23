@@ -348,6 +348,9 @@ impl Engine {
         let mut deadline = Instant::now() + timeout;
         let mut force = false;
         let mut errors = 0;
+        // Did any look reach a verdict? A screen never seen is not "text not found".
+        let mut seen = false;
+        let mut failure = None;
         let what = name_of(step);
         let roi = step.roi.map(Area::from);
         loop {
@@ -356,6 +359,7 @@ impl Engine {
             match self.fresh_frame().await? {
                 Err(message) => {
                     errors += 1;
+                    failure = Some((FlowReason::StaleFrame, format!("Cannot get a picture of the screen: {message}")));
                     if errors >= MAX_READ_ERRORS {
                         return Ok(Look::Failed(FlowReason::StaleFrame, format!("Cannot get a picture of the screen: {message}")));
                     }
@@ -366,6 +370,7 @@ impl Engine {
                         Err(OcrError::Unavailable(message)) => return Err(Halt(FlowReason::OcrError, message)),
                         Err(OcrError::Failed(message)) => {
                             errors += 1;
+                            failure = Some((FlowReason::OcrError, format!("Cannot read the screen: {message}")));
                             if errors >= MAX_READ_ERRORS {
                                 return Ok(Look::Failed(FlowReason::OcrError, format!("Cannot read the screen: {message}")));
                             }
@@ -373,6 +378,7 @@ impl Engine {
                         Ok(Some(hit)) => return Ok(Look::Met(frame, hit)),
                         Ok(None) => {
                             errors = 0;
+                            seen = true;
                             self.emit(FlowEvent { state: "looking".into(), step_id: Some(step.id.clone()), roi: roi.map(to_box), frame_age_ms: Some(age), ..Default::default() });
                         }
                     }
@@ -395,6 +401,9 @@ impl Engine {
                     deadline = Instant::now() + timeout;
                     force = true;
                     continue;
+                }
+                if let (false, Some((reason, message))) = (seen, failure) {
+                    return Ok(Look::Failed(reason, message));
                 }
                 let after = if step.timeout_ms > 0 { format!(" after {}", wait_text(step.timeout_ms)) } else { String::new() };
                 let message = match (step.kind, step.expect) {
