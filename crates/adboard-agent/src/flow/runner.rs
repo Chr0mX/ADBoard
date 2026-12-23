@@ -44,7 +44,8 @@ impl EventEmitter for Emitter {
                 "matched" => Some("found"),
                 "action" => {
                     s.touches += 1;
-                    if let Some(target) = event.target {
+                    // Ripples mean a touch happened; a dry run's target is drawn by the overlay only.
+                    if let Some(target) = event.target.filter(|_| !event.dry_run) {
                         s.touch_seq += 1;
                         s.last_points = std::iter::once(target).chain(event.target_to).collect();
                         s.last_device_ids = vec![self.device_id.clone()];

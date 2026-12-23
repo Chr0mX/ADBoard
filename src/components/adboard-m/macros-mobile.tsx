@@ -1,11 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, Download, MoreHorizontal, Pencil, Play, Plus, Search, Square, Trash2, Undo2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, Download, GitBranch, MoreHorizontal, Pencil, Play, Plus, Search, Square, Trash2, Undo2 } from "lucide-react";
+import { FLOW_TAB } from "@/lib/macro/flow-core";
+import { FlowStage } from "@/components/adboard/macros/flow-stage";
+import { FlowSteps } from "@/components/adboard/macros/flow-steps";
+import { makeFlowCopy } from "@/components/adboard/macros/flow-draft";
 import { Switch } from "@/components/ui/switch";
 import { saveTextFile } from "@/lib/api/download";
 import { UNTITLED_MACRO, macroFileName, uniqueName } from "@/lib/adboard-files";
-import { MAX_STEPS, MAX_TABS, MAX_GROUP_LENGTH, cleanGroup, cycleMs, exportMacroFile, stepKind, type ImportResult, type MacroStep, type MacroTab } from "@/lib/macro/core";
+import {
+  enabledCount,
+  stepCount, MAX_STEPS, MAX_TABS, MAX_GROUP_LENGTH, cleanGroup, cycleMs, exportMacroFile, stepKind, type ImportResult, type MacroStep, type MacroTab } from "@/lib/macro/core";
 import { UNGROUPED, buildLibrary, groupNames, parseSort } from "@/lib/macro/groups";
 import { createPlaceHistory } from "@/lib/macro/place-history";
 import { addTab, deleteTab, duplicateTab, importTabs, moveTab, patchTab, setActiveTab, useMacroWorkspace } from "@/lib/macro/store";
@@ -98,8 +104,8 @@ export function MacrosMobile() {
     else next.add(key);
     setStoredCollapsed(JSON.stringify([...next]));
   };
-  const create = () => {
-    const created = addTab({ name: UNTITLED_MACRO, ...(active?.group ? { group: active.group } : {}) });
+  const create = (flow = false) => {
+    const created = addTab({ name: UNTITLED_MACRO, ...(active?.group ? { group: active.group } : {}), ...(flow ? FLOW_TAB() : {}) });
     if (created) {
       setQuery("");
       setView("editor");
@@ -150,9 +156,14 @@ export function MacrosMobile() {
               </select>
             </label>
             {!runOnly && (
-              <button type="button" onClick={create} disabled={tabs.length >= MAX_TABS} className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--pc-accent)] disabled:opacity-50" data-macro-new-tab>
-                <Plus className="size-4" aria-hidden /> New
-              </button>
+              <>
+                <button type="button" onClick={() => create()} disabled={tabs.length >= MAX_TABS} className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--pc-accent)] disabled:opacity-50" data-macro-new-tab>
+                  <Plus className="size-4" aria-hidden /> New
+                </button>
+                <button type="button" onClick={() => create(true)} disabled={tabs.length >= MAX_TABS} className="inline-flex min-h-11 items-center gap-1 px-2 text-sm text-[var(--pc-accent)] disabled:opacity-50" data-macro-new-flow>
+                  <GitBranch className="size-4" aria-hidden /> Flow
+                </button>
+              </>
             )}
           </div>
           {notice && (
@@ -212,7 +223,8 @@ export function MacrosMobile() {
                           <span className="min-w-0 flex-1">
                             <span className="block truncate text-[var(--pc-ink)]">{tab.name}</span>
                             <span className="block truncate text-xs text-[var(--pc-muted)]">
-                              {tab.steps.length} step{tab.steps.length === 1 ? "" : "s"}
+                              {tab.flow ? "flow · " : ""}
+                              {stepCount(tab)} step{stepCount(tab) === 1 ? "" : "s"}
                               {live ? (paused ? " · paused" : " · running") : tab.stop.mode === "infinite" ? " · loop ∞" : ""}
                             </span>
                           </span>
@@ -271,7 +283,7 @@ export function MacrosMobile() {
           title={`Delete “${confirmDelete.name}”?`}
           body={
             <>
-              Its {confirmDelete.steps.length} step{confirmDelete.steps.length === 1 ? "" : "s"} and settings are removed from this browser.
+              Its {stepCount(confirmDelete)} step{stepCount(confirmDelete) === 1 ? "" : "s"} and settings are removed from this browser.
               {isRunning(confirmDelete.id) ? " It is running and will be stopped." : ""} Export it first to keep a copy.
             </>
           }
@@ -340,7 +352,7 @@ function Editor({
   const index = tabs.indexOf(tab);
   const targets = devices.filter((d) => tab.targetIds.includes(d.id));
   const onlineTargets = targets.filter((d) => d.status === "online");
-  const enabled = tab.steps.filter((s) => s.enabled).length;
+  const enabled = enabledCount(tab);
   const names = groupNames(tabs);
 
   const [draft, setDraft] = useState(tab.name);
@@ -370,6 +382,7 @@ function Editor({
   const menuItems: Array<{ label: string; icon: typeof Copy; disabled?: boolean; run: () => void; attr: string }> = [
     { label: "Rename", icon: Pencil, run: focusName, attr: "data-macro-rename" },
     { label: "Duplicate", icon: Copy, disabled: tabs.length >= MAX_TABS, run: () => duplicateTab(tab.id), attr: "data-macro-duplicate" },
+    ...(tab.flow ? [] : [{ label: "Make a flow copy", icon: GitBranch, disabled: tabs.length >= MAX_TABS || tab.steps.length === 0, run: () => void makeFlowCopy(tab).then(onNotice), attr: "data-macro-flow-copy" }]),
     { label: "Move up in the list", icon: ChevronLeft, disabled: !canReorder || index <= 0, run: () => moveTab(tab.id, -1), attr: "data-macro-move-up" },
     { label: "Move down in the list", icon: ChevronRight, disabled: !canReorder || index >= tabs.length - 1, run: () => moveTab(tab.id, 1), attr: "data-macro-move-down" },
     { label: "Export this macro", icon: Download, run: () => void saveTextFile(exportMacroFile([tab]), macroFileName(tab.name), "application/json"), attr: "data-macro-export-this" },
@@ -407,7 +420,8 @@ function Editor({
           )}
           <p className="px-1 text-xs text-[var(--pc-muted)]">
             {tab.group ? `${tab.group} · ` : ""}
-            {tab.reference.width}×{tab.reference.height} · {tab.steps.length} step{tab.steps.length === 1 ? "" : "s"} · ≈ {formatMs(cycleMs(tab))}
+            {tab.flow ? "Flow" : `${tab.reference.width}×${tab.reference.height}`} · {stepCount(tab)} step{stepCount(tab) === 1 ? "" : "s"}
+            {tab.flow ? "" : ` · ≈ ${formatMs(cycleMs(tab))}`}
           </p>
         </div>
         {!runOnly && (
@@ -607,6 +621,59 @@ function Steps({ tab, devices, activeDevice }: { tab: MacroTab; devices: Device[
   };
   const setSteps = (steps: MacroStep[]) => patchTab(tab.id, (t) => ({ ...t, steps }));
   const previewDevice = devices.find((d) => d.id === previewId && hasScreen(d)) ?? null;
+  if (tab.flow) {
+    const stage = (height: string) => (
+      <FlowStage
+        key={previewDevice?.id ?? "reference"}
+        tab={tab}
+        device={previewDevice}
+        live={live && previewDevice?.status === "online"}
+        selectedStepId={selectedStepId}
+        onSelect={setSelected}
+        maxHeight={height}
+      />
+    );
+    return (
+      <div className="flex flex-col gap-3" data-macro-workspace={tab.name}>
+        <PreviewChips devices={devices} previewDevice={previewDevice} activeDevice={activeDevice} tab={tab} onPick={setPreview} />
+        {!placeOpen && stage("44dvh")}
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setPlaceOpen(true)} className={cn(btn, "flex-1 border-[var(--pc-accent)] font-semibold text-[var(--pc-accent)]")} data-m-flow-full>
+            <Crosshair className="size-4" aria-hidden /> Edit on the phone screen
+          </button>
+          {previewDevice && (
+            <label className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-[var(--pc-line)] px-3 text-xs text-[var(--pc-ink)]">
+              Live
+              <Switch checked={live} onChange={() => setLive(!live)} data-macro-live-toggle aria-label="Live video" />
+            </label>
+          )}
+        </div>
+        <FlowSteps tab={tab} device={previewDevice ?? targets.find((d) => d.status === "online") ?? null} selectedStepId={selectedStepId} onSelect={setSelected} />
+        {placeOpen && (
+          <BottomSheet title={tab.name} full dataSheet="flow-record" onClose={() => setPlaceOpen(false)}>
+            <label className="flex shrink-0 items-center gap-1.5 text-xs text-[var(--pc-muted)]">
+              Show on
+              <select
+                value={previewDevice?.id ?? "reference"}
+                onChange={(event) => setPreview(event.target.value)}
+                className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-[var(--pc-ink)]"
+                data-place-device
+              >
+                {devices.filter(hasScreen).map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                    {d.id === activeDevice?.id ? " (in Control)" : ""}
+                  </option>
+                ))}
+                <option value="reference">Reference {tab.reference.width}×{tab.reference.height}</option>
+              </select>
+            </label>
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">{stage("calc(100dvh - 18rem)")}</div>
+          </BottomSheet>
+        )}
+      </div>
+    );
+  }
   const previewProps = {
     tab,
     selectedStepId,

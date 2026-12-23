@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import {
+  stepCount,
   MAX_REFERENCE,
   MIN_REFERENCE,
   REFERENCE_PRESETS,
@@ -64,7 +65,7 @@ export function ImportDialog({
     return () => window.removeEventListener("keydown", onKey);
   }, [onCancel]);
 
-  const steps = result?.tabs.reduce((sum, t) => sum + t.steps.length, 0) ?? 0;
+  const steps = result?.tabs.reduce((sum, t) => sum + stepCount(t), 0) ?? 0;
   const multi = result?.tabs.reduce((sum, t) => sum + t.steps.filter((s) => s.fingers.length > 1).length, 0) ?? 0;
 
   return (

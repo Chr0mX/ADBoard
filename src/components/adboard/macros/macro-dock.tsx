@@ -27,6 +27,8 @@ import { stepTitle } from "@/components/adboard/macros/step-list";
 import { textStepSummary } from "@/components/adboard/macros/text-step";
 import { appStepSummary } from "@/components/adboard/macros/app-step";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
+import { enabledCount, stepCount } from "@/lib/macro/core";
+import { flowStepSummary, flowStepTitle } from "@/lib/macro/flow-core";
 import {
   LoopControl,
   MacroSyncNote,
@@ -82,7 +84,7 @@ export function MacroDock({
   const snapshot = runFor(tab.id);
   const targets = source === "control" ? controlTargets : devices.filter((d) => tab.targetIds.includes(d.id));
   const online = phoneMode ? (phone.status === "online" ? [phone] : []) : targets.filter((d) => d.status === "online");
-  const enabled = tab.steps.filter((s) => s.enabled).length;
+  const enabled = enabledCount(tab);
   const previewDevice =
     phone && phone.resolution.width > 0 ? phone : online.find((d) => d.resolution.width > 0) ?? null;
   const startError = phone ? phoneStartError(phone.id) : null;
@@ -121,7 +123,8 @@ export function MacroDock({
           {workspace.tabs.map((t) => (
             <option key={t.id} value={t.id}>
               {isRunning(t.id) ? "● " : ""}
-              {t.name} ({t.steps.length} step{t.steps.length === 1 ? "" : "s"})
+              {t.name} ({t.flow ? "flow, " : ""}
+              {stepCount(t)} step{stepCount(t) === 1 ? "" : "s"})
             </option>
           ))}
         </select>
@@ -207,6 +210,17 @@ export function MacroDock({
           {runLabel(tab, online.length)}
         </button>
       )}
+      {tab.flow && phoneMode && !phoneLive && (
+        <button
+          type="button"
+          disabled={online.length === 0 || enabled === 0}
+          onClick={() => void startPhone(phone, tab, undefined, { dryRun: true })}
+          className="pc-toggle pc-toggle-md justify-center"
+          data-macro-dock-dry-run
+        >
+          Dry run on {phone.name}
+        </button>
+      )}
       {!running && enabled === 0 && <p className="text-xs text-[var(--pc-muted)]">This tab has no enabled steps.</p>}
       {!running && enabled > 0 && online.length === 0 && (
         <p className="text-xs text-[var(--pc-muted)]">
@@ -251,6 +265,7 @@ export function MacroDock({
           onMoveFinger={() => {}}
           onPlace={() => {}}
           readOnly
+          emptyHint={!tab.flow}
         />
       )}
 
@@ -299,6 +314,30 @@ function DockSteps({
   onSelect: (id: string | null) => void;
   onTest: (id: string) => void;
 }) {
+  if (tab.flow) {
+    const steps = tab.flow.steps;
+    if (steps.length === 0) return null;
+    return (
+      <ol className="flex flex-col gap-1" aria-label="Flow steps" data-macro-dock-steps>
+        {steps.map((step, index) => (
+          <li key={step.id} className={cn("flex items-center gap-1 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] pl-1", !step.enabled && "opacity-50")}>
+            <span className="flex min-h-10 min-w-0 flex-1 items-center gap-2">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full text-meta font-semibold text-[#071016]" style={{ backgroundColor: stepColor(index) }}>
+                {index + 1}
+              </span>
+              <span className="min-w-0 truncate text-xs text-[var(--pc-ink)]">
+                {flowStepTitle(step)}
+                <span className="ml-1.5 text-meta text-[var(--pc-muted)]">{flowStepSummary(step, steps)}</span>
+              </span>
+            </span>
+            <IconButton label={`Test step ${index + 1}`} disabled={!canTest} onClick={() => onTest(step.id)} tone="accent">
+              <Play className="size-4" aria-hidden />
+            </IconButton>
+          </li>
+        ))}
+      </ol>
+    );
+  }
   if (tab.steps.length === 0) return null;
   return (
     <ol className="flex flex-col gap-1" aria-label="Steps" data-macro-dock-steps>

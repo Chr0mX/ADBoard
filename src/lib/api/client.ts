@@ -1,3 +1,5 @@
+import { receiveFlowEvent } from "@/lib/macro/flow";
+import type { FlowEvent } from "@/lib/macro/flow-types";
 import { MOCK_DEVICES } from "@/lib/devices/mock-data";
 import { responseError } from "@/lib/api/http-error";
 import type {
@@ -790,8 +792,11 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
                   devices?: Device[];
                   device?: Device;
                   session?: SessionStatus;
+                  event?: FlowEvent;
                 };
-                if (msg.type === "devices" && Array.isArray(msg.devices)) {
+                if (msg.type === "macro_flow" && msg.event) {
+                  receiveFlowEvent(msg.event);
+                } else if (msg.type === "devices" && Array.isArray(msg.devices)) {
                   refresh.invalidate();
                   onDevices(msg.devices);
                 } else if (msg.type === "device_updated" && msg.device) {
