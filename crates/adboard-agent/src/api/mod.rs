@@ -6,6 +6,7 @@ mod wireless;
 mod macros;
 mod flows;
 mod account;
+mod mcp_settings;
 mod admin;
 mod auth;
 mod guard;
@@ -16,6 +17,7 @@ mod ws;
 mod ws_close;
 mod video_diag;
 use account::*;
+use mcp_settings::*;
 use auth::*;
 use guard::{authorize, op_is_read_only};
 pub(crate) use guard::{device_json, scrub_target_ids, visible_devices, visible_ids, Ctx};
@@ -223,6 +225,8 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/phones/{id}/meta", axum::routing::put(admin::phone_meta))
         .route("/api/phones/{id}/groups", axum::routing::put(admin::phone_groups))
         .route("/api/auth/settings", get(access_settings_get).put(access_settings_put))
+        .route("/api/auth/mcp", get(mcp_settings_get).put(mcp_settings_put))
+        .route("/api/auth/mcp/token", post(mcp_token_create))
         .route("/api/devices", get(list_devices))
         .route(
             "/api/devices/wireless",
@@ -353,24 +357,19 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         router = router.route("/", get(ui_not_bundled));
     }
 
-    // MCP has its own sign-in, so it is added after the layers below, not under them.
-    let mcp = crate::mcp::from_env(&state, &auth);
-
     let router = router
         .layer(middleware::from_fn_with_state(state.clone(), authorize))
         .layer(middleware::from_fn_with_state(state.clone(), require_api_token))
         .layer(middleware::from_fn(auth_context))
         .layer(middleware::from_fn(legacy_headers))
-        .layer(Extension(auth))
+        .layer(Extension(Arc::clone(&auth)))
         .layer(middleware::from_fn(cache_headers))
         .layer(middleware::from_fn(security_headers))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
-        .with_state(state);
-    match mcp {
-        Some(mcp) => router.merge(mcp),
-        None => router,
-    }
+        .with_state(state.clone());
+    // MCP has its own sign-in, so its route is added after the layers above, not under them.
+    crate::mcp::mount(router, &state, &auth)
 }
 
 fn build_cors_layer() -> CorsLayer {

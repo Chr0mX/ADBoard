@@ -6,6 +6,7 @@
 
 import { httpErrorMessage } from "@/lib/api/http-error";
 import type { AccessState, AccessValues } from "@/lib/desk/access-settings-core";
+import type { McpDraft, McpState } from "@/lib/desk/mcp-settings-core";
 import { decodeCreationOptions, decodeRequestOptions, encodeAssertion, encodeRegistration } from "@/lib/api/passkeys";
 import type { Capabilities, Role } from "@/lib/access/access-core";
 
@@ -350,4 +351,19 @@ export async function saveAccessSettings(currentPassword: string, changes: Parti
   const state = await accountCall<AccessState & { csrf?: string }>("PUT", "/api/auth/settings", { currentPassword, ...changes });
   if (state.csrf) csrfToken = state.csrf;
   return state;
+}
+
+/** The MCP server's switches, account and address. */
+export async function fetchMcpSettings(): Promise<McpState> {
+  return accountCall("GET", "/api/auth/mcp");
+}
+
+/** Save the changed fields. Needs the account password again; applies at once. */
+export async function saveMcpSettings(currentPassword: string, changes: Partial<McpDraft>): Promise<McpState> {
+  return accountCall("PUT", "/api/auth/mcp", { currentPassword, ...changes });
+}
+
+/** A new MCP token, replacing any earlier one. `newToken` in the answer is the only place it appears. */
+export async function createMcpToken(currentPassword: string): Promise<McpState> {
+  return accountCall("POST", "/api/auth/mcp/token", { currentPassword });
 }

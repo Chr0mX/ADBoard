@@ -184,7 +184,11 @@ async fn push(cx: &Context, caller: &Caller, args: PushArgs) -> ToolResult {
     if !dest.ends_with('/') {
         dest.push('/');
     }
-    let (root, file, max) = (cx.files_root.clone(), args.file, cx.settings.max_file_bytes);
+    let (root, file, max) = (
+        cx.files_root(),
+        args.file,
+        caller.settings.limits.max_file_bytes,
+    );
     let (name, bytes) = blocking(move || read_for_push(&root, &file, max)).await?;
     let response = cx
         .state
@@ -228,7 +232,7 @@ async fn pull(cx: &Context, caller: &Caller, args: PullArgs) -> ToolResult {
             "that file's name cannot be used on this computer",
         ));
     }
-    let (root, max) = (cx.files_root.clone(), cx.settings.max_file_bytes);
+    let (root, max) = (cx.files_root(), caller.settings.limits.max_file_bytes);
     let (path, size) = blocking(move || keep_download(&root, &name, staged.path(), max)).await?;
     Ok(CallToolResult::structured(
         json!({ "ok": true, "deviceId": device.id, "file": path, "bytes": size }),
@@ -249,7 +253,7 @@ impl Server {
         reply(
             async {
                 self.cx.admin(&caller(&context)?, "mcp list_files")?;
-                let root = self.cx.files_root.clone();
+                let root = self.cx.files_root();
                 blocking(move || list(&root, &args.dir)).await
             }
             .await,

@@ -111,7 +111,7 @@ pub async fn devices_value(cx: &Context, caller: &Caller) -> Value {
 
 /// The stored macro tabs, with phones this caller may not see taken out.
 async fn macro_tabs(cx: &Context, caller: &Caller) -> (u64, Vec<Value>) {
-    let Some(stored) = cx.store.get("macros") else {
+    let Some(stored) = cx.store().get("macros") else {
         return (0, Vec::new());
     };
     let mut value = stored.value;
@@ -219,7 +219,7 @@ pub async fn health_value(cx: &Context, caller: &Caller) -> Value {
         "phones": visible.len(),
         "online": online,
         "running": running,
-        "controlEnabled": cx.settings.control,
+        "controlEnabled": caller.settings.control,
         "mockFleet": cx.state.inner.adb_path.is_none(),
         "textReading": ocr::models_dir().is_some(),
     })
@@ -344,11 +344,14 @@ async fn screenshot_of(cx: &Context, caller: &Caller, args: ScreenshotArgs) -> T
     let png = snapshots::picture(&cx.state, &device.id)
         .await
         .map_err(snapshot_error)?;
-    let max_px = args.max_px.unwrap_or(cx.settings.snapshot_max_px).clamp(
-        SMALLEST_SIDE,
-        cx.settings.snapshot_max_px.max(SMALLEST_SIDE),
-    );
-    let max_bytes = cx.settings.snapshot_max_bytes;
+    let max_px = args
+        .max_px
+        .unwrap_or(caller.settings.limits.snapshot_max_px)
+        .clamp(
+            SMALLEST_SIDE,
+            caller.settings.limits.snapshot_max_px.max(SMALLEST_SIDE),
+        );
+    let max_bytes = caller.settings.limits.snapshot_max_bytes;
     let picture = tokio::task::spawn_blocking(move || fit(png, max_px, max_bytes))
         .await
         .map_err(|_| ToolError::internal())?
@@ -578,7 +581,7 @@ impl Server {
             async {
                 self.cx
                     .admin(&caller(&context)?, "mcp list_macro_revisions")?;
-                done(json!({ "revisions": self.cx.store.history("macros").unwrap_or_default() }))
+                done(json!({ "revisions": self.cx.store().history("macros").unwrap_or_default() }))
             }
             .await,
         )

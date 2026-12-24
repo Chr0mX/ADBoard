@@ -1,7 +1,7 @@
 //! The MCP server: ADBoard's phones, screen reading, macros and Files folder for MCP clients, at `/mcp` (Streamable
 //! HTTP). See `docs/mcp.md`.
 //!
-//! It is off unless `ADBOARD_MCP=1`, and reuses what the web UI uses: the same accounts and per-phone levels, the
+//! It is off until switched on (Settings in the web UI, or `ADBOARD_MCP=1`), and reuses what the web UI uses: the same accounts and per-phone levels, the
 //! same input and OCR code, the same one-run-per-phone lock. Requests are answered one by one, with no MCP
 //! session, so a change to an account takes effect on the next call.
 
@@ -11,11 +11,13 @@ mod errors;
 mod files;
 mod read;
 mod resources;
+mod settings;
 #[cfg(test)]
 mod tests;
 
-pub use auth::Caller;
+pub use auth::{principal_for, Caller};
 pub use errors::{Code, ToolError};
+pub use settings::{resolve, Account, Effective, Env, McpConfig, Saved, VAR_TOKEN};
 
 use crate::access::Level;
 use crate::auth_log;
@@ -45,94 +47,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
+use tower::Layer;
 
 /// The largest request body. Files are never sent through MCP, only their names.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
-/// Shortest token accepted: a short one can be guessed.
-const MIN_TOKEN_CHARS: usize = 16;
 /// Flow events kept per phone for `get_runs`.
 const EVENTS_KEPT: usize = 50;
-
-#[derive(Clone, Debug)]
-pub struct Settings {
-    pub token: String,
-    /// The account the token acts as. Needed once ADBoard has accounts.
-    pub user: Option<String>,
-    /// Allow input, live macro runs and file transfers.
-    pub control: bool,
-    /// Accept clients other than this computer.
-    pub remote: bool,
-    /// Screenshots are scaled down until neither side is longer than this.
-    pub snapshot_max_px: u32,
-    pub snapshot_max_bytes: usize,
-    pub max_file_bytes: u64,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            token: String::new(),
-            user: None,
-            control: false,
-            remote: false,
-            snapshot_max_px: 2048,
-            snapshot_max_bytes: 4 * 1024 * 1024,
-            max_file_bytes: 256 * 1024 * 1024,
-        }
-    }
-}
-
-impl Settings {
-    /// `Ok(None)` when MCP is off. `Err` says why it was asked for but cannot start.
-    pub fn from_env() -> Result<Option<Settings>, String> {
-        if !crate::env::truthy("MCP") {
-            return Ok(None);
-        }
-        let text = |name: &str| {
-            crate::env::var(name)
-                .ok()
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        };
-        let number = |name: &str, default: u64, low: u64, high: u64| {
-            text(name)
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(default)
-                .clamp(low, high)
-        };
-        let token = text("MCP_TOKEN").unwrap_or_default();
-        if token.chars().count() < MIN_TOKEN_CHARS {
-            return Err(format!(
-                "ADBOARD_MCP=1 needs ADBOARD_MCP_TOKEN of at least {MIN_TOKEN_CHARS} characters"
-            ));
-        }
-        let defaults = Settings::default();
-        Ok(Some(Settings {
-            token,
-            user: text("MCP_USER"),
-            control: crate::env::truthy("MCP_CONTROL"),
-            remote: crate::env::truthy("MCP_REMOTE"),
-            snapshot_max_px: number(
-                "MCP_SNAPSHOT_MAX_PX",
-                u64::from(defaults.snapshot_max_px),
-                320,
-                4096,
-            ) as u32,
-            snapshot_max_bytes: number(
-                "MCP_SNAPSHOT_MAX_BYTES",
-                defaults.snapshot_max_bytes as u64,
-                64 * 1024,
-                16 * 1024 * 1024,
-            ) as usize,
-            max_file_bytes: number(
-                "MCP_MAX_FILE_BYTES",
-                defaults.max_file_bytes,
-                1,
-                crate::uploads::MAX_UPLOAD_BYTES,
-            ),
-        }))
-    }
-}
 
 /// Cancelled when the agent stops.
 fn stopping() -> &'static CancellationToken {
@@ -145,39 +65,52 @@ pub fn shutdown() {
     stopping().cancel();
 }
 
-/// What the tools work with. The agent gives its own store, run registry and Files folder; tests give theirs.
+/// What the tools work with. The agent's own store, run registry and Files folder unless a test gives others.
 #[derive(Clone)]
 pub struct Context {
     pub state: AppState,
     pub auth: Arc<WebAuth>,
-    pub settings: Arc<Settings>,
-    pub store: &'static SharedStore,
+    store: Option<&'static SharedStore>,
     pub runs: &'static MacroRuns,
-    pub files_root: PathBuf,
+    files_root: Option<PathBuf>,
     events: Arc<Mutex<HashMap<String, VecDeque<FlowEvent>>>>,
     /// Input this server is sending right now, so `stop_run` can lift those fingers too.
     inflight: Arc<Mutex<HashMap<String, Vec<Arc<RunControl>>>>>,
 }
 
 impl Context {
-    pub fn new(
-        state: AppState,
-        auth: Arc<WebAuth>,
-        settings: Settings,
+    pub fn new(state: AppState, auth: Arc<WebAuth>) -> Self {
+        Self {
+            state,
+            auth,
+            store: None,
+            runs: crate::macro_runner::runs(),
+            files_root: None,
+            events: Arc::default(),
+            inflight: Arc::default(),
+        }
+    }
+
+    /// Its own macro store, run registry and Files folder.
+    #[cfg(test)]
+    fn apart(
+        mut self,
         store: &'static SharedStore,
         runs: &'static MacroRuns,
         files_root: PathBuf,
     ) -> Self {
-        Self {
-            state,
-            auth,
-            settings: Arc::new(settings),
-            store,
-            runs,
-            files_root,
-            events: Arc::default(),
-            inflight: Arc::default(),
-        }
+        (self.store, self.runs, self.files_root) = (Some(store), runs, Some(files_root));
+        self
+    }
+
+    pub fn store(&self) -> &'static SharedStore {
+        self.store.unwrap_or_else(crate::shared_store::store)
+    }
+
+    pub fn files_root(&self) -> PathBuf {
+        self.files_root
+            .clone()
+            .unwrap_or_else(crate::device_ops::files_root)
     }
 
     /// Keep each phone's recent flow events: the run list only holds the latest one.
@@ -519,9 +452,9 @@ impl ServerHandler for Server {
                 .unwrap_or(true)
         });
         let started = Instant::now();
-        let result = if NEEDS_CONTROL.contains(&name.as_str()) && !self.cx.settings.control {
+        let result = if NEEDS_CONTROL.contains(&name.as_str()) && !caller.settings.control {
             ToolError::forbidden(
-                "Control over MCP is off. Set ADBOARD_MCP_CONTROL=1 on the ADBoard computer.",
+                "Control over MCP is off. Allow it in ADBoard's settings (MCP server).",
             )
             .into_result()
         } else {
@@ -561,14 +494,16 @@ impl ServerHandler for Server {
     }
 }
 
-/// `/mcp`, behind its own gate. It is merged beside the web UI's routes, not under their sign-in layers: those take
-/// a browser's session, and MCP takes only the MCP token.
-pub fn router(cx: Context) -> Router {
-    cx.collect_events();
-    let gate = auth::Gate {
-        settings: Arc::clone(&cx.settings),
-        auth: Arc::clone(&cx.auth),
-    };
+/// `router` with `/mcp` added, behind its own gate. Call this after the web UI's sign-in layers are applied: those
+/// take a browser's session, and MCP takes only the MCP token. (One added route, not a merged router: `merge` would
+/// also replace the web UI's fallback and its sign-in layers.) The route is always there, so the switch in the web
+/// UI works at once; while MCP is off the gate answers 404.
+pub fn add_route(router: Router, cx: Context) -> Router {
+    // Routers are also built where no tasks can run (some tests); nothing calls MCP there.
+    if tokio::runtime::Handle::try_current().is_ok() {
+        cx.collect_events();
+    }
+    let auth = Arc::clone(&cx.auth);
     let server = Server::new(cx);
     let config = StreamableHttpServerConfig::default()
         .with_legacy_session_mode(false)
@@ -582,34 +517,26 @@ pub fn router(cx: Context) -> Router {
         Arc::new(NeverSessionManager::default()),
         config,
     );
-    Router::new()
-        .route_service("/mcp", service)
-        .layer(middleware::from_fn_with_state(gate, auth::gate))
+    router.route_service(
+        "/mcp",
+        middleware::from_fn_with_state(auth, auth::gate).layer(service),
+    )
 }
 
-/// The agent's `/mcp` when the settings ask for one.
-pub fn from_env(state: &AppState, auth: &Arc<WebAuth>) -> Option<Router> {
-    match Settings::from_env() {
-        Ok(Some(settings)) => {
-            tracing::info!(
-                control = settings.control,
-                remote = settings.remote,
-                "MCP server on /mcp"
-            );
-            let cx = Context::new(
-                state.clone(),
-                Arc::clone(auth),
-                settings,
-                crate::shared_store::store(),
-                crate::macro_runner::runs(),
-                crate::device_ops::files_root(),
-            );
-            Some(router(cx))
-        }
-        Ok(None) => None,
-        Err(error) => {
-            tracing::error!(target: "mcp", "{error}; MCP is off");
-            None
+/// The agent's `/mcp`, and a line in the log about its state at start.
+pub fn mount(router: Router, state: &AppState, auth: &Arc<WebAuth>) -> Router {
+    match auth.mcp.current() {
+        Some(settings) => tracing::info!(
+            control = settings.control,
+            remote = settings.remote,
+            "MCP server on /mcp"
+        ),
+        None => {
+            let effective = auth.mcp.effective();
+            if let Some(problem) = effective.token_problem.filter(|_| effective.enabled) {
+                tracing::error!(target: "mcp", "MCP is switched on but cannot start: {problem}");
+            }
         }
     }
+    add_route(router, Context::new(state.clone(), Arc::clone(auth)))
 }

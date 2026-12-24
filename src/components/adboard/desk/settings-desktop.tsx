@@ -11,6 +11,7 @@ import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-ca
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody, TaskbarBody, TaskbarReset } from "@/components/adboard/desk/settings-panel";
 import { AccessBody } from "@/components/adboard/desk/access-settings";
+import { McpBody } from "@/components/adboard/desk/mcp-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
 
@@ -56,6 +57,9 @@ export function SettingsDesktop() {
           { id: "access", label: "Access and proxy", group: "Alerts and account", title: "Access and proxy", blurb: "Skip sign-in on this computer, and tell ADBoard about your reverse proxy.", body: <AccessBody /> } satisfies Entry,
           { id: "auth-log", label: "Sign-in log", group: "Alerts and account", title: "Sign-in log", blurb: "Who signed in, how, and from which address.", body: <AuthLogBody /> } satisfies Entry,
         ]
+      : []),
+    ...(hasAccount
+      ? [{ id: "mcp", label: "MCP server", group: "Alerts and account", title: "MCP server", blurb: "Let AI clients see and control your phones.", body: <McpBody /> } satisfies Entry]
       : []),
   ];
   const categories: SettingsCategory[] = entries.map(({ id, label, group }) => ({ id, label, group }));

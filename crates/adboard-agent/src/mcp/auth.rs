@@ -1,11 +1,12 @@
 //! The gate in front of `/mcp`. It runs before the MCP server reads a byte of the body.
 //!
-//! An MCP client is a program, not a page: it sends a bearer token and no `Origin`. The token is the one set in
-//! `ADBOARD_MCP_TOKEN`; it acts as the account named in `ADBOARD_MCP_USER`, looked up again on every request, so
-//! disabling that account or changing what it may do takes effect at once.
+//! An MCP client is a program, not a page: it sends a bearer token and no `Origin`. The token and the account it
+//! acts as come from the settings in force when the request arrives (see [`super::settings`]); the account is looked
+//! up again on every request, so disabling it or changing what it may do takes effect at once. While MCP is off,
+//! `/mcp` answers like any address that does not exist.
 
-use super::Settings;
-use crate::api::{host_is_direct, tokens_match, Ctx};
+use super::settings::{Account, Settings};
+use crate::api::{host_is_direct, Ctx};
 use crate::auth_log::{self, Entry};
 use crate::principal::Principal;
 use crate::proxy::ClientInfo;
@@ -23,11 +24,13 @@ use std::time::Duration;
 const RATE_MAX: u32 = 120;
 const RATE_WINDOW: Duration = Duration::from_secs(10);
 
-/// Who a request acts as. Stored with the request; the tools read it from there, never from anything the client says.
+/// Who a request acts as, and the settings it is served with. Stored with the request; the tools read both from
+/// there, never from anything the client says.
 #[derive(Clone)]
 pub struct Caller {
     pub principal: Principal,
     pub client: ClientInfo,
+    pub settings: Arc<Settings>,
     agent: Option<HeaderValue>,
 }
 
@@ -41,12 +44,6 @@ impl Caller {
             self.agent.clone(),
         )
     }
-}
-
-#[derive(Clone)]
-pub struct Gate {
-    pub settings: Arc<Settings>,
-    pub auth: Arc<WebAuth>,
 }
 
 fn refused(status: StatusCode, message: &str) -> Response {
@@ -78,7 +75,7 @@ fn host_ok(auth: &WebAuth, headers: &HeaderMap) -> bool {
 /// The account the token acts as, or why it may not act at all.
 pub fn principal_for(
     auth: &WebAuth,
-    settings: &Settings,
+    account: Option<&Account>,
     local: bool,
 ) -> Result<Principal, &'static str> {
     if !auth.password_required() {
@@ -89,21 +86,25 @@ pub fn principal_for(
             Err("Set up an account before using MCP from another computer.")
         };
     }
-    let name = settings
-        .user
-        .as_deref()
-        .ok_or("Set ADBOARD_MCP_USER to the account MCP acts as.")?;
-    let user = auth
-        .users()
-        .find(name)
-        .ok_or("The ADBOARD_MCP_USER account does not exist.")?;
-    auth.user_ref(&user.id)
+    let id = match account.ok_or("Choose the account MCP acts as.")? {
+        Account::Id(id) => id.clone(),
+        Account::Name(name) => {
+            auth.users()
+                .find(name)
+                .ok_or("The account MCP acts as does not exist.")?
+                .id
+        }
+    };
+    auth.user_ref(&id)
         .map(Principal::User)
-        .ok_or("The ADBOARD_MCP_USER account is disabled.")
+        .ok_or("The account MCP acts as is disabled or gone.")
 }
 
-pub async fn gate(State(gate): State<Gate>, mut request: Request, next: Next) -> Response {
-    let Gate { settings, auth } = &gate;
+pub async fn gate(State(auth): State<Arc<WebAuth>>, mut request: Request, next: Next) -> Response {
+    let auth = &auth;
+    let Some(settings) = auth.mcp.current() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -128,7 +129,7 @@ pub async fn gate(State(gate): State<Gate>, mut request: Request, next: Next) ->
     if !local && !settings.remote {
         return denied(
             StatusCode::FORBIDDEN,
-            "MCP accepts only this computer. Set ADBOARD_MCP_REMOTE=1 to change that.",
+            "MCP accepts only this computer. Allow other computers in ADBoard's settings to change that.",
             "not local",
         );
     }
@@ -160,7 +161,7 @@ pub async fn gate(State(gate): State<Gate>, mut request: Request, next: Next) ->
     if let Some(wait) = auth.limiter.check(&failures).retry_after_secs() {
         return too_many(wait);
     }
-    if !bearer(headers).is_some_and(|token| tokens_match(token, &settings.token)) {
+    if !bearer(headers).is_some_and(|token| settings.token.matches(token)) {
         auth.limiter.failure(&failures);
         let mut response = denied(
             StatusCode::UNAUTHORIZED,
@@ -172,7 +173,7 @@ pub async fn gate(State(gate): State<Gate>, mut request: Request, next: Next) ->
             .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         return response;
     }
-    let principal = match principal_for(auth, settings, local) {
+    let principal = match principal_for(auth, settings.account.as_ref(), local) {
         Ok(principal) => principal,
         Err(message) => return denied(StatusCode::FORBIDDEN, message, "no usable account"),
     };
@@ -187,6 +188,7 @@ pub async fn gate(State(gate): State<Gate>, mut request: Request, next: Next) ->
     request.extensions_mut().insert(Caller {
         principal,
         client,
+        settings,
         agent,
     });
     next.run(request).await

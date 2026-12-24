@@ -246,7 +246,8 @@ pub fn load(path: &Path) -> AccessSettings {
     }
 }
 
-pub fn save(path: &Path, settings: &AccessSettings) -> std::io::Result<()> {
+/// Write a settings file: whole, readable by its owner only.
+pub fn save<T: serde::Serialize>(path: &Path, settings: &T) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

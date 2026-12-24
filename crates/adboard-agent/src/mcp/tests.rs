@@ -30,28 +30,32 @@ impl Drop for World {
     }
 }
 
-fn settings(change: impl FnOnce(&mut Settings)) -> Settings {
-    let mut settings = Settings {
-        token: TOKEN.into(),
+/// MCP switched on, with the test token, acting as `alice`; control off.
+fn settings(change: impl FnOnce(&mut Env)) -> Env {
+    let mut env = Env {
+        enabled: Some(true),
+        token: Some(TOKEN.into()),
         user: Some("alice".into()),
-        ..Settings::default()
+        ..Env::default()
     };
-    change(&mut settings);
-    settings
+    change(&mut env);
+    env
 }
 
 /// An agent with one account besides the first admin: `alice`, a Standard User with no grants yet.
-fn world_on(state: AppState, settings: Settings, role: UserRole) -> World {
+fn world_on(state: AppState, env: Env, role: UserRole) -> World {
     let scratch =
         std::env::temp_dir().join(format!("adboard-mcp-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(scratch.join("files/Downloads")).unwrap();
     let auth_log = scratch.with_extension("jsonl");
-    let auth = WebAuth::new(Some("admin password".into()), false).with_log(AuthLog::with(
-        Some(auth_log.clone()),
-        1 << 20,
-        3,
-        Duration::from_secs(600),
-    ));
+    let auth = WebAuth::new(Some("admin password".into()), false)
+        .with_mcp(McpConfig::new(env, None))
+        .with_log(AuthLog::with(
+            Some(auth_log.clone()),
+            1 << 20,
+            3,
+            Duration::from_secs(600),
+        ));
     let auth = Arc::new(auth);
     let (user, _) = auth
         .create_user(NewUser {
@@ -66,9 +70,9 @@ fn world_on(state: AppState, settings: Settings, role: UserRole) -> World {
         .unwrap();
     let store: &'static SharedStore = Box::leak(Box::new(SharedStore::new(scratch.join("data"))));
     let runs: &'static MacroRuns = Box::leak(Box::new(MacroRuns::default()));
-    let cx = Context::new(state, auth, settings, store, runs, scratch.join("files"));
+    let cx = Context::new(state, auth).apart(store, runs, scratch.join("files"));
     World {
-        app: router(cx.clone()),
+        app: add_route(Router::new(), cx.clone()),
         cx,
         alice: user.id,
         auth_log,
@@ -86,13 +90,13 @@ fn mock_state() -> AppState {
     )
 }
 
-fn mock_world(role: UserRole, change: impl FnOnce(&mut Settings)) -> World {
+fn mock_world(role: UserRole, change: impl FnOnce(&mut Env)) -> World {
     world_on(mock_state(), settings(change), role)
 }
 
 /// One 1080×2400 phone behind an `adb` that writes every call to a log and answers `screencap` with a fixture.
 #[cfg(unix)]
-async fn recorded_world(change: impl FnOnce(&mut Settings)) -> (World, PathBuf) {
+async fn recorded_world(change: impl FnOnce(&mut Env)) -> (World, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     let dir =
         std::env::temp_dir().join(format!("adboard-mcp-adb-{}", uuid::Uuid::new_v4().simple()));
@@ -213,7 +217,7 @@ impl World {
 
     fn save_macros(&self, tabs: Value) {
         self.cx
-            .store
+            .store()
             .put("macros", json!({ "tabs": tabs }), 0)
             .unwrap();
     }
@@ -455,7 +459,7 @@ async fn too_many_wrong_tokens_are_slowed_down() {
 
 #[tokio::test]
 async fn the_token_acts_as_its_account_with_that_accounts_levels() {
-    let world = mock_world(UserRole::Standard, |s| s.control = true);
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
     world.grant("s24", Level::View);
 
     let devices = world.ok("list_devices", json!({})).await;
@@ -585,7 +589,7 @@ async fn input_and_live_runs_need_the_control_setting_even_for_an_admin() {
 
 #[tokio::test]
 async fn bad_values_and_offline_phones_get_their_own_codes() {
-    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = true);
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
     let offline = mock_state()
         .list_devices()
         .await
@@ -684,7 +688,7 @@ async fn bad_values_and_offline_phones_get_their_own_codes() {
 #[cfg(unix)]
 #[tokio::test]
 async fn positions_are_clamped_to_the_screen_either_way_up() {
-    let (world, log) = recorded_world(|s| s.control = true).await;
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
     world
         .ok("tap", json!({ "deviceId": "fake-0", "x": 7.5, "y": -3 }))
         .await;
@@ -704,7 +708,7 @@ async fn positions_are_clamped_to_the_screen_either_way_up() {
 #[cfg(unix)]
 #[tokio::test]
 async fn a_dry_run_sends_nothing_and_holds_the_phone_until_stopped() {
-    let (world, log) = recorded_world(|s| s.control = true).await;
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
     let inputs = || {
         std::fs::read_to_string(&log)
             .unwrap_or_default()
@@ -801,18 +805,67 @@ fn screenshots_are_scaled_to_both_caps() {
     );
 }
 
-#[test]
-fn mcp_is_off_unless_asked_for_and_needs_a_long_token() {
-    // Read from the environment only here; no other test sets these.
-    std::env::remove_var("ADBOARD_MCP");
-    assert!(matches!(Settings::from_env(), Ok(None)));
-    std::env::set_var("ADBOARD_MCP", "1");
-    std::env::set_var("ADBOARD_MCP_TOKEN", "short");
-    assert!(Settings::from_env().is_err());
-    std::env::set_var("ADBOARD_MCP_TOKEN", TOKEN);
-    let settings = Settings::from_env().unwrap().unwrap();
-    assert!(!settings.control && !settings.remote && settings.user.is_none());
-    for name in ["ADBOARD_MCP", "ADBOARD_MCP_TOKEN"] {
-        std::env::remove_var(name);
-    }
+#[tokio::test]
+async fn the_switch_works_without_a_restart() {
+    // Nothing from the environment: what the web page saves decides.
+    let world = world_on(mock_state(), Env::default(), UserRole::GlobalAdmin);
+    let bearer = format!("Bearer {TOKEN}");
+    let headers = [
+        ("host", "127.0.0.1"),
+        ("authorization", bearer.as_str()),
+        ("content-type", "application/json"),
+        ("accept", "application/json, text/event-stream"),
+        ("mcp-protocol-version", "2025-11-25"),
+    ];
+    let list = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string();
+    let status = |token_hash: Option<String>, enabled: bool, control: bool| {
+        let user_id = world.alice.clone();
+        world
+            .cx
+            .auth
+            .mcp
+            .update(|s| {
+                (s.enabled, s.control, s.user_id) = (enabled, control, user_id);
+                if let Some(hash) = token_hash {
+                    s.token_sha256 = hash;
+                }
+            })
+            .unwrap();
+    };
+    assert_eq!(
+        world.send("POST", local(), &headers, list.clone()).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    status(Some(crate::users::sha256_hex(TOKEN)), true, false);
+    assert_eq!(
+        world.send("POST", local(), &headers, list.clone()).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        world
+            .error_of("tap", json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }))
+            .await,
+        "forbidden"
+    );
+    status(None, true, true);
+    world
+        .ok("tap", json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }))
+        .await;
+
+    // A new token ends the old one at once; switching off ends everything.
+    status(
+        Some(crate::users::sha256_hex("another token entirely")),
+        true,
+        true,
+    );
+    assert_eq!(
+        world.send("POST", local(), &headers, list.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    status(None, false, true);
+    assert_eq!(
+        world.send("POST", local(), &headers, list).await.0,
+        StatusCode::NOT_FOUND
+    );
 }

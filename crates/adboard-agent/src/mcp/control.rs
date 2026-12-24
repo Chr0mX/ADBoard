@@ -204,9 +204,9 @@ async fn start(cx: &Context, caller: &Caller, args: StartArgs) -> ToolResult {
     let device = cx
         .online_phone(caller, &args.device_id, Level::Control, "mcp start_macro")
         .await?;
-    if !dry_run && !cx.settings.control {
+    if !dry_run && !caller.settings.control {
         return Err(ToolError::forbidden(
-            "A live run needs ADBOARD_MCP_CONTROL=1 on the ADBoard computer. A dry run does not.",
+            "A live run needs control over MCP, allowed in ADBoard's settings (MCP server). A dry run does not.",
         ));
     }
     let (_, tab) = find_tab(cx, caller, &args.macro_id).await?;

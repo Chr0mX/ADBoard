@@ -97,6 +97,8 @@ pub struct WebAuth {
     env_settings: EnvSettings,
     saved_access: Mutex<AccessSettings>,
     access_file: Option<PathBuf>,
+    /// The MCP server's switch and settings (`crate::mcp::settings`).
+    pub(crate) mcp: Arc<crate::mcp::McpConfig>,
     pub(crate) limiter: RateLimiter,
     pub(crate) log: AuthLog,
     pub(crate) passkeys: PasskeyStore,
@@ -132,6 +134,7 @@ impl WebAuth {
             env_settings: EnvSettings::default(),
             saved_access: Mutex::new(AccessSettings::default()),
             access_file: None,
+            mcp: Arc::default(),
             limiter: RateLimiter::default(),
             log: AuthLog::memory(),
             passkeys,
@@ -191,6 +194,11 @@ impl WebAuth {
         let resolved = self.resolved_access();
         *self.proxy.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(resolved.config.clone());
         Ok(resolved)
+    }
+
+    pub(crate) fn with_mcp(mut self, config: crate::mcp::McpConfig) -> Self {
+        self.mcp = Arc::new(config);
+        self
     }
 
     pub fn with_open_lan(mut self, allow: bool) -> Self {
@@ -272,6 +280,7 @@ impl WebAuth {
             allow,
         )
         .with_access(EnvSettings::from_env(), Some(auth_file_path().with_extension("settings.json")))
+        .with_mcp(crate::mcp::McpConfig::new(crate::mcp::Env::from_env(), Some(crate::data_dir::config_dir().join("mcp.settings.json"))))
         .with_log(AuthLog::from_env())
         .with_open_lan(open_lan);
         let proxy = auth.proxy();
