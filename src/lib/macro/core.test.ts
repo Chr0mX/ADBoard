@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
+  enabledCount,
+  stepCount,
   MacroImportError,
   buildStrokes,
   cleanGroup,
@@ -27,6 +29,7 @@ import {
   toDevicePixels,
   toNormalized,
 } from "./core.ts";
+import { newFlow, newFlowStep } from "./flow-core.ts";
 
 const sample = readFileSync(new URL("./autoclicker-sample.json", import.meta.url), "utf8");
 
@@ -608,7 +611,25 @@ describe("text steps", () => {
     assert.equal(back.tabs[0].steps[1].text?.onSuccess.stepId, tab.steps[3].id, "jump targets keep their ids");
     const touchOnly = newTab("Farm", { steps: [newStep([newFinger(10, 10)])] });
     assert.equal(JSON.parse(exportMacroFile([touchOnly])).version, 1);
-    assert.throws(() => parseMacroFile('{"format":"adboard-macros","version":3,"tabs":[]}'), /reads up to 2/);
+    assert.throws(() => parseMacroFile('{"format":"adboard-macros","version":4,"tabs":[]}'), /reads up to 3/);
+  });
+
+  it("keeps a flow exactly, as format 3, and never drops or repairs it", () => {
+    const flow = { ...newFlow(), steps: [newFlowStep("act", { match: { texts: ["Sign in"], mode: "fuzzy" as const, caseSensitive: false, minConfidence: 0, minSimilarity: 0.85 } }), newFlowStep("branch")] };
+    const tab = newTab("Login", { flow });
+    const file = exportMacroFile([tab]);
+    assert.equal(JSON.parse(file).version, 3);
+    assert.deepEqual(parseMacroFile(file).tabs[0].flow, flow);
+    assert.deepEqual([stepCount(tab), enabledCount(tab)], [2, 2]);
+    const copy = cloneTab(tab);
+    assert.deepEqual(copy.flow, flow);
+    assert.notEqual(copy.flow, tab.flow, "a copy never shares the flow");
+    // Something the agent will refuse is still kept for the studio to show.
+    const odd = sanitizeTab({ ...tab, flow: { schema: 9, steps: [{ id: "x" }] } }, 0, []);
+    assert.deepEqual(odd.flow, { schema: 9, steps: [{ id: "x" }] });
+    const warnings: string[] = [];
+    assert.deepEqual(toAutoClicker([tab, newTab("Farm", { steps: [newStep([newFinger(10, 10)])] })], warnings).map((c) => c.name), ["Farm"]);
+    assert.match(warnings.join(), /flow macro and was left out/);
   });
 
   it("are repaired, not dropped, when values are out of range", () => {

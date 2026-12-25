@@ -447,17 +447,26 @@ export function busyPhones(tabId: string): Record<string, string> {
   return busy;
 }
 
+/** Flow macros: how to start one. */
+export interface FlowStart {
+  /** Read and match the screen, send nothing to the phone. */
+  dryRun?: boolean;
+  /** Start at this step instead of the first. */
+  fromStepId?: string;
+}
+
 /**
  * Start a tab on its phones: one independent run per phone (phones already
  * running are skipped). Resolves with the combined final snapshot when every
  * phone has finished (null when none could start), so a queue can wait for it.
  */
-export function startRun(tab: MacroTab, devices: Device[], onlyStepId?: string): Promise<RunSnapshot | null> {
-  if (!agentMode()) return localStartRun(tab, devices, onlyStepId);
+export function startRun(tab: MacroTab, devices: Device[], onlyStepId?: string, flow: FlowStart = {}): Promise<RunSnapshot | null> {
+  // In a browser-only run there is nothing to dry-run: flows fail there anyway, and a dry run never runs live.
+  if (!agentMode()) return flow.dryRun ? Promise.resolve(null) : localStartRun(tab, devices, onlyStepId);
   startPolling();
   if (lastStartError?.tabId === tab.id) lastStartError = null;
   skippedRows.delete(tab.id);
-  return agentPost<{ started?: string[]; skipped?: RunSnapshot["devices"] }>("", { tab, deviceIds: devices.map((d) => d.id), onlyStepId })
+  return agentPost<{ started?: string[]; skipped?: RunSnapshot["devices"] }>("", { tab, deviceIds: devices.map((d) => d.id), onlyStepId, ...flow })
     .then((data) => {
       if (data.skipped && Object.keys(data.skipped).length > 0) {
         skippedRows.set(tab.id, data.skipped);
@@ -516,6 +525,20 @@ export function isPaused(tabId: string) {
   return ids.length > 0 && ids.every((id) => view.paused.includes(id));
 }
 
+/**
+ * Stop every phone running `tabId` now. Each phone is stopped on its own, which
+ * anyone with Control on it may do (stopping by tab needs an admin).
+ */
+export function emergencyStop(tabId: string) {
+  if (!agentMode()) return localStopRun(tabId);
+  for (const id of liveDevicesOf(tabId)) phoneAction(id, "stop");
+}
+
+/** Phones running `tabId` now. */
+export function liveRunCount(tabId: string) {
+  return agentMode() ? liveDevicesOf(tabId).length : localIsRunning(tabId) ? 1 : 0;
+}
+
 /* ------------------------- per-phone runs ------------------------- */
 
 export interface PhoneRun extends RunSnapshot {
@@ -548,9 +571,10 @@ export function phoneRun(deviceId: string): PhoneRun | null {
 }
 
 /** Start `tab` on one phone; the agent refuses (409) when that phone is already running. */
-export async function startPhone(device: Device, tab: MacroTab, onlyStepId?: string): Promise<boolean> {
+export async function startPhone(device: Device, tab: MacroTab, onlyStepId?: string, flow: FlowStart = {}): Promise<boolean> {
   phoneErrors.delete(device.id);
   if (!agentMode()) {
+    if (flow.dryRun) return false;
     if (owners.has(device.id) || runs.has(tab.id)) {
       phoneErrors.set(device.id, "Already running (in-browser runs are per tab)");
       notify();
@@ -561,7 +585,7 @@ export async function startPhone(device: Device, tab: MacroTab, onlyStepId?: str
   }
   startPolling();
   try {
-    await agentPostUrl(deviceUrl(device.id, "start"), { tab, onlyStepId });
+    await agentPostUrl(deviceUrl(device.id, "start"), { tab, onlyStepId, ...flow });
     return true;
   } catch (error) {
     phoneErrors.set(device.id, error instanceof Error ? error.message : "could not start");

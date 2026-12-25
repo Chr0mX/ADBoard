@@ -2,8 +2,10 @@
 
 Macro **text steps** (Tap text, Wait for text, If text, Read text) read the phone's screen with [ocrs](https://github.com/robertknight/ocrs). It needs two model files here:
 
-- `text-detection.rten`
-- `text-recognition.rten`
+- `text-detection.onnx`
+- `text-recognition.onnx`
+
+ADBoard also loads the older `text-detection.rten` / `text-recognition.rten` pair from an earlier install.
 
 Populated by:
 

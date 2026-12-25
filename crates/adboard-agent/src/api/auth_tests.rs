@@ -929,3 +929,122 @@ async fn changing_the_passkey_domain_warns_that_existing_passkeys_stop_working()
     assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
     let _ = std::fs::remove_file(&file);
 }
+
+// ---- Settings page: the MCP server ----
+
+fn rig_mcp(env: crate::mcp::Env) -> (Rig, Arc<WebAuth>) {
+    let state = state();
+    let token = state.api_token().to_string();
+    let log = log_file();
+    let auth = WebAuth::new(Some(PASSWORD.into()), false)
+        .with_mcp(crate::mcp::McpConfig::new(env, None))
+        .with_log(AuthLog::with(Some(log.clone()), 1 << 20, 3, Duration::from_secs(600)));
+    let auth = Arc::new(auth);
+    let app = router_with_shared_auth(state, Arc::clone(&auth));
+    (Rig { app, token, log }, auth)
+}
+
+fn mcp_send(method: &str, path: &str, body: serde_json::Value) -> Request<Body> {
+    let headers = [("host", "127.0.0.1:3848"), ("x-adboard-csrf", "local")];
+    request(method, path, "127.0.0.1", &headers, Some(&body.to_string()))
+}
+
+/// `tools/list` as an MCP client sends it.
+async fn mcp_status(rig: &Rig, token: &str) -> StatusCode {
+    let bearer = format!("Bearer {token}");
+    let headers = [("host", "127.0.0.1:3848"), ("authorization", bearer.as_str()), ("content-type", "application/json"), ("accept", "application/json, text/event-stream"), ("mcp-protocol-version", "2025-11-25")];
+    rig.send(request("POST", "/mcp", "127.0.0.1", &headers, Some(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#))).await.status()
+}
+
+#[tokio::test]
+async fn the_mcp_server_is_switched_on_from_the_page_and_answers_at_once() {
+    let (rig, auth) = rig_mcp(crate::mcp::Env::default());
+    let admin = auth.users().primary_admin().unwrap().id;
+    let remote = rig.send(request("GET", "/api/auth/mcp", "203.0.113.5", &[("host", "adboard.example.com")], None)).await;
+    assert_eq!(remote.status(), StatusCode::UNAUTHORIZED);
+    let state = json(rig.send(request("GET", "/api/auth/mcp", "127.0.0.1", &LOCAL, None)).await).await;
+    assert_eq!((state["enabled"].as_bool(), state["control"].as_bool(), state["token"]["set"].as_bool()), (Some(false), Some(false), Some(false)), "{state}");
+    assert_eq!(state["url"], "http://127.0.0.1:0/mcp");
+    assert!(state["account"].is_null() && state["accounts"][0]["role"] == "global_admin", "{state}");
+    assert_eq!(mcp_status(&rig, "anything-at-all-here").await, StatusCode::NOT_FOUND);
+
+    // A change needs the CSRF header and the password, like the other sign-in settings.
+    let on = serde_json::json!({ "currentPassword": PASSWORD, "enabled": true, "userId": admin });
+    let no_csrf = rig.send(request("PUT", "/api/auth/mcp", "127.0.0.1", &LOCAL, Some(&on.to_string()))).await;
+    assert_eq!(no_csrf.status(), StatusCode::FORBIDDEN);
+    for (path, method) in [("/api/auth/mcp", "PUT"), ("/api/auth/mcp/token", "POST")] {
+        let wrong = rig.send(mcp_send(method, path, serde_json::json!({ "currentPassword": "not it", "enabled": true }))).await;
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    // It cannot be switched on with nothing for a client to use.
+    let early = rig.send(mcp_send("PUT", "/api/auth/mcp", on.clone())).await;
+    assert_eq!(early.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(json(early).await["fields"][0]["field"], "enabled");
+
+    let made = rig.send(mcp_send("POST", "/api/auth/mcp/token", serde_json::json!({ "currentPassword": PASSWORD }))).await;
+    assert_eq!(made.status(), StatusCode::OK);
+    assert_eq!(made.headers()[header::CACHE_CONTROL], "no-store");
+    let token = json(made).await["newToken"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 64);
+    let nobody = rig.send(mcp_send("PUT", "/api/auth/mcp", serde_json::json!({ "currentPassword": PASSWORD, "enabled": true }))).await;
+    assert_eq!(json(nobody).await["fields"][0]["field"], "userId");
+    assert_eq!(mcp_status(&rig, &token).await, StatusCode::NOT_FOUND, "still off");
+
+    let saved = json(rig.send(mcp_send("PUT", "/api/auth/mcp", on)).await).await;
+    assert_eq!((saved["enabled"].as_bool(), saved["account"]["username"].as_str()), (Some(true), Some("admin")), "{saved}");
+    assert!(saved["problem"].is_null() && saved["changed"].as_array().unwrap().len() == 2, "{saved}");
+    assert!(!saved.to_string().contains(&token), "the token is shown only once");
+    assert_eq!(mcp_status(&rig, &token).await, StatusCode::OK);
+    // Only `/mcp` goes through the MCP gate: every other address is answered as it was.
+    let page = rig.send(request("GET", "/no-such-page", "127.0.0.1", &LOCAL, None)).await;
+    assert_eq!(page.status(), StatusCode::NOT_FOUND);
+    assert!(!text(page).await.contains("MCP"));
+
+    // With other computers allowed, the address is the one this page was reached by.
+    let open = json(rig.send(mcp_send("PUT", "/api/auth/mcp", serde_json::json!({ "currentPassword": PASSWORD, "remote": true }))).await).await;
+    assert_eq!(open["url"], "http://127.0.0.1:3848/mcp");
+
+    let next = json(rig.send(mcp_send("POST", "/api/auth/mcp/token", serde_json::json!({ "currentPassword": PASSWORD }))).await).await;
+    assert_eq!(mcp_status(&rig, &token).await, StatusCode::UNAUTHORIZED, "the old token stopped working");
+    assert_eq!(mcp_status(&rig, next["newToken"].as_str().unwrap()).await, StatusCode::OK);
+
+    let log = std::fs::read_to_string(&rig.log).unwrap();
+    assert!(log.contains("MCP: MCP server turned on") && log.contains("MCP: new token"), "{log}");
+    assert!(!log.contains(&token) && !log.contains(PASSWORD));
+}
+
+#[tokio::test]
+async fn mcp_settings_are_for_global_admins_and_the_environment_wins() {
+    let env = crate::mcp::Env { control: Some(false), token: Some("from-the-environment-0123".into()), ..crate::mcp::Env::default() };
+    let (rig, auth) = rig_mcp(env);
+    let state = json(rig.send(request("GET", "/api/auth/mcp", "127.0.0.1", &LOCAL, None)).await).await;
+    assert_eq!(state["sources"]["control"], serde_json::json!({ "kind": "env", "name": "ADBOARD_MCP_CONTROL" }));
+    assert_eq!(state["token"]["set"], true);
+    for (path, method, body, variable) in [
+        ("/api/auth/mcp", "PUT", serde_json::json!({ "currentPassword": PASSWORD, "control": true }), "ADBOARD_MCP_CONTROL"),
+        ("/api/auth/mcp/token", "POST", serde_json::json!({ "currentPassword": PASSWORD }), "ADBOARD_MCP_TOKEN"),
+    ] {
+        let locked = rig.send(mcp_send(method, path, body)).await;
+        assert_eq!(locked.status(), StatusCode::CONFLICT, "{path}");
+        assert_eq!(json(locked).await["variable"], variable);
+    }
+
+    let (standard, _) = auth
+        .create_user(crate::users::NewUser {
+            username: "sam".into(),
+            display_name: String::new(),
+            notes: String::new(),
+            role: crate::users::Role::Standard,
+            status: crate::users::Status::Active,
+            password: Some(PASSWORD.into()),
+            must_change_password: false,
+        })
+        .unwrap();
+    let (session, csrf) = auth.create_session_for(&standard.id, "password");
+    let cookie = format!("adboard_session={session}");
+    let headers = [("host", "192.168.1.5:3848"), ("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+    let read = rig.send(request("GET", "/api/auth/mcp", "192.168.1.9", &headers, None)).await;
+    assert_eq!(read.status(), StatusCode::FORBIDDEN);
+    let write = rig.send(request("POST", "/api/auth/mcp/token", "192.168.1.9", &headers, Some(&serde_json::json!({ "currentPassword": PASSWORD }).to_string()))).await;
+    assert_eq!(write.status(), StatusCode::FORBIDDEN);
+}

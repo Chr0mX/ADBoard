@@ -12,11 +12,15 @@
  * Pure module: no React, no browser APIs, so it runs under `node --test`.
  */
 
+import type { Flow, FlowEvent } from "./flow-types.ts";
+
 export const MACRO_FORMAT = "adboard-macros";
-/** Newest file format this ADBoard reads. Files without text steps are still written as 1. */
-export const MACRO_VERSION = 2;
+/** Newest file format this ADBoard reads. Touch-only files are still written as 1. */
+export const MACRO_VERSION = 3;
 /** Format 2 added text and app steps. */
 const TEXT_STEPS_VERSION = 2;
+/** Format 3 added flow macros. */
+const FLOW_VERSION = 3;
 export const MAX_FINGERS = 10;
 export const MAX_STEPS = 500;
 export const MAX_TABS = 50;
@@ -158,9 +162,26 @@ export interface MacroTab {
   /** Library group (desktop Macros list). Absent means "Ungrouped". */
   group?: string;
   source?: MacroSource;
+  /**
+   * A flow macro (schema v2), run by the agent's flow engine instead of
+   * `steps`. Kept exactly as saved: the agent checks it.
+   */
+  flow?: Flow;
   createdAt: number;
   updatedAt: number;
 }
+
+/** Steps in the macro, flow or not. */
+export function stepCount(tab: MacroTab): number {
+  return tab.flow ? tab.flow.steps.length : tab.steps.length;
+}
+
+/** Steps a run would play. */
+export function enabledCount(tab: MacroTab): number {
+  return (tab.flow ? tab.flow.steps : tab.steps).filter((s) => s.enabled).length;
+}
+
+const copyJson = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
 export interface MacroFile {
   format: typeof MACRO_FORMAT;
@@ -241,6 +262,7 @@ export function cloneTab(tab: MacroTab, name = tab.name): MacroTab {
     stop: { ...tab.stop },
     targetIds: [...tab.targetIds],
     source: tab.source ? { ...tab.source } : undefined,
+    ...(tab.flow ? { flow: copyJson(tab.flow) } : {}),
     steps: steps.map((s) => (s.text ? { ...s, text: { ...s.text, onSuccess: remap(s.text.onSuccess), onFailure: remap(s.text.onFailure) } } : s)),
     createdAt: now,
     updatedAt: now,
@@ -723,6 +745,8 @@ export function sanitizeTab(raw: unknown, index: number, warnings: string[]): Ma
     notes: str(raw.notes, "", 2000),
     ...(cleanGroup(raw.group) ? { group: cleanGroup(raw.group) } : {}),
     ...(source ? { source } : {}),
+    // Never repaired here: the agent is the only judge of a flow, and dropping part of it would lose work.
+    ...(isObject(raw.flow) && Array.isArray(raw.flow.steps) ? { flow: copyJson(raw.flow) as unknown as Flow } : {}),
     createdAt: num(raw.createdAt, now),
     updatedAt: num(raw.updatedAt, now),
   };
@@ -864,7 +888,9 @@ function fromAutoClicker(configs: unknown[], reference: Size | undefined, file: 
  * at a time.
  */
 export function toAutoClicker(tabs: MacroTab[], warnings: string[] = []): AutoClickerConfig[] {
-  return tabs.map((tab, index) => {
+  const flows = tabs.filter((t) => t.flow);
+  for (const tab of flows) warnings.push(`"${tab.name}" is a flow macro and was left out (Auto Clicker only plays touches)`);
+  return tabs.filter((t) => !t.flow).map((tab, index) => {
     const targets: AutoClickerTarget[] = [];
     const other = tab.steps.filter((s) => s.enabled && isNonTouch(s)).length;
     if (other > 0) {
@@ -1066,8 +1092,8 @@ export function parseMacroFile(text: string, options: ImportOptions = {}): Impor
 export function exportMacroFile(tabs: MacroTab[], now = new Date()): string {
   const file: MacroFile = {
     format: MACRO_FORMAT,
-    // Touch-only files stay at 1, so older ADBoards still read them.
-    version: tabs.some((t) => t.steps.some(isNonTouch)) ? TEXT_STEPS_VERSION : 1,
+    // Touch-only files stay at 1, so older ADBoards still read them; a flow they would drop is refused instead.
+    version: tabs.some((t) => t.flow) ? FLOW_VERSION : tabs.some((t) => t.steps.some(isNonTouch)) ? TEXT_STEPS_VERSION : 1,
     app: "ADBoard",
     exportedAt: now.toISOString(),
     tabs,
@@ -1118,6 +1144,10 @@ export interface RunSnapshot {
   text?: TextRunStatus;
   /** Agent runs: values stored by Read text steps. */
   vars?: Record<string, string>;
+  /** Flow runs: the last thing the run did. */
+  flow?: FlowEvent;
+  /** A flow dry run: nothing was sent to the phone. */
+  dryRun?: boolean;
 }
 
 export interface TextRunStatus {
@@ -1245,6 +1275,8 @@ export async function runMacroTab(options: RunOptions): Promise<RunSnapshot> {
     emit();
     return { ...snap, devices: { ...snap.devices } };
   };
+
+  if (tab.flow) return finish("failed", "Flow macros need the ADBoard agent");
 
   const active: RunDevice[] = [];
   for (const device of options.devices) {

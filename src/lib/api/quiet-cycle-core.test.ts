@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { cycleLine, formatLeft, intervalMinutes, parsePeekSeconds, secondsLeft, splitInterval } from "./quiet-cycle-core.ts";
+import { cycleLine, formatLeft, intervalMinutes, parsePeekSeconds, pollWhileWatched, secondsLeft, splitInterval } from "./quiet-cycle-core.ts";
 
 test("a number and a unit make whole minutes in range", () => {
   assert.equal(intervalMinutes("90", "min"), 90);
@@ -56,4 +57,26 @@ test("the Quiet Mode Loop toggle checks for 'no agent' with === null (same-origi
   const src = readFileSync(new URL("../../components/adboard/quiet-repeat.tsx", import.meta.url), "utf8");
   assert.ok(src.includes("agentBaseUrl() === null"));
   assert.ok(!/!agentBaseUrl\(\)/.test(src), "an empty base URL (the Windows pack) must not disable the toggle");
+});
+
+test("the loop's status is asked for once on first sight, then on a timer, then not at all", (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  let polls = 0;
+  const watch = pollWhileWatched(() => void (polls += 1), 5000);
+  const first = watch.subscribe(() => {});
+  const second = watch.subscribe(() => {});
+  assert.equal(polls, 1, "a second watcher asks nothing extra");
+  watch.notify();
+  assert.equal(polls, 1, "a new answer asks nothing");
+  t.mock.timers.tick(10_000);
+  assert.equal(polls, 3);
+  first();
+  second();
+  t.mock.timers.tick(60_000);
+  assert.equal(polls, 3, "nobody watching, nothing asked");
+});
+
+test("the hook subscribes with that one function, not one made on each render", () => {
+  const hook = readFileSync(new URL("./quiet-cycle.ts", import.meta.url), "utf8");
+  assert.match(hook, /useSyncExternalStore\(watch\.subscribe,/);
 });

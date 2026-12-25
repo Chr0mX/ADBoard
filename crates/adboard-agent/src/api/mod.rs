@@ -4,7 +4,9 @@ mod ios;
 mod virtual_display;
 mod wireless;
 mod macros;
+mod flows;
 mod account;
+mod mcp_settings;
 mod admin;
 mod auth;
 mod guard;
@@ -15,16 +17,18 @@ mod ws;
 mod ws_close;
 mod video_diag;
 use account::*;
+use mcp_settings::*;
 use auth::*;
 use guard::{authorize, op_is_read_only};
-pub(crate) use guard::Ctx;
-pub(crate) use auth::{host_is_direct, host_name};
+pub(crate) use guard::{device_json, scrub_target_ids, visible_devices, visible_ids, Ctx};
+pub(crate) use auth::{host_is_direct, host_name, tokens_match};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 use monitoring::*;
 use ws::*;
 use wireless::*;
 use macros::*;
+use flows::*;
 use ws_close::*;
 use virtual_display::{
     close_virtual_display, create_virtual_display, launch_on_virtual_display, list_virtual_displays,
@@ -221,6 +225,8 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/phones/{id}/meta", axum::routing::put(admin::phone_meta))
         .route("/api/phones/{id}/groups", axum::routing::put(admin::phone_groups))
         .route("/api/auth/settings", get(access_settings_get).put(access_settings_put))
+        .route("/api/auth/mcp", get(mcp_settings_get).put(mcp_settings_put))
+        .route("/api/auth/mcp/token", post(mcp_token_create))
         .route("/api/devices", get(list_devices))
         .route(
             "/api/devices/wireless",
@@ -295,6 +301,10 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/macro/devices/{device_id}/{action}", post(macro_device_action))
         .route("/api/macro/queue/{action}", post(macro_queue_action))
         .route("/api/macro/cron", get(macro_cron_preview))
+        .route("/api/macro/validate", post(flow_validate))
+        .route("/api/macro/convert", post(flow_convert))
+        .route("/api/macro/snapshot", post(flow_snapshot))
+        .route("/api/macro/preview", post(flow_preview))
         .route(
             "/api/diagnostics/video",
             post(video_problem_report).layer(DefaultBodyLimit::max(32 * 1024)),
@@ -347,17 +357,19 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         router = router.route("/", get(ui_not_bundled));
     }
 
-    router
+    let router = router
         .layer(middleware::from_fn_with_state(state.clone(), authorize))
         .layer(middleware::from_fn_with_state(state.clone(), require_api_token))
         .layer(middleware::from_fn(auth_context))
         .layer(middleware::from_fn(legacy_headers))
-        .layer(Extension(auth))
+        .layer(Extension(Arc::clone(&auth)))
         .layer(middleware::from_fn(cache_headers))
         .layer(middleware::from_fn(security_headers))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
-        .with_state(state)
+        .with_state(state.clone());
+    // MCP has its own sign-in, so its route is added after the layers above, not under them.
+    crate::mcp::mount(router, &state, &auth)
 }
 
 fn build_cors_layer() -> CorsLayer {
@@ -739,3 +751,6 @@ mod users_tests;
 
 #[cfg(test)]
 mod host_check_tests;
+
+#[cfg(test)]
+mod flow_tests;

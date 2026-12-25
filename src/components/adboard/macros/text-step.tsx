@@ -63,7 +63,7 @@ export function textStepSummary(text: TextStep, steps: MacroStep[]) {
   return `${TEXT_ACTION_LABEL[text.action].split(" ")[0]} ${what}${into}${wait}${success}${otherwise}`;
 }
 
-const fieldClass =
+export const fieldClass =
   "min-h-11 min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] px-2 text-xs text-[var(--pc-ink)] outline-none focus-visible:border-[var(--pc-accent)]";
 
 function OutcomeField({

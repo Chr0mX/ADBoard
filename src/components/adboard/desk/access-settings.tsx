@@ -22,10 +22,10 @@ import {
 } from "@/lib/desk/access-settings-core";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
 
-const fieldClass =
+export const fieldClass =
   "h-11 min-h-11 min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] px-3 text-sm text-[var(--pc-ink)] outline-none focus-visible:border-[var(--pc-accent)] disabled:cursor-not-allowed disabled:opacity-60 pointer-fine:h-9 pointer-fine:min-h-9";
 
-function Row({ label, help, source, error, htmlFor, children }: { label: string; help?: ReactNode; source: SourceInfo; error?: string; htmlFor: string; children: ReactNode }) {
+export function Row({ label, help, source, error, htmlFor, children }: { label: string; help?: ReactNode; source: SourceInfo; error?: string; htmlFor: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={htmlFor} className="text-sm font-medium text-[var(--pc-ink)]">

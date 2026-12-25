@@ -18,7 +18,7 @@
 
 use crate::events::{Event, Severity};
 use crate::ocr::{self, Area, ReadError, ScreenText, TextMatch, TextQuery};
-use adboard_protocol::{GestureStroke, NormalizedPoint};
+use adboard_protocol::{FlowEvent, GestureStroke, NormalizedPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -71,6 +71,9 @@ fn default_duration() -> f64 {
 #[serde(rename_all = "camelCase")]
 pub struct MacroStep {
     pub id: String,
+    /// The user's name for the step (kept when a macro is copied to a flow).
+    #[serde(default)]
+    pub label: String,
     #[serde(default = "yes")]
     pub enabled: bool,
     #[serde(default)]
@@ -218,6 +221,11 @@ pub struct MacroTab {
     pub steps: Vec<MacroStep>,
     #[serde(default)]
     pub target_ids: Vec<String>,
+    /// A flow (schema v2, see `crate::flow`). A tab that has one runs on the
+    /// flow engine and its `steps` are not used. Kept as sent and checked when
+    /// a run starts, so a broken flow never stops the other tabs loading.
+    #[serde(default)]
+    pub flow: Option<serde_json::Value>,
 }
 
 fn default_scale() -> String {
@@ -370,6 +378,12 @@ pub struct RunSnapshot {
     /// Values stored by Read text steps.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
+    /// A flow run's last event (the overlay draws from it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flow: Option<FlowEvent>,
+    /// A dry run: nothing is sent to the phone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -438,6 +452,40 @@ pub struct RunTools {
     pub read: Option<ScreenReader>,
     /// None fails app steps.
     pub command: Option<CommandRunner>,
+    /// None fails flow macros.
+    pub flow: Option<FlowPorts>,
+}
+
+/// How a flow reaches one phone (see `crate::flow::adapters`).
+pub type FlowPorts = Arc<dyn Fn(RunDevice) -> crate::flow::runner::FlowPhone + Send + Sync>;
+
+/// How one run is started.
+#[derive(Debug, Clone, Default)]
+pub struct StartOptions {
+    /// Play just this step once.
+    pub only_step_id: Option<String>,
+    /// Flows: start at this step.
+    pub from_step_id: Option<String>,
+    /// Flows: read and match the screen, send nothing to the phone.
+    pub dry_run: bool,
+}
+
+impl From<Option<String>> for StartOptions {
+    fn from(only_step_id: Option<String>) -> Self {
+        Self { only_step_id, ..Self::default() }
+    }
+}
+
+impl StartOptions {
+    /// Why `tab` cannot be started like this. A dry run is never turned into a live one.
+    pub fn refusal(&self, tab: &MacroTab) -> Option<&'static str> {
+        let flow = tab.flow.as_ref().is_some_and(|f| !f.is_null());
+        match () {
+            _ if self.dry_run && !flow => Some("Only flow macros have a dry run"),
+            _ if self.from_step_id.is_some() && !flow => Some("Only flow macros can start from a step"),
+            _ => None,
+        }
+    }
 }
 /// The text in an area (0–1) of a phone's screen, for text steps.
 pub type ScreenReader = Arc<dyn Fn(RunDevice, Area) -> ReadFuture + Send + Sync>;
@@ -471,7 +519,7 @@ impl RunControl {
         self.paused.load(Ordering::SeqCst)
     }
     /// Sleep `ms`, returning early on Stop.
-    async fn sleep(&self, ms: u64) {
+    pub(crate) async fn sleep(&self, ms: u64) {
         if ms == 0 || self.stopped() {
             return;
         }
@@ -485,7 +533,7 @@ impl RunControl {
         }
     }
     /// Returns once Stop is pressed.
-    async fn until_stopped(&self) {
+    pub(crate) async fn until_stopped(&self) {
         while !self.stopped() {
             let notified = self.wake.notified();
             if self.stopped() {
@@ -495,7 +543,7 @@ impl RunControl {
         }
     }
     /// Wait while paused (returns on Resume or Stop).
-    async fn wait_resume(&self) {
+    pub(crate) async fn wait_resume(&self) {
         while self.is_paused() && !self.stopped() {
             let notified = self.wake.notified();
             if !self.is_paused() || self.stopped() {
@@ -1243,7 +1291,7 @@ pub fn runs() -> &'static MacroRuns {
     RUNS.get_or_init(MacroRuns::default)
 }
 
-fn new_snapshot(tab: &MacroTab, device: &RunDevice) -> RunSnapshot {
+pub(crate) fn new_snapshot(tab: &MacroTab, device: &RunDevice) -> RunSnapshot {
     RunSnapshot {
         run_id: format!("run-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
         device_id: device.id.clone(),
@@ -1266,6 +1314,8 @@ fn new_snapshot(tab: &MacroTab, device: &RunDevice) -> RunSnapshot {
         last_gestures: Vec::new(),
         text: None,
         vars: BTreeMap::new(),
+        flow: None,
+        dry_run: false,
     }
 }
 
@@ -1292,12 +1342,18 @@ impl MacroRuns {
         &'static self,
         tab: MacroTab,
         device: RunDevice,
-        only_step_id: Option<String>,
+        how: impl Into<StartOptions>,
         tools: RunTools,
     ) -> Result<(), String> {
+        let how: StartOptions = how.into();
+        if let Some(refusal) = how.refusal(&tab) {
+            return Err(refusal.into());
+        }
         let device_id = device.id.clone();
         let control = Arc::new(RunControl::default());
-        let snapshot = Arc::new(Mutex::new(new_snapshot(&tab, &device)));
+        // Said from the first look: a dry run must never show as a live one, even for a moment.
+        let first = RunSnapshot { dry_run: how.dry_run, ..new_snapshot(&tab, &device) };
+        let snapshot = Arc::new(Mutex::new(first));
         {
             let mut live = self.live();
             if let Some(other) = live.get(&device_id) {
@@ -1309,8 +1365,8 @@ impl MacroRuns {
             );
         }
         self.bump();
-        // Testing one step is routine; whole runs go in the event history.
-        let recorded = only_step_id.is_none();
+        // Testing one step and dry runs are routine; other runs go in the event history.
+        let recorded = how.only_step_id.is_none() && !how.dry_run;
         if recorded {
             let s = snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
             crate::events::record(run_event(&s, "macro.started", Severity::Info, format!("{} started on {}", s.tab_name, s.device_name)));
@@ -1336,11 +1392,16 @@ impl MacroRuns {
                 }
             }
             let _release = Release(self, device_id, snapshot.clone(), recorded);
+            if tab.flow.as_ref().is_some_and(|f| !f.is_null()) {
+                let phone = tools.flow.map(|ports| ports(device.clone()));
+                crate::flow::runner::play(tab, device, how, phone, control, snapshot).await;
+                return;
+            }
             run_tab(RunOptions {
                 tab,
                 devices: vec![device],
                 busy: HashMap::new(),
-                only_step_id,
+                only_step_id: how.only_step_id,
                 send: tools.send,
                 is_online: tools.is_online,
                 read: tools.read,
@@ -1360,9 +1421,13 @@ impl MacroRuns {
         &'static self,
         tab: MacroTab,
         devices: Vec<RunDevice>,
-        only_step_id: Option<String>,
+        how: impl Into<StartOptions>,
         tools: RunTools,
     ) -> Result<StartReport, String> {
+        let how: StartOptions = how.into();
+        if let Some(refusal) = how.refusal(&tab) {
+            return Err(refusal.into());
+        }
         let mut report = StartReport::default();
         for device in devices {
             let id = device.id.clone();
@@ -1372,7 +1437,7 @@ impl MacroRuns {
                 continue;
             }
             let other = self.live().get(&id).map(|r| r.tab_name.clone());
-            match self.start_device(tab.clone(), device, only_step_id.clone(), tools.clone()) {
+            match self.start_device(tab.clone(), device, how.clone(), tools.clone()) {
                 Ok(()) => report.started.push(id),
                 Err(error) => {
                     let detail = other.map(|t| format!("running \"{t}\"")).unwrap_or(error);

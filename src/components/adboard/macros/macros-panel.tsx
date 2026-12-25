@@ -22,6 +22,8 @@ import { saveTextFile } from "@/lib/api/download";
 import { ALL_MACROS_FILE, UNTITLED_MACRO, macroFileName, safeFileStem, uniqueName } from "@/lib/adboard-files";
 import { devicesClient } from "@/lib/api/client";
 import {
+  enabledCount,
+  stepCount,
   MAX_REFERENCE,
   MAX_STEPS,
   MAX_TABS,
@@ -70,6 +72,8 @@ import { ConfirmDialog, PanelFrame } from "@/components/adboard/desk/bits";
 import { Card, GhostButton, IconButton, NumField, Segmented, formatMs } from "@/components/adboard/macros/fields";
 import { LivePreview, MacroPreview, type FingerEnd } from "@/components/adboard/macros/preview";
 import { AddStepBar, StepList, makeStep } from "@/components/adboard/macros/step-list";
+import { FlowStage } from "@/components/adboard/macros/flow-stage";
+import { FlowSteps } from "@/components/adboard/macros/flow-steps";
 import { ImportDialog } from "@/components/adboard/macros/import-dialog";
 import { QueueCard, ScheduleCard } from "@/components/adboard/macros/automation-cards";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
@@ -245,7 +249,7 @@ function TabStrip({
               >
                 {running && <span aria-label="running" className="size-2 shrink-0 animate-pulse rounded-full bg-[var(--pc-signal)]" />}
                 <span className="truncate">{tab.name}</span>
-                <span className="text-meta text-[var(--pc-muted)]">{tab.steps.length}</span>
+                <span className="text-meta text-[var(--pc-muted)]">{stepCount(tab)}</span>
               </button>
             );
           })}
@@ -297,7 +301,7 @@ function TabStrip({
           title={`Delete “${confirmDelete.name}”?`}
           body={
             <>
-              Its {confirmDelete.steps.length} step{confirmDelete.steps.length === 1 ? "" : "s"} and settings are removed from this browser.
+              Its {stepCount(confirmDelete)} step{stepCount(confirmDelete) === 1 ? "" : "s"} and settings are removed from this browser.
               {isRunning(confirmDelete.id) ? " It is running and will be stopped." : ""} Export it first to keep a copy.
             </>
           }
@@ -473,14 +477,16 @@ export function TabWorkspace({
           <Card
             title="Preview"
             action={
-              <GhostButton
-                aria-pressed={placing}
-                onClick={() => setPlacing(!placing)}
-                data-macro-place
-              >
-                <Crosshair className="size-3.5" aria-hidden />
-                {placing ? "Click the screen…" : "Click to add"}
-              </GhostButton>
+              tab.flow ? undefined : (
+                <GhostButton
+                  aria-pressed={placing}
+                  onClick={() => setPlacing(!placing)}
+                  data-macro-place
+                >
+                  <Crosshair className="size-3.5" aria-hidden />
+                  {placing ? "Click the screen…" : "Click to add"}
+                </GhostButton>
+              )
             }
           >
             <div className="flex flex-col gap-1">
@@ -542,7 +548,16 @@ export function TabWorkspace({
                 </button>
               </div>
             </div>
-            {previewDevice ? (
+            {tab.flow ? (
+              <FlowStage
+                key={previewDevice?.id ?? "reference"}
+                tab={tab}
+                device={previewDevice}
+                live={live && previewDevice?.status === "online"}
+                selectedStepId={selectedStepId}
+                onSelect={setSelectedStepId}
+              />
+            ) : previewDevice ? (
               <LivePreview
                 key={previewDevice.id}
                 device={previewDevice}
@@ -557,6 +572,9 @@ export function TabWorkspace({
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
+          {tab.flow ? (
+            <FlowSteps tab={tab} device={previewDevice ?? targets.find((d) => d.status === "online") ?? null} selectedStepId={selectedStepId} onSelect={setSelectedStepId} />
+          ) : (
           <Card
             title={`Steps (${tab.steps.length})`}
             className="@container"
@@ -580,6 +598,7 @@ export function TabWorkspace({
               onTest={(stepId) => void startRun(tab, targets, stepId)}
             />
           </Card>
+          )}
           {part === "all" && <SettingsCard tab={tab} devices={devices} onChange={update} />}
         </div>
       </div>
@@ -791,7 +810,7 @@ export function RunCard({ tab, devices, targets }: { tab: MacroTab; devices: Dev
   const snapshot: RunSnapshot | null = runFor(tab.id);
   const busy = busyPhones(tab.id);
   const onlineTargets = targets.filter((d) => d.status === "online");
-  const enabled = tab.steps.filter((s) => s.enabled).length;
+  const enabled = enabledCount(tab);
 
   const toggleTarget = (id: string) =>
     patchTab(tab.id, (t) => ({

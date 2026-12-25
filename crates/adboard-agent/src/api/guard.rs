@@ -75,6 +75,8 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
         ["", "api", "macro", "runs", _, _] => Admin,
         ["", "api", "macro", "devices", _, _] => PhonePath(4, Level::Control),
         ["", "api", "macro", "queue", _] | ["", "api", "macro", "cron"] => Admin,
+        // The flow studio reads phone screens and prepares macro writes: admins only, like saving macros.
+        ["", "api", "macro", "validate" | "convert" | "snapshot" | "preview"] => Admin,
         ["", "api", "ocr", "status"] => AnyUser,
         ["", "api", "ocr", "read"] => PhoneBody,
         ["", "api", "diagnostics", "video"] => AnyUser,
@@ -156,6 +158,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Ctx {
 }
 
 impl Ctx {
+    /// For a caller signed in some other way than a web request (the MCP server).
+    pub(crate) fn new(auth: Arc<WebAuth>, principal: Principal, client: crate::proxy::ClientInfo, agent: Option<HeaderValue>) -> Self {
+        Ctx { auth, principal, client, agent }
+    }
+
     pub(crate) fn from_request_data(extensions: &axum::http::Extensions, headers: &HeaderMap) -> Option<Self> {
         let auth = extensions.get::<Arc<WebAuth>>()?.clone();
         let principal = extensions.get::<Principal>()?.clone();
@@ -545,6 +552,9 @@ mod tests {
         assert_eq!(c(Method::GET, "/ws/agent"), ServerOnly);
         assert_eq!(c(Method::POST, "/api/devices/wireless"), Admin);
         assert_eq!(c(Method::GET, "/api/does-not-exist"), Unclassified);
+        for path in ["/api/macro/validate", "/api/macro/convert", "/api/macro/snapshot", "/api/macro/preview"] {
+            assert_eq!(c(Method::POST, path), Admin, "{path}");
+        }
         assert_eq!(c(Method::GET, "/api/macro/devices/s24/stop"), PhonePath(4, Level::Control));
     }
 

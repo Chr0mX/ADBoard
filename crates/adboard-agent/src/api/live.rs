@@ -139,6 +139,14 @@ pub(super) async fn event_frame(state: &AppState, live: &Live, event: &ServerEve
             let hosts = super::guard::visible_hosts(state, &snap, &principal, &devices).await;
             Some(frame(serde_json::json!({ "type": "hosts", "hosts": hosts })))
         }
+        // Flow telemetry carries screen text: only for phones this user may see.
+        ServerEvent::MacroFlow { event: flow } => {
+            if admin {
+                return serde_json::to_string(event).ok();
+            }
+            let id = state.phone_id(&flow.device_id).await?;
+            (snap.level(&principal, &id) >= Level::View).then(|| serde_json::to_string(event).ok()).flatten()
+        }
         // Echoes of what somebody tapped, and server notices, are for admins.
         ServerEvent::TapResult { .. } | ServerEvent::NavResult { .. } | ServerEvent::Notice { .. } => admin.then(|| serde_json::to_string(event).ok()).flatten(),
     }

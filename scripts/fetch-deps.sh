@@ -255,10 +255,12 @@ install_windows_scrcpy() {
 }
 
 # ocrs models (https://github.com/robertknight/ocrs-models, Apache-2.0), pinned by checksum.
+# ONNX, as the ocrs author publishes them since withdrawing the .rten files
+# (https://github.com/robertknight/ocrs/issues/282).
 OCR_MODELS_URL="https://ocrs-models.s3-accelerate.amazonaws.com"
 OCR_MODELS=(
-  "text-detection.rten f15cfb56bd02c4bf478a20343986504a1f01e1665c2b3a0ad66340f054b1b5ca"
-  "text-recognition.rten e484866d4cce403175bd8d00b128feb08ab42e208de30e42cd9889d8f1735a6e"
+  "text-detection.onnx a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe"
+  "text-recognition.onnx 86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5"
 )
 
 sha256_of() {

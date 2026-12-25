@@ -1,9 +1,13 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Copy, MoreHorizontal, Play, Plus, Search, Square, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, GitBranch, MoreHorizontal, Play, Plus, Search, Square, Trash2 } from "lucide-react";
+import { FLOW_TAB } from "@/lib/macro/flow-core";
+import { makeFlowCopy } from "@/components/adboard/macros/flow-draft";
 import { UNTITLED_MACRO, uniqueName } from "@/lib/adboard-files";
-import { MAX_GROUP_LENGTH, MAX_TABS, MAX_TABS as TAB_LIMIT, cleanGroup, cycleMs, type ImportResult, type MacroTab } from "@/lib/macro/core";
+import {
+  enabledCount,
+  stepCount, MAX_GROUP_LENGTH, MAX_TABS, MAX_TABS as TAB_LIMIT, cleanGroup, cycleMs, type ImportResult, type MacroTab } from "@/lib/macro/core";
 import { UNGROUPED, buildLibrary, flatOrder, groupNames, parseSort, stepSelection, type LibrarySort } from "@/lib/macro/groups";
 import {
   addTab,
@@ -97,9 +101,9 @@ export function MacrosDesktop() {
     setStoredCollapsed(JSON.stringify([...next]));
   };
 
-  const create = () => {
+  const create = (flow = false) => {
     // New macros start as "Untitled macro" with the name field focused.
-    const created = addTab({ name: UNTITLED_MACRO, ...(active?.group ? { group: active.group } : {}) });
+    const created = addTab({ name: UNTITLED_MACRO, ...(active?.group ? { group: active.group } : {}), ...(flow ? FLOW_TAB() : {}) });
     if (created) setQuery("");
     window.setTimeout(() => {
       nameRef.current?.focus();
@@ -128,12 +132,17 @@ export function MacrosDesktop() {
         {!runOnly && (
           <button
             type="button"
-            onClick={create}
+            onClick={() => create()}
             disabled={tabs.length >= TAB_LIMIT}
             className="pc-toggle pc-toggle-sm"
             data-macro-new-tab
           >
             <Plus className="size-3.5" aria-hidden /> New macro
+          </button>
+        )}
+        {!runOnly && (
+          <button type="button" onClick={() => create(true)} disabled={tabs.length >= TAB_LIMIT} className="pc-toggle pc-toggle-sm" data-macro-new-flow>
+            <GitBranch className="size-3.5" aria-hidden /> New flow
           </button>
         )}
         {!runOnly && (
@@ -194,7 +203,7 @@ export function MacrosDesktop() {
             <div className="flex flex-col items-start gap-2 rounded-lg border border-dashed border-[var(--pc-line)] p-6 text-sm text-[var(--pc-muted)]">
               <p>{runOnly ? "There are no macros to run yet." : "No macros yet."}</p>
               {!runOnly && (
-                <button type="button" className="pc-toggle pc-toggle-sm" onClick={create}>
+                <button type="button" className="pc-toggle pc-toggle-sm" onClick={() => create()}>
                   <Plus className="size-3.5" aria-hidden /> New macro
                 </button>
               )}
@@ -238,7 +247,7 @@ export function MacrosDesktop() {
           title={`Delete “${confirmDelete.name}”?`}
           body={
             <>
-              Its {confirmDelete.steps.length} step{confirmDelete.steps.length === 1 ? "" : "s"} and settings are removed from this browser.
+              Its {stepCount(confirmDelete)} step{stepCount(confirmDelete) === 1 ? "" : "s"} and settings are removed from this browser.
               {isRunning(confirmDelete.id) ? " It is running and will be stopped." : ""} Export it first to keep a copy.
             </>
           }
@@ -415,7 +424,7 @@ function Library({
                       >
                         <StateDot tab={tab} />
                         <span className="min-w-0 flex-1 truncate">{tab.name}</span>
-                        <span className="text-xs text-[var(--pc-muted)]">{tab.steps.length}</span>
+                        <span className="text-xs text-[var(--pc-muted)]">{stepCount(tab)}</span>
                       </button>
                     );
                   })}
@@ -461,7 +470,7 @@ function Editor({
   const index = tabs.indexOf(tab);
   const targets = devices.filter((d) => tab.targetIds.includes(d.id));
   const onlineTargets = targets.filter((d) => d.status === "online");
-  const enabled = tab.steps.filter((s) => s.enabled).length;
+  const enabled = enabledCount(tab);
   const snapshot = runFor(tab.id);
   const names = groupNames(tabs);
 
@@ -512,7 +521,8 @@ function Editor({
           )}
           <p className="px-1 text-xs text-[var(--pc-muted)]">
             {tab.group ? `${tab.group} · ` : ""}
-            {tab.reference.width}×{tab.reference.height} · {tab.steps.length} step{tab.steps.length === 1 ? "" : "s"} · cycle ≈ {formatMs(cycleMs(tab))}
+            {tab.flow ? "Flow" : `${tab.reference.width}×${tab.reference.height}`} · {stepCount(tab)} step{stepCount(tab) === 1 ? "" : "s"}
+            {tab.flow ? "" : ` · cycle ≈ ${formatMs(cycleMs(tab))}`}
             {running && snapshot ? ` · ${snapshot.status}` : ""}
           </p>
         </div>
@@ -553,6 +563,7 @@ function Editor({
               {[
                 { label: "Rename", icon: null, disabled: false, run: onFocusName, attr: "data-macro-rename" },
                 { label: "Duplicate", icon: Copy, disabled: tabs.length >= TAB_LIMIT, run: () => duplicateTab(tab.id), attr: "data-macro-duplicate" },
+                ...(tab.flow ? [] : [{ label: "Make a flow copy", icon: GitBranch, disabled: tabs.length >= TAB_LIMIT || tab.steps.length === 0, run: () => void makeFlowCopy(tab).then(onNotice), attr: "data-macro-flow-copy" }]),
                 { label: "Move up", icon: null, disabled: !canReorder || index <= 0, run: () => moveTab(tab.id, -1), attr: "data-macro-move-up" },
                 { label: "Move down", icon: null, disabled: !canReorder || index >= tabs.length - 1, run: () => moveTab(tab.id, 1), attr: "data-macro-move-down" },
                 { label: "Delete…", icon: Trash2, disabled: false, run: onDelete, attr: "data-macro-delete" },

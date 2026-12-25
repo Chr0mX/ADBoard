@@ -17,6 +17,7 @@ Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set;
 | `ADBOARD_CONTROLLER_URL` | `ws://127.0.0.1:3848/ws/agent` | Agent → controller |
 | `ADBOARD_HTTP_BASE` | `http://127.0.0.1:$PORT` | Advertised for controller video proxy |
 | `ADBOARD_MOCK_PROFILE` | `all` (agent → `lxc`) | `all` / `windows` / `lxc` |
+| `ADBOARD_MCP` and `ADBOARD_MCP_*` | off; set in Settings | MCP server for AI clients; these win over Settings. See [mcp.md](mcp.md) |
 | `ADBOARD_VIDEO_SOURCE` | `auto` | `auto`, `testpattern`, `scrcpy` or `off`. `auto` uses scrcpy when ADB and scrcpy-server are ready |
 | `ADBOARD_LOGS_DIR` | `logs` in the data folder | Folder for `adboard.log`, the event history and video snapshots. `run.bat` and `Start-ADBoard.ps1` set it to `logs` in the repository root |
 | `ADBOARD_RESET_DEADLINE_MS` | `3000` | How long a keyframe reset waits for its keyframe before it is sent once more (500 to 30000). The agent logs each reset's `latency_ms`; set this from those values |
@@ -33,7 +34,7 @@ Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set;
 | `ADBOARD_AUTO_SESSION` | unset | Auto-start session when a device comes online |
 | `ADBOARD_ALLOWED_HOSTS` | unset | Comma-separated host names (for example `adboard.local`) allowed to load the token without a password. IP addresses and `localhost` are always allowed |
 | `ADBOARD_MAX_VIRTUAL_DISPLAYS` | `1` | Extra Android displays (virtual displays) allowed per phone, 1 to 4. Can also be set in Settings, which takes priority. See [virtual-display.md](virtual-display.md) |
-| `ADBOARD_OCR_MODELS` | vendored `tools/ocr` / `vendor/ocr` | Folder with `text-detection.rten` and `text-recognition.rten` for macro text steps |
+| `ADBOARD_OCR_MODELS` | vendored `tools/ocr` / `vendor/ocr` | Folder with `text-detection.onnx` and `text-recognition.onnx` (or the older `.rten` pair) for macro text steps |
 | `NEXT_PUBLIC_AGENT_URL` | unset | UI → **controller** base URL |
 
 More flags the agent reads (checked against `crates/adboard-agent/src`):

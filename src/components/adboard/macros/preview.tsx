@@ -40,6 +40,8 @@ export function MacroPreview({
   badge,
   ripples,
   textMarks,
+  overlay,
+  emptyHint = true,
   readOnly = false,
   maxHeight = "min(62vh, 640px)",
   selectedStepId,
@@ -59,6 +61,10 @@ export function MacroPreview({
   ripples?: MacroTouch[];
   /** Text boxes, 0–1 of this screen. */
   textMarks?: TextMark[];
+  /** Drawn over the screen, filling it (the flow studio's boxes and pointer layer). */
+  overlay?: React.ReactNode;
+  /** Say "No touches yet" on an empty macro. */
+  emptyHint?: boolean;
   /** Show markers only (Control dock); no dragging. */
   readOnly?: boolean;
   /** Tallest the picture may be (a CSS length); the width follows the phone's shape. */
@@ -182,6 +188,7 @@ export function MacroPreview({
               style={{ left: `${mark.box.x * 100}%`, top: `${mark.box.y * 100}%`, width: `${mark.box.width * 100}%`, height: `${mark.box.height * 100}%` }}
             />
           ))}
+          {overlay}
           <TouchRipples touches={ripples ?? []} />
           {badge && <div className="pointer-events-none absolute left-2 top-2 z-30">{badge}</div>}
           {tab.steps.map((step, index) =>
@@ -263,7 +270,7 @@ export function MacroPreview({
               });
             }),
           )}
-          {tab.steps.length === 0 && !placing && (
+          {emptyHint && tab.steps.length === 0 && !placing && (
             <p className="pointer-events-none absolute inset-0 flex items-center justify-center p-6 text-center text-xs text-[var(--pc-muted)]">
               No touches yet. Turn on “Click to add” or add a step.
             </p>

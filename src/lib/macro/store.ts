@@ -70,7 +70,7 @@ const sync = createAgentSync({
   isMeaningful: (value) => {
     const ws = value as MacroWorkspace;
     if (!ws || !Array.isArray(ws.tabs)) return false;
-    return ws.tabs.length > 1 || ws.tabs.some((t) => t.steps.length > 0 || t.name !== "Tab 1");
+    return ws.tabs.length > 1 || ws.tabs.some((t) => t.steps.length > 0 || Boolean(t.flow) || t.name !== "Tab 1");
   },
 });
 

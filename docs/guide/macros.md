@@ -17,6 +17,7 @@ This page covers the Macros tab: managing macros, placing touches, running them 
 - [The tab bar](#the-tab-bar)
 - [Preview](#preview)
 - [Steps](#steps)
+- [Flows](#flows)
 - [Settings](#settings)
 - [Run](#run)
 - [Phones: a macro for each phone](#phones-a-macro-for-each-phone)
@@ -118,6 +119,10 @@ Click a step to open it.
   - **Press time** (or **Swipe time** when Swipe is on): how long the finger stays on the screen, from 10 ms to 60 seconds.
   - **Starts after** (only when the step has more than one finger): how many milliseconds after the step starts this finger touches down. Different values let the fingers overlap instead of landing together. A small timeline under the fingers shows when each one is down.
 - **Add finger (1/10)** adds another finger to the step, up to 10. All the fingers of one step play at the same time, which is how you make two-finger gestures. The step's total time is "Press time" (plus "Starts after"), and the wait comes after that.
+
+## Flows
+
+A **flow** reacts to what the screen shows instead of tapping fixed spots. Press **New flow**, pick a phone, press **Record** and click the screen as you would on the phone: each click on a text becomes "wait for this text, then tap it". Add a **Check text** step after important taps, then **Save**. Try it with **Dry run** (nothing is sent) before **Run here**. **Emergency Stop** appears while it runs. Details: [Flow macros](../macros.md#flow-macros-v2).
 
 ## Settings
 

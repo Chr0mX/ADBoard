@@ -36,6 +36,7 @@ import { NotificationsCard } from "@/components/adboard/desk/notifications-card"
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccessBody } from "@/components/adboard/desk/access-settings";
+import { McpBody } from "@/components/adboard/desk/mcp-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 
 /**
@@ -453,6 +454,13 @@ export function SettingsPanel() {
               <AuthLogBody />
             </section>
           </>
+        )}
+
+        {(session.authRequired || session.canSetPassword) && (
+          <section className={CARD} data-settings-mcp>
+            <h3 className={CARD_TITLE}>MCP server</h3>
+            <McpBody />
+          </section>
         )}
       </div>
     </PanelFrame>

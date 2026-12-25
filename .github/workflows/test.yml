@@ -15,7 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      # Lets the OCR test read a real screenshot with the real models.
+      # Lets the OCR test read a real screenshot with the real models. Cached, so
+      # CI keeps working when the download host is slow or changes a file.
+      - name: OCR models cache
+        uses: actions/cache@v4
+        with:
+          path: tools/ocr/*.onnx
+          key: ocr-models-${{ hashFiles('scripts/fetch-deps.sh') }}
       - name: OCR models
         run: FETCH_ONLY=ocr FETCH_TARGET=linux bash scripts/fetch-deps.sh
       - name: Cargo test
@@ -30,6 +36,9 @@ jobs:
           node-version: "22"
           cache: npm
       - run: npm ci
+      # The audio test checks its WebM file with ffprobe.
+      - name: ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Unit tests
         # Every src/**/*.test.ts and *.test.mjs, found by pattern. A new test
         # file is picked up without editing this workflow.
@@ -44,4 +53,15 @@ jobs:
         run: npm run lint
         continue-on-error: true
       - name: Production build
-        run: npm run build
+        # Webpack, as the Windows pack is built (scripts/package-windows.sh):
+        # Turbopack cannot compile the Google fonts in this Next.js version.
+        # Three tries: Google Fonts sometimes answers with font links that have no
+        # file extension, which this Next.js version cannot read. A real build
+        # error fails all three.
+        run: |
+          for attempt in 1 2 3; do
+            npx next build --webpack && exit 0
+            echo "build attempt $attempt failed"
+            sleep 15
+          done
+          exit 1

@@ -101,6 +101,48 @@ The mock fleet (`ADBOARD_FORCE_MOCK=1`) has no screens: every mock phone "shows"
 
 `crates/adboard-agent/src/ocr.rs` has a small `TextEngine` trait (`recognize(image) → lines with boxes`). The capture, cropping, caching and matching around it, and the macro runner, don't depend on the engine, so another engine or other models only need a new implementation of that trait. Lines carry an optional confidence for engines that report one (ocrs does not).
 
+## Flow macros (v2)
+
+**New flow** (beside **New macro**) makes a macro that is a small state machine over what the screen shows: wait for a text and tap it, check that it worked, branch on a popup, retry, give up. A flow uses positions from 0 to 1, so it works on other screen sizes without a reference screen. **Make a flow copy** (the macro's **…** menu) converts an existing macro into a new flow; the original is left as it is. Multi-touch steps and Read text steps cannot be converted: they are listed and nothing is copied.
+
+### Steps
+
+| Kind | Does |
+|---|---|
+| **Wait for text, then act** | reads until a text shows, then taps or long-presses it (with an offset), or does another action |
+| **Check text** | passes when a text is shown, or is gone. Put it after an important tap to confirm it worked |
+| **Act without reading** | tap a spot, swipe, type text, press a key, open an app, wait |
+| **Branch** | up to 10 rules tried in order on each look; the first text found decides where to go |
+
+Actions are: tap or long press the text, tap, swipe, type text (up to 300 bytes, no line breaks), press a key (from a fixed list; `POWER` is left out, use `SLEEP` / `WAKEUP`), open an app, wait, nothing. Text is typed over the scrcpy control socket, never through a shell.
+
+**Match** is Contains, Exact words, Regex or **Fuzzy** (edit distance that also forgives `0`/`O` and `1`/`l`/`I`; the **lowest similarity** defaults to 85 %). **Lowest confidence** only applies to OCR engines that report a confidence; the built-in one (ocrs) does not, so it has no effect with it.
+
+Each reading step has **Keep looking for** (0 looks once), **Look every**, **Retries** and **Wait before retry** (doubled each time). It ends with one of **Next step**, **Go to step**, **End the run (done)** or **Fail the run**, separately for success, timeout and error.
+
+### Limits and safety
+
+Every flow has **Most steps** (default 200), **Longest run** (10 min) and **Oldest screenshot** (5 s). A run stops at them whatever it is doing. The tab's **Repeat** setting applies too; new flows play once.
+
+- Before every read and every action the phone must be connected.
+- An action rests only on a screenshot younger than **Oldest screenshot**. An older one is taken again, and matched again if the picture changed. A feed that only gives old pictures ends the run with `staleFrame` before anything is sent.
+- An area that has not changed since the last look is not read again (the final verdict always reads afresh).
+- **Emergency Stop** (shown while a flow runs) stops every phone running that flow at once, including a long press in progress. It works from any browser.
+- Closing the browser does not stop a run, like other macros.
+- One run per phone, shared with the other macros, the queue and schedules.
+
+A run ends with one reason: `completed`, `aborted`, `ocrTimeout`, `staleFrame`, `offline`, `maxSteps`, `maxRuntime`, `cancelled`, `actionError`, `validationError` or `ocrError`. The flow is checked before it runs; errors refuse it and are shown next to the step.
+
+### Record, dry run, test
+
+**Record** freezes the phone's screen. Click a text to add "wait for it, then tap it"; click elsewhere for a fixed tap; hold for a long press; drag for a swipe. **Picks an area** drags a rectangle to read only there. The agent reads the frozen picture with the same crop, OCR and matching a run uses. With **Send to phone** (on by default) the gesture is also sent, so you can record the next screen.
+
+**Dry run** plays the whole flow (reads, matches, retries, timeouts, branches) and draws where it would touch, but sends nothing. It cannot change the screen, so steps that wait for a later screen time out; use **Test from step N** for those.
+
+The studio keeps your edits as a draft until **Save** (one version per save). **Export flow JSON** / **Import flow JSON** move a flow between macros or ADBoards; a saved flow is also part of the usual macro export, as format 3 (older ADBoards refuse it rather than drop it).
+
+Flows need the ADBoard agent and Android phones (screen reading uses ADB). Phones on another host are read by that host, which must run this version too.
+
 ## Live view
 
 - **Macros → Preview** has a row of phone chips (name, online dot; "in Control" marks the phone you are controlling) and a **Reference** chip. Tap a phone to draw the touch markers over its **live screen**; Reference shows the blank reference frame. The frame follows the real video size, so it follows rotation too. A badge shows *Live*, *Waiting for picture…*, *Connecting…* or *Video unavailable*. Untick **Live** to edit without streaming.
@@ -160,11 +202,15 @@ Agent API (the UI uses these; all need the session token):
 | Route | Does |
 |---|---|
 | `GET /api/macro/runs` | Every phone's live run (or last result), paused phones, queue progress |
-| `POST /api/macro/runs` `{tab, deviceIds, onlyStepId?}` | Play a tab: one run per phone. Returns `started` and `skipped` |
+| `POST /api/macro/runs` `{tab, deviceIds, onlyStepId?, fromStepId?, dryRun?}` | Play a tab: one run per phone. Returns `started` and `skipped`. `fromStepId` and `dryRun` are for flows; a dry run of another macro is refused |
 | `POST /api/macro/runs/{tabId}/stop\|pause\|resume\|forget` | Act on every phone running that tab |
-| `POST /api/macro/devices/{deviceId}/start` `{tab? \| tabId?}` | Start one phone. No body plays its saved choice. 409 if it is busy, 400 if offline |
+| `POST /api/macro/devices/{deviceId}/start` `{tab? \| tabId?, dryRun?, fromStepId?}` | Start one phone. No body plays its saved choice. 409 if it is busy, 400 if offline |
 | `POST /api/macro/devices/{deviceId}/stop\|pause\|resume` | Act on one phone only |
 | `GET /api/ocr/status` | Whether text steps can read screens (models found) |
+| `POST /api/macro/validate` `{flow}` | Errors and warnings of a flow (Global Admin) |
+| `POST /api/macro/convert` `{tab}` | An original macro as a new flow, or the steps that cannot be (Global Admin) |
+| `POST /api/macro/snapshot` `{deviceId}` | Freeze a phone's screen for the studio (Global Admin) |
+| `POST /api/macro/preview` `{snapshotId, roi?, match?}` | The text and matches in an area of that picture (Global Admin) |
 | `POST /api/ocr/read` `{deviceId, area?, query?}` | The text on a phone's screen now, as lines with 0–1 boxes, and the query's matches |
 
 **Repeat** sits next to the Run button, in the Macros editor and in the Control panel:
@@ -193,7 +239,7 @@ Positions are stored in the tab's **reference screen**, the resolution the macro
 
 | File | Notes |
 |---|---|
-| ADBoard macros (`"format": "adboard-macros"`) | Full fidelity. Bad values are repaired with a note; newer format versions are refused. Files with text steps are format 2; files with only touches are still written as format 1, so older ADBoards read them |
+| ADBoard macros (`"format": "adboard-macros"`) | Full fidelity. Bad values are repaired with a note (a flow is kept as it is and checked when it runs); newer format versions are refused. Flows are format 3 and text steps format 2; files with only touches are still written as format 1, so older ADBoards read them |
 | Auto Clicker config (`config.txt`, JSON array) | Each configuration becomes a tab. Auto Clicker does not store the screen size, so the dialog guesses one from the furthest point (for example 900×1600) and lets you pick a preset or a connected phone's size |
 | Older ADBoard Shell Automation macro or desk export | Tap / double tap / long press / swipe / scroll / drag / pinch / recorded gesture / wait are converted from percent coordinates. App, file and shell steps stay in Automate |
 

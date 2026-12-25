@@ -2,6 +2,39 @@
 //! Several phones are driven at once (see `fanout`); each phone still gets its own events in order.
 
 use super::*;
+use crate::flow::coords::to_pixel;
+
+/// What a flow adds to a gesture; browsers and original macros pass none.
+#[derive(Clone, Default)]
+pub struct GestureOptions {
+    /// Size of the screenshot the points came from, in the phone's current
+    /// rotation. The ADB fallback uses it, since `wm size` ignores rotation.
+    pub screen: Option<(u32, u32)>,
+    /// Stopping lifts the fingers early (and drops a gesture still queued).
+    pub stop: Option<std::sync::Arc<crate::macro_runner::RunControl>>,
+}
+
+impl GestureOptions {
+    fn stopped(&self) -> bool {
+        self.stop.as_ref().is_some_and(|c| c.stopped())
+    }
+
+    /// Sleep until `at`, or return `true` as soon as Stop is pressed.
+    async fn wait(&self, at: tokio::time::Instant) -> bool {
+        match &self.stop {
+            None => {
+                tokio::time::sleep_until(at).await;
+                false
+            }
+            Some(control) => tokio::select! {
+                _ = tokio::time::sleep_until(at) => false,
+                _ = control.until_stopped() => true,
+            },
+        }
+    }
+}
+
+const STOPPED: &str = "Stopped";
 
 pub(super) fn frame_tap(
     point: NormalizedPoint,
@@ -233,6 +266,12 @@ impl AppState {
     /// Each phone runs on its own task, so a browser that disconnects
     /// mid-gesture still gets every finger lifted.
     pub async fn handle_gesture(&self, request: GestureRequest) -> Result<GestureResult, String> {
+        self.handle_gesture_with(request, GestureOptions::default()).await
+    }
+
+    /// `handle_gesture` for a flow. A phone on another host gets the gesture as
+    /// it is: the options stay here.
+    pub async fn handle_gesture_with(&self, request: GestureRequest, options: GestureOptions) -> Result<GestureResult, String> {
         crate::gesture::validate(&request.strokes)?;
         let devices = self.resolve_targets(&request.target_ids).await?;
         if devices.is_empty() {
@@ -245,9 +284,10 @@ impl AppState {
             if local_serials.contains(&device.serial) {
                 let state = self.clone();
                 let strokes = request.strokes.clone();
+                let options = options.clone();
                 let (id, name) = (device.id.clone(), device.name.clone());
                 tasks.push((id, name, tokio::spawn(async move {
-                    state.play_gesture_local(&device, &strokes).await
+                    state.play_gesture_local(&device, &strokes, &options).await
                 })));
             } else {
                 by_remote
@@ -318,7 +358,7 @@ impl AppState {
         Ok(GestureResult::new(request.mode, request.target_ids, targets))
     }
 
-    async fn play_gesture_local(&self, device: &Device, strokes: &[GestureStroke]) -> NavTargetResult {
+    async fn play_gesture_local(&self, device: &Device, strokes: &[GestureStroke], options: &GestureOptions) -> NavTargetResult {
         let lock = crate::gesture::device_lock(&device.serial);
         let _held = lock.lock().await;
         let result = |inject: InjectStatus, detail: Option<String>| NavTargetResult {
@@ -328,6 +368,9 @@ impl AppState {
             detail,
         };
         let sessions = &self.inner.sessions;
+        if options.stopped() {
+            return result(InjectStatus::Error, Some(STOPPED.into()));
+        }
 
         // A real iPhone: WebDriverAgent plays one finger at a time (the mock iPhone keeps the stub below).
         if device.platform == adboard_protocol::Platform::Ios && self.inner.ios.handle(&device.serial).is_some() {
@@ -339,8 +382,9 @@ impl AppState {
 
         if !sessions.adb_available() {
             // Mock fleet: keep the timing so a macro runs at its real pace.
-            tokio::time::sleep(Duration::from_millis(u64::from(crate::gesture::total_ms(strokes))))
-                .await;
+            if options.wait(tokio::time::Instant::now() + Duration::from_millis(u64::from(crate::gesture::total_ms(strokes)))).await {
+                return result(InjectStatus::Error, Some(STOPPED.into()));
+            }
             info!(serial = %device.serial, strokes = strokes.len(), "[stub-inject] gesture");
             return result(InjectStatus::Stub, Some("no ADB — mock fleet stub inject".into()));
         }
@@ -364,14 +408,9 @@ impl AppState {
         let Some((width, height)) = live else {
             // No live screen: one finger still works through `adb input`.
             if let Some((from, to, ms)) = crate::gesture::single_line(strokes) {
-                let w = device.resolution.width.max(1);
-                let h = device.resolution.height.max(1);
-                let px = |p: NormalizedPoint| {
-                    (
-                        (p.x.clamp(0.0, 1.0) * f64::from(w - 1)).round() as u32,
-                        (p.y.clamp(0.0, 1.0) * f64::from(h - 1)).round() as u32,
-                    )
-                };
+                let (w, h) = options.screen.unwrap_or((device.resolution.width, device.resolution.height));
+                let (w, h) = (w.max(1), h.max(1));
+                let px = |p: NormalizedPoint| (to_pixel(p.x, w), to_pixel(p.y, h));
                 let start = strokes[0].start_ms;
                 if start > 0 {
                     tokio::time::sleep(Duration::from_millis(u64::from(start))).await;
@@ -391,12 +430,14 @@ impl AppState {
         };
         let started = tokio::time::Instant::now();
         let mut down: HashMap<u8, (u32, u32)> = HashMap::new();
-        let to_px = |v: f64, size: u32| (v * f64::from(size.saturating_sub(1))).round() as u32;
         let mut failure: Option<String> = None;
         for event in &events {
-            tokio::time::sleep_until(started + Duration::from_millis(u64::from(event.at_ms))).await;
-            let x = to_px(event.x, width);
-            let y = to_px(event.y, height);
+            if options.wait(started + Duration::from_millis(u64::from(event.at_ms))).await {
+                failure = Some(STOPPED.into());
+                break;
+            }
+            let x = to_pixel(event.x, width);
+            let y = to_pixel(event.y, height);
             let r = sessions
                 .inject_slot(&device.serial, event.phase, event.slot, x, y, width, height)
                 .await;

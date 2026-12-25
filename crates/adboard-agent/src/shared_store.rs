@@ -54,10 +54,40 @@ pub const SHELL_EXT: &str = ".json";
 pub const MACRO_FORMAT: &str = "adboard-macros";
 pub const SHELL_FORMAT: &str = "adboard-shell-script";
 
-/// Format 2 added text and app steps; touch-only macros stay 1 (as the browser's export).
+/// Format 2 added text and app steps, format 3 flows; touch-only macros stay 1
+/// (as the browser's export), so older ADBoards still read them.
 fn macro_file_version(tab: &Value) -> u64 {
+    if tab.get("flow").is_some_and(Value::is_object) {
+        return 3;
+    }
     let text = tab.get("steps").and_then(Value::as_array).is_some_and(|steps| steps.iter().any(|s| matches!(s.get("kind").and_then(Value::as_str), Some("text" | "app"))));
     if text { 2 } else { 1 }
+}
+
+/// A page from before flows (an old cached copy of the UI) rewrites tabs
+/// without their `flow`. A tab that had one keeps it: flows are only removed
+/// with their tab. Clearing one is written as `"flow": null`.
+fn keep_flows(previous: &Value, mut next: Value) -> Value {
+    let flows: HashMap<&str, &Value> = previous
+        .get("tabs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|tab| Some((tab.get("id")?.as_str()?, tab.get("flow").filter(|f| f.is_object())?)))
+        .collect();
+    if flows.is_empty() {
+        return next;
+    }
+    for tab in next.get_mut("tabs").and_then(Value::as_array_mut).into_iter().flatten() {
+        let Some(tab) = tab.as_object_mut() else { continue };
+        if tab.contains_key("flow") {
+            continue;
+        }
+        if let Some(flow) = tab.get("id").and_then(Value::as_str).and_then(|id| flows.get(id)) {
+            tab.insert("flow".into(), (*flow).clone());
+        }
+    }
+    next
 }
 
 /// One kept revision (listed without its value).
@@ -539,6 +569,7 @@ impl SharedStore {
         }
         // Keep the copy being replaced, so it can be restored.
         let previous = entry.stored.clone();
+        let value = if name == "macros" { keep_flows(&previous.value, value) } else { value };
         let mut files = entry.files.clone();
         let mut absorbed = entry.absorbed.clone();
         if previous.rev > 0 && !previous.value.is_null() {
@@ -835,6 +866,29 @@ mod tests {
         let big = Value::String("x".repeat(MAX_STORE_BYTES + 1));
         assert_eq!(store.put("user-config", big, 0), Err(PutError::TooLarge));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stale_page_cannot_strip_a_flow_and_flow_files_are_format_3() {
+        let (store, dir) = temp_store();
+        let mut with_flow = tab("t1", "Login");
+        with_flow["flow"] = json!({ "schema": 2, "steps": [] });
+        store.put("macros", workspace(vec![with_flow.clone(), tab("t2", "Old")]), 0).unwrap();
+        let file = |name: &str| serde_json::from_slice::<Value>(&std::fs::read(dir.join("macros").join(name)).unwrap()).unwrap();
+        assert_eq!((file("Login.json")["version"].clone(), file("Old.json")["version"].clone()), (json!(3), json!(1)));
+        let untouched = std::fs::read(dir.join("macros/Old.json")).unwrap();
+
+        // A page that does not know flows sends the tab back without it, renamed.
+        store.put("macros", workspace(vec![tab("t1", "SignIn"), tab("t2", "Old")]), 1).unwrap();
+        assert_eq!(store.get("macros").unwrap().value["tabs"][0]["flow"]["schema"], 2);
+        assert_eq!(file("SignIn.json")["tabs"][0]["flow"]["schema"], 2);
+        assert_eq!(std::fs::read(dir.join("macros/Old.json")).unwrap(), untouched, "other tabs' files are not rewritten");
+
+        // An explicit null clears it, and deleting the tab deletes it.
+        let mut cleared = tab("t1", "SignIn");
+        cleared["flow"] = Value::Null;
+        store.put("macros", workspace(vec![cleared, tab("t2", "Old")]), 2).unwrap();
+        assert!(store.get("macros").unwrap().value["tabs"][0]["flow"].is_null());
     }
 
     #[test]

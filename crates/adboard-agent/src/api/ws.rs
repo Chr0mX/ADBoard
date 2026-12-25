@@ -8,6 +8,22 @@ const CLIENT_FRAME_LIMIT: usize = 256 * 1024;
 /// Largest message an agent may send (its phone list and stream sessions).
 const AGENT_FRAME_LIMIT: usize = 8 * 1024 * 1024;
 
+/// Stops a spawned task when its socket handler is dropped. [`watched`] ends a stream the user may no longer see by
+/// dropping the handler, and dropping a `JoinHandle` alone leaves the task running with the socket in its hands.
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl AbortOnDrop {
+    fn new<T>(task: &tokio::task::JoinHandle<T>) -> Self {
+        Self(task.abort_handle())
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The browser's token, from the same places the gate reads it (it is held to re-check the user while the socket lives).
 fn live_for(ctx: &Ctx, headers: &HeaderMap, uri: &axum::http::Uri) -> Live {
     Live::new(ctx, token_from_request(headers, uri))
@@ -154,6 +170,7 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
         filter,
         tx,
     ));
+    let _producer_guard = AbortOnDrop::new(&producer);
     let mut send_task = tokio::spawn(async move {
         let mut keepalive = ws_keepalive();
         loop {
@@ -181,6 +198,7 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
             }
         }
     });
+    let _guards = (AbortOnDrop::new(&send_task), AbortOnDrop::new(&recv_task));
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
@@ -914,6 +932,7 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
         }
     });
 
+    let _guards = (AbortOnDrop::new(&send_task), AbortOnDrop::new(&recv_task));
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
@@ -1004,6 +1023,7 @@ pub(super) async fn handle_audio_socket(socket: WebSocket, state: AppState, seri
             }
         }
     });
+    let _guards = (AbortOnDrop::new(&send_task), AbortOnDrop::new(&recv_task));
     tokio::select! {
         _ = &mut send_task => recv_task.abort(),
         _ = &mut recv_task => send_task.abort(),
@@ -1136,6 +1156,7 @@ pub(super) async fn proxy_remote_stream(
         }
     });
 
+    let _guards = (AbortOnDrop::new(&to_client), AbortOnDrop::new(&to_agent));
     tokio::select! {
         _ = &mut to_client => to_agent.abort(),
         _ = &mut to_agent => to_client.abort(),

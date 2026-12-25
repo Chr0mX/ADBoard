@@ -266,6 +266,10 @@ async fn full_admin_on_a_phone_may_use_phone_wide_operations_and_nothing_server_
         ("POST", "/api/devices/wireless"),
         ("GET", "/api/store/desk"),
         ("PUT", "/api/store/macros"),
+        ("POST", "/api/macro/snapshot"),
+        ("POST", "/api/macro/preview"),
+        ("POST", "/api/macro/validate"),
+        ("POST", "/api/macro/convert"),
         ("GET", "/api/ios/tools"),
         ("POST", "/api/quiet-cycle/stop"),
     ] {
@@ -410,6 +414,27 @@ async fn a_browsers_own_token_is_not_the_server_token_and_cannot_join_as_an_agen
     assert!(connect(&w.server).await.is_ok(), "the shared server token still joins as an agent");
 }
 
+/// Read until a picture arrives. Without one, "the socket ended" afterwards would prove nothing.
+async fn first_picture<S, E>(socket: &mut S)
+where
+    S: futures_util::Stream<Item = Result<tokio_tungstenite::tungstenite::Message, E>> + Unpin,
+{
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(Ok(message)) = socket.next().await {
+            match message {
+                Message::Binary(_) => return true,
+                Message::Close(_) => return false,
+                _ => {}
+            }
+        }
+        false
+    })
+    .await;
+    assert_eq!(got.ok(), Some(true), "the video socket never sent a picture");
+}
+
 #[tokio::test]
 async fn a_live_video_stream_ends_promptly_when_the_users_access_is_revoked() {
     use futures_util::StreamExt;
@@ -425,6 +450,7 @@ async fn a_live_video_stream_ends_promptly_when_the_users_access_is_revoked() {
     let mut request = format!("ws://{addr}/ws/devices/s24/video").into_client_request().unwrap();
     request.headers_mut().insert("sec-websocket-protocol", format!("adboard, adboard-token.{hex}").parse().unwrap());
     let (mut socket, _) = tokio_tungstenite::connect_async(request).await.expect("a View user may watch");
+    first_picture(&mut socket).await;
 
     // Lowering to No Access ends the stream within moments; nothing else happened to the connection.
     w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::None)).unwrap();
@@ -460,6 +486,7 @@ async fn disabling_a_user_closes_their_streams_and_the_events_feed() {
     };
     let (mut events, _) = open("/ws").await.unwrap();
     let (mut video, _) = open("/ws/devices/s24/video").await.unwrap();
+    first_picture(&mut video).await;
 
     // The events feed starts with exactly the phones she may see.
     let first = tokio::time::timeout(Duration::from_secs(3), events.next()).await.unwrap().unwrap().unwrap();
@@ -1202,4 +1229,48 @@ fn the_first_account_must_be_an_active_global_admin() {
     admin.role = UserRole::GlobalAdmin;
     assert!(store.create(admin).is_ok());
     assert!(store.create(standard("second")).is_ok(), "after that anyone may be added");
+}
+
+#[tokio::test]
+async fn revoking_access_ends_the_audio_and_log_streams_too() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::Message;
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = w.app.clone();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let hex: String = alice.bytes().map(|b| format!("{b:02x}")).collect();
+    let open = |path: &str| {
+        let mut request = format!("ws://{addr}{path}").into_client_request().unwrap();
+        request.headers_mut().insert("sec-websocket-protocol", format!("adboard, adboard-token.{hex}").parse().unwrap());
+        tokio_tungstenite::connect_async(request)
+    };
+    let (mut audio, _) = open("/ws/devices/s24/audio").await.unwrap();
+    let (mut logcat, _) = open("/ws/devices/s24/logcat").await.unwrap();
+    // The log stream starts once it has been sent its filter.
+    logcat.send(Message::Text("{}".into())).await.unwrap();
+    // Both are up and sending before anything is taken away.
+    for (name, socket) in [("audio", &mut audio), ("logcat", &mut logcat)] {
+        let first = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
+        assert!(matches!(first, Ok(Some(Ok(Message::Text(_))))), "the {name} socket said nothing");
+    }
+
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::None)).unwrap();
+    w.auth.bump_access();
+    for (name, socket) in [("audio", &mut audio), ("logcat", &mut logcat)] {
+        let ended = tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                match socket.next().await {
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the {name} socket was still open three seconds after access was revoked");
+    }
 }
