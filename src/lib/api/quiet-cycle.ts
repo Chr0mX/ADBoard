@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
-import type { QuietPhase } from "@/lib/api/quiet-cycle-core";
+import { pollWhileWatched, type QuietPhase } from "@/lib/api/quiet-cycle-core";
 
 /**
  * The repeating Quiet / normal cycle. The agent keeps the settings, the phase
@@ -31,12 +31,11 @@ export interface QuietCycleState {
 
 const POLL_MS = 5000;
 let state: QuietCycleState = { status: null, receivedAt: 0 };
-const listeners = new Set<() => void>();
-let timer: ReturnType<typeof setInterval> | null = null;
+const watch = pollWhileWatched(() => void refreshQuietCycle(), POLL_MS);
 
 function publish(status: QuietCycleStatus) {
   state = { status, receivedAt: Date.now() };
-  listeners.forEach((listener) => listener());
+  watch.notify();
 }
 
 function url(path = "") {
@@ -90,22 +89,5 @@ export async function stopQuietCycle() {
 
 /** The shared cycle state; polls while something shows it. */
 export function useQuietCycleState(): QuietCycleState {
-  return useSyncExternalStore(
-    (onChange) => {
-      listeners.add(onChange);
-      if (listeners.size === 1) {
-        void refreshQuietCycle();
-        timer = setInterval(() => void refreshQuietCycle(), POLL_MS);
-      }
-      return () => {
-        listeners.delete(onChange);
-        if (listeners.size === 0 && timer) {
-          clearInterval(timer);
-          timer = null;
-        }
-      };
-    },
-    () => state,
-    () => state,
-  );
+  return useSyncExternalStore(watch.subscribe, () => state, () => state);
 }
