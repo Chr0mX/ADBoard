@@ -61,3 +61,33 @@ export function cycleLine(phase: QuietPhase, left: number): string {
     ? `Quiet now · screen on briefly in ${formatLeft(left)}`
     : `Screen on, still muted · quiet again in ${formatLeft(left)}`;
 }
+
+/**
+ * Poll while anyone is watching: once for the first watcher, then every `ms`, and not at all after the last leaves.
+ * `subscribe` is one function for good, as `useSyncExternalStore` needs. Given a new one on each render, React
+ * resubscribes each time, and since every first subscription asks at once, each answer caused the next request.
+ */
+export function pollWhileWatched(poll: () => void, ms: number) {
+  const listeners = new Set<() => void>();
+  let timer: ReturnType<typeof setInterval> | null = null;
+  return {
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+      if (listeners.size === 1) {
+        poll();
+        timer = setInterval(poll, ms);
+      }
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0 && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      };
+    },
+    /** Tell the watchers there is something new. */
+    notify(): void {
+      listeners.forEach((listener) => listener());
+    },
+  };
+}
