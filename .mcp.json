@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "adboard": {
+      "type": "http",
+      "url": "https://adboard.dielan.xyz/mcp",
+      "headers": {
+        "Authorization": "Bearer ${ADBOARD_MCP_TOKEN}"
+      }
+    }
+  }
+}
