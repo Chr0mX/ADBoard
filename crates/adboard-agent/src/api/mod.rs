@@ -4,6 +4,7 @@ mod ios;
 mod virtual_display;
 mod wireless;
 mod macros;
+mod device_info;
 mod flows;
 mod account;
 mod mcp_settings;
@@ -20,6 +21,7 @@ mod video_diag;
 use account::*;
 use mcp_settings::*;
 use node::*;
+use device_info::*;
 use auth::*;
 use guard::{authorize, op_is_read_only};
 pub(crate) use guard::{device_json, scrub_target_ids, visible_devices, visible_ids, Ctx};
@@ -230,6 +232,8 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/auth/mcp", get(mcp_settings_get).put(mcp_settings_put))
         .route("/api/auth/mcp/token", post(mcp_token_create))
         .route("/api/devices", get(list_devices))
+        .route("/api/devices/{serial}/info", get(device_info_get))
+        .route("/api/device-info", get(device_info_absent))
         .route(
             "/api/devices/wireless",
             get(list_wireless).post(add_wireless).delete(remove_wireless),

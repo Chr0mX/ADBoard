@@ -1462,3 +1462,35 @@ async fn shizuku_and_diagnostics_run_on_the_mock_fleet() {
         assert!(text.contains(expect), "{op} {arg}: {text}");
     }
 }
+
+#[tokio::test]
+async fn device_information_is_read_saved_and_tagged() {
+    let state = AppState::new(Role::Controller, "info-test".into(), "info-test".into(), 0, None);
+    let id = state.list_devices().await[0].id.clone();
+    let token = state.api_token().to_string();
+    let app = router_with_auth(state.clone(), WebAuth::new(None, false));
+    let send = |method: &'static str, uri: String, body: serde_json::Value| {
+        let (app, token) = (app.clone(), token.clone());
+        async move {
+            let response = app.oneshot(json_request(method, &uri, &token, body)).await.unwrap();
+            (response.status(), body_text(response).await)
+        }
+    };
+    let (status, body) = send("GET", format!("/api/devices/{id}/info"), serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(r#""online":true"#) && body.contains(r#""cpuAbi":"arm64-v8a""#) && body.contains("wlan0"), "{body}");
+    assert!(state.info_store().get(&id).unwrap().last_seen_ms.is_some());
+    // Present in the fleet, so not listed as absent.
+    assert_eq!(send("GET", "/api/device-info".into(), serde_json::json!({})).await.1, "[]");
+    let gone = adboard_protocol::DeviceInfoSnapshot { device_id: "unplugged".into(), online: true, ..Default::default() };
+    state.info_store().put(gone);
+    let (_, absent) = send("GET", "/api/device-info".into(), serde_json::json!({})).await;
+    assert!(absent.contains(r#""deviceId":"unplugged""#) && absent.contains(r#""online":false"#), "{absent}");
+    assert_eq!(send("GET", "/api/devices/nobody/info".into(), serde_json::json!({})).await.0, StatusCode::NOT_FOUND);
+
+    let (status, saved) = send("PUT", format!("/api/phones/{id}/meta"), serde_json::json!({ "tags": ["rack 1", "rack 1", " test "] })).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(saved.contains(r#""tags":["rack 1","test"]"#), "{saved}");
+    let (_, devices) = send("GET", "/api/devices".into(), serde_json::json!({})).await;
+    assert!(devices.contains(r#""tags":["rack 1","test"]"#));
+}

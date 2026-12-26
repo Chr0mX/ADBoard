@@ -1,0 +1,56 @@
+//! Device Management → Information. Any signed-in user; each handler answers only for phones they may see,
+//! including ones that are unplugged and only known from their saved snapshot.
+
+use super::*;
+use crate::access::Level;
+use adboard_protocol::DeviceInfoSnapshot;
+
+#[derive(serde::Deserialize)]
+pub(super) struct InfoQuery {
+    #[serde(default)]
+    refresh: Option<u8>,
+}
+
+fn may_see(ctx: &Ctx, id: &str) -> bool {
+    ctx.is_admin() || ctx.snapshot().level(&ctx.principal, id) != Level::None
+}
+
+fn named(ctx: &Ctx, mut snapshot: DeviceInfoSnapshot) -> DeviceInfoSnapshot {
+    if let Some(meta) = ctx.snapshot().meta(&snapshot.device_id).filter(|m| !m.name.is_empty()) {
+        snapshot.name.clone_from(&meta.name);
+    }
+    snapshot
+}
+
+fn missing() -> Response {
+    (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "No such phone." }))).into_response()
+}
+
+pub(super) async fn device_info_get(State(state): State<AppState>, ctx: Ctx, Path(key): Path<String>, Query(query): Query<InfoQuery>) -> Response {
+    let devices = state.list_devices().await;
+    if let Some(device) = devices.iter().find(|d| d.id == key || d.serial == key) {
+        if !may_see(&ctx, &device.id) {
+            return missing();
+        }
+        let snapshot = crate::device_info::snapshot(&state, device, query.refresh == Some(1)).await;
+        return Json(named(&ctx, snapshot)).into_response();
+    }
+    match state.info_store().get(&key).filter(|s| may_see(&ctx, &s.device_id)) {
+        Some(saved) => Json(named(&ctx, DeviceInfoSnapshot { online: false, ..saved })).into_response(),
+        None => missing(),
+    }
+}
+
+/// Phones that are no longer in the fleet but have a saved snapshot.
+pub(super) async fn device_info_absent(State(state): State<AppState>, ctx: Ctx) -> Json<Vec<DeviceInfoSnapshot>> {
+    let present: std::collections::HashSet<String> = state.list_devices().await.into_iter().map(|d| d.id).collect();
+    Json(
+        state
+            .info_store()
+            .list()
+            .into_iter()
+            .filter(|s| !present.contains(&s.device_id) && may_see(&ctx, &s.device_id))
+            .map(|s| named(&ctx, DeviceInfoSnapshot { online: false, ..s }))
+            .collect(),
+    )
+}

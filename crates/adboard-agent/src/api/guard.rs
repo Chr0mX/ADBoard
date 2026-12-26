@@ -58,6 +58,8 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 
         ["", "api", "devices"] | ["", "api", "hosts"] | ["", "api", "sessions"] => AnyUser,
         ["", "api", "devices", "wireless", ..] => Admin,
+        // The handler answers only for phones this person may see (an unplugged one is not in the fleet).
+        ["", "api", "devices", _, "info"] | ["", "api", "device-info"] => AnyUser,
         ["", "api", "devices", _, "virtual-display"] => PhonePath(3, Level::Admin),
         ["", "api", "virtual-display", ..] => Admin,
         ["", "api", "sessions", _] => PhonePath(3, Level::View),
@@ -114,13 +116,13 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 /// Operations of `/api/device/command` that only read: they are not written to the audit log (the Files panel lists a
 /// folder with one of them on every click).
 pub(crate) fn op_is_read_only(op: &str) -> bool {
-    matches!(op, "info" | "packages" | "appDetail" | "appState" | "activities" | "status" | "files" | "filesDetail" | "diag")
+    matches!(op, "info" | "packages" | "appDetail" | "appState" | "activities" | "status" | "files" | "filesDetail" | "diag" | "deviceInfo")
 }
 
 /// What a Standard User may do with each operation of `/api/device/command`. Unknown operations need Full Admin.
 pub(crate) fn op_level(op: &str) -> Level {
     match op {
-        "info" | "packages" | "appDetail" | "appState" | "activities" | "status" => Level::View,
+        "info" | "deviceInfo" | "packages" | "appDetail" | "appState" | "activities" | "status" => Level::View,
         "screenshot" | "recordStart" | "recordStop" | "launch" | "forceStop" | "text" | "mute" | "rotate" | "tap" | "swipe" | "longPress"
         | "assistLaunch" => Level::Control,
         _ => Level::Admin,
@@ -429,6 +431,9 @@ pub(crate) fn device_json(snap: &Snapshot, principal: &Principal, device: &adboa
         }
         if !meta.notes.is_empty() {
             object.insert("notes".into(), serde_json::json!(meta.notes));
+        }
+        if !meta.tags.is_empty() {
+            object.insert("tags".into(), serde_json::json!(meta.tags));
         }
     }
     let groups = snap.groups_of(&device.id);

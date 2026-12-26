@@ -46,13 +46,19 @@ Reboot and Shutdown always show a confirmation box first:
 
 ## Information
 
-![The Information sub-tab listing phone details](images/manage-info.jpg)
+Details for one phone: pick it in the list on the left (or across the top on a narrow screen). Tick boxes elsewhere do not change it.
 
-*Information: details for one phone.*
+| Card | What it shows |
+|---|---|
+| Identity | Name, brand and model, Android version with API level and security patch, serial, CPU ABI, and the phone's group, tags and notes. |
+| Display and state | Resolution, density, refresh rate, orientation, awake and locked state, locale and timezone. |
+| Health and hardware | Battery level, charging source, health and voltage, temperature, RAM, storage and uptime. |
+| Network | IPv4 and global IPv6, network type, Wi-Fi name, signal, band and link speed, gateway, DNS, MAC, VPN and carrier. |
+| Connection and agent | USB or network, the wireless endpoint, host, ADB state, whether Shizuku runs, and when an offline phone was last seen. |
 
-This shows a list of facts about one phone. The phone is the one highlighted in the list on this sub-tab, under the heading **Inspecting: <name>**; tick boxes elsewhere do not change it. An offline phone shows its last known details.
+**Copy** buttons sit beside IPv4, Serial and the wireless endpoint. The phone on screen is read again every 15 seconds while the page is in front; **Refresh** reads everything at once. A dash means the phone did not say. Only a Full Admin of the phone can edit group, tags and notes; tags give nobody any access.
 
-The list shows: Name, Model, Android (version), Serial, Resolution, Refresh Rate, Battery, Temperature, Storage, RAM, Connection (USB or Network), Host (the computer the phone is attached to) and ADB (Connected, or the phone's state). A dash means the value was not available.
+ADBoard also reads each phone once when it connects and keeps the last snapshot (`device\device-info.json` in the data folder), so an unplugged phone still appears here, marked Offline with its last address and serial.
 
 ## Wireless
 

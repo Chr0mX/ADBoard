@@ -76,6 +76,9 @@ pub struct PhoneMeta {
     pub name: String,
     #[serde(default)]
     pub notes: String,
+    /// Free labels for finding phones. They give nobody any access.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -471,6 +474,25 @@ impl AccessStore {
             data.grants.retain(|g| g.user_id != user_id);
             Ok(())
         });
+    }
+
+    pub fn set_phone_tags(&self, phone: &str, tags: &[String]) -> Result<(PhoneMeta, Vec<String>), String> {
+        self.change(|data| {
+            let mut clean: Vec<String> = Vec::new();
+            for tag in tags.iter().map(|t| tidy(t, 32)).filter(|t| !t.is_empty()) {
+                if !clean.contains(&tag) && clean.len() < 12 {
+                    clean.push(tag);
+                }
+            }
+            let entry = data.phones.entry(phone.to_string()).or_default();
+            let changes = if entry.tags == clean { Vec::new() } else { vec!["tags changed".to_string()] };
+            entry.tags = clean;
+            let meta = entry.clone();
+            if meta == PhoneMeta::default() {
+                data.phones.remove(phone);
+            }
+            Ok((meta, changes))
+        })
     }
 
     /// A phone's own name and notes. `None` leaves a field as it is; an empty name removes the rename.

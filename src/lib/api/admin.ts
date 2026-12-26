@@ -179,7 +179,7 @@ export async function setPhoneAccess(phone: string, userId: string, level: Level
   await call("PUT", `/api/phones/${encodeURIComponent(phone)}/access`, { userId, level });
 }
 
-export async function setPhoneDetails(phone: string, details: { name?: string; notes?: string }): Promise<{ id: string; name: string; notes: string }> {
+export async function setPhoneDetails(phone: string, details: { name?: string; notes?: string; tags?: string[] }): Promise<{ id: string; name: string; notes: string; tags?: string[] }> {
   return call("PUT", `/api/phones/${encodeURIComponent(phone)}/meta`, details);
 }
 

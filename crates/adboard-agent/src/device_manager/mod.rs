@@ -84,6 +84,8 @@ pub struct AppState {
 
 pub struct InnerState {
     pub node: crate::node::Node,
+    /// The last information snapshot of each phone.
+    pub info: crate::device_info::Store,
     pub host_id: String,
     pub host_name: String,
     pub port: u16,
@@ -192,6 +194,7 @@ impl AppState {
             inner: Arc::new(InnerState {
                 // Tests keep the node's settings in memory.
                 node: crate::node::Node::new(role, (!cfg!(test)).then(crate::data_dir::config_dir)),
+                info: crate::device_info::Store::new((!cfg!(test)).then(|| crate::data_dir::root().path.join("device").join("device-info.json"))),
                 host_id,
                 host_name,
                 port,
@@ -245,6 +248,10 @@ impl AppState {
 
     pub fn role(&self) -> Role {
         self.inner.node.role()
+    }
+
+    pub fn info_store(&self) -> &crate::device_info::Store {
+        &self.inner.info
     }
 
     pub fn node(&self) -> &crate::node::Node {

@@ -57,6 +57,7 @@ ADBoard\
 │                    legacy-<date>\   originals moved in from older versions
 ├── cache\           app-icons\<package>.png and .json: the icon and name read from your phone the first time an app is shown in a scan or without an icon (the phone must be connected; safe to delete)
 ├── device\          device-models.json            phone model names (Phone Models), downloaded at most once a day; safe to delete (it downloads again)
+│                    device-info.json             last information snapshot of each phone (addresses, Wi-Fi name)
 ├── files\           Files area: Screenshots, Recordings, APKs, Downloads
 └── temp\            staged uploads and installs (runtime only)
 ```

@@ -9,6 +9,7 @@ mod backoff;
 mod cron;
 mod device_manager;
 mod controllers;
+mod device_info;
 mod device_models;
 mod node;
 mod diagnostics;
@@ -120,6 +121,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     stream_watch::spawn(state.clone());
     api::spawn_video_history(state.clone());
 
+    device_info::spawn_on_connect(state.clone());
     // Follows a controller whenever the node is in Agent mode.
     node::spawn_supervisor(state.clone());
 

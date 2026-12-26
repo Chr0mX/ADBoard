@@ -180,7 +180,7 @@ pub(super) async fn device_command(
     // Status reads of Shizuku and the phone tweaks change nothing, and neither do diagnostics.
     let read_only = match op.as_str() {
         "shizuku" => !matches!(body.arg.as_deref(), Some("start" | "install" | "reinstall")),
-        "diag" => true,
+        "diag" | "deviceInfo" => true,
         "tweak" => matches!(body.arg2.as_deref(), None | Some("status")),
         _ => false,
     };

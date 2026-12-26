@@ -46,6 +46,7 @@ export interface PhoneAccess {
   groups?: GroupRef[];
   access?: Effective;
   notes?: string;
+  tags?: string[];
 }
 
 export function levelRank(level: Level): number {

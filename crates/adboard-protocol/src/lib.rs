@@ -1137,3 +1137,94 @@ mod tests {
         assert_eq!(d.effective_host_id(), "windows-host");
     }
 }
+
+/// One address on one interface.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterfaceAddress {
+    #[serde(default)]
+    pub interface: String,
+    #[serde(default)]
+    pub address: String,
+}
+
+/// Network facts of a phone. Every field may be missing: not every build or OEM reports it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceNetwork {
+    /// Primary first.
+    pub ipv4: Vec<InterfaceAddress>,
+    /// Global scope only.
+    pub ipv6: Vec<InterfaceAddress>,
+    /// `wifi`, `ethernet`, `cellular` or `offline`.
+    pub kind: Option<String>,
+    pub interface: Option<String>,
+    pub ssid: Option<String>,
+    pub rssi_dbm: Option<i32>,
+    pub frequency_mhz: Option<u32>,
+    pub tx_mbps: Option<u32>,
+    pub rx_mbps: Option<u32>,
+    pub gateway: Option<String>,
+    pub dns: Vec<String>,
+    pub mac: Option<String>,
+    pub mac_randomized: Option<bool>,
+    pub vpn_active: Option<bool>,
+    pub vpn_interface: Option<String>,
+    pub carrier: Option<String>,
+}
+
+/// Details for Device Management → Information. All optional, so older agents and saved snapshots still read.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceInfo {
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub android_release: Option<String>,
+    pub api_level: Option<u32>,
+    pub security_patch: Option<String>,
+    pub cpu_abi: Option<String>,
+    pub density_dpi: Option<u32>,
+    pub locale: Option<String>,
+    pub timezone: Option<String>,
+    /// `portrait` or `landscape`.
+    pub orientation: Option<String>,
+    pub rotation_deg: Option<u16>,
+    /// `Awake`, `Asleep`, `Dozing` or `Dreaming`.
+    pub wakefulness: Option<String>,
+    pub locked: Option<bool>,
+    pub refresh_rate_hz: Option<f32>,
+    pub battery_level: Option<u8>,
+    pub charging_status: Option<String>,
+    /// `AC`, `USB`, `Wireless` or `Dock`.
+    pub power_source: Option<String>,
+    pub battery_health: Option<String>,
+    pub voltage_mv: Option<u32>,
+    pub temperature_c: Option<f32>,
+    pub ram_total_bytes: Option<u64>,
+    pub ram_used_bytes: Option<u64>,
+    pub storage_total_bytes: Option<u64>,
+    pub storage_used_bytes: Option<u64>,
+    pub uptime_secs: Option<u64>,
+    pub network: Option<DeviceNetwork>,
+    /// `ip:port` when adb reaches the phone over the network and says where.
+    pub wireless_endpoint: Option<String>,
+    /// `running`, `stopped` or `notInstalled`.
+    pub shizuku: Option<String>,
+}
+
+/// GET /api/devices/{id}/info: the newest snapshot, live or saved.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeviceInfoSnapshot {
+    pub device_id: String,
+    pub name: String,
+    pub model: String,
+    pub serial: String,
+    pub host: String,
+    pub online: bool,
+    /// When the phone last answered (ms).
+    pub last_seen_ms: Option<u64>,
+    pub info: DeviceInfo,
+    /// Why this is not fresh, when the phone is online but could not be read.
+    pub error: Option<String>,
+}

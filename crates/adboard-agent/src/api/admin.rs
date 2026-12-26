@@ -565,7 +565,7 @@ pub(super) async fn phone_access(State(state): State<AppState>, ctx: Ctx, Path(k
         })
         .collect();
     let meta = snap.meta(id).cloned().unwrap_or_default();
-    Json(serde_json::json!({ "phone": id, "users": users, "groups": snap.groups_of(id), "name": meta.name, "notes": meta.notes })).into_response()
+    Json(serde_json::json!({ "phone": id, "users": users, "groups": snap.groups_of(id), "name": meta.name, "notes": meta.notes, "tags": meta.tags })).into_response()
 }
 
 pub(super) async fn phone_grant(State(state): State<AppState>, ctx: Ctx, Path(key): Path<String>, Json(body): Json<GrantBody>) -> Response {
@@ -576,6 +576,7 @@ pub(super) async fn phone_grant(State(state): State<AppState>, ctx: Ctx, Path(ke
 pub(super) struct PhoneMetaBody {
     name: Option<String>,
     notes: Option<String>,
+    tags: Option<Vec<String>>,
 }
 
 pub(super) async fn phone_meta(State(state): State<AppState>, ctx: Ctx, Path(key): Path<String>, Json(body): Json<PhoneMetaBody>) -> Response {
@@ -583,13 +584,21 @@ pub(super) async fn phone_meta(State(state): State<AppState>, ctx: Ctx, Path(key
         return denied;
     }
     let Some(id) = state.phone_id(&key).await else { return err(StatusCode::NOT_FOUND, "No such phone.") };
-    match ctx.auth.access.set_phone_meta(&id, body.name.as_deref(), body.notes.as_deref()) {
+    let saved = ctx.auth.access.set_phone_meta(&id, body.name.as_deref(), body.notes.as_deref()).and_then(|(meta, mut changes)| match &body.tags {
+        Some(tags) => {
+            let (meta, more) = ctx.auth.access.set_phone_tags(&id, tags)?;
+            changes.extend(more);
+            Ok((meta, changes))
+        }
+        None => Ok((meta, changes)),
+    });
+    match saved {
         Ok((meta, changes)) => {
             if !changes.is_empty() {
                 log(&ctx, auth_log::PHONE_UPDATED, "", &format!("phone {id}"), &changes.join("; "));
             }
             ctx.auth.bump_access();
-            Json(serde_json::json!({ "id": id, "name": meta.name, "notes": meta.notes })).into_response()
+            Json(serde_json::json!({ "id": id, "name": meta.name, "notes": meta.notes, "tags": meta.tags })).into_response()
         }
         Err(message) => err(StatusCode::BAD_REQUEST, &message),
     }

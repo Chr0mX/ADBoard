@@ -7,10 +7,10 @@ import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import { PhoneTweaksPanel } from "@/components/adboard/desk/phone-tweaks";
 import { IosPhonesCard } from "@/components/adboard/desk/ios-phones-card";
 import type { Device } from "@/lib/devices/types";
+import { DeviceInformation } from "@/components/adboard/desk/device-information";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import {
   ConfirmDialog,
-  EmptyState,
   PanelFrame,
   ResultList,
   TargetChecks,
@@ -20,7 +20,6 @@ import {
   useChecked,
   type ResultRow,
 } from "@/components/adboard/desk/bits";
-import { sentenceCase } from "@/lib/utils";
 
 const TABS = [
   { id: "info", label: "Information" },
@@ -57,7 +56,6 @@ export function ManagePanel() {
     setSeenActiveId(activeId);
     if (activeId) setInspectId(activeId);
   }
-  const inspected = desk.devices.find((device) => device.id === inspectId) ?? desk.activeDevice ?? desk.devices[0] ?? null;
 
   const targets = picked(desk.devices, checked);
 
@@ -118,10 +116,7 @@ export function ManagePanel() {
             </div>
           )}
           {tab === "info" && (
-            <div className="grid min-w-0 gap-3 lg:grid-cols-[14rem_minmax(0,1fr)]">
-              <DeviceRail devices={desk.devices} inspected={inspected} onPick={setInspectId} />
-              <InfoPanel key={inspected?.id ?? "none"} device={inspected} />
-            </div>
+            <DeviceInformation devices={desk.devices} inspectedId={inspectId} onPick={setInspectId} onShizuku={() => setTab("tweaks")} />
           )}
           {tab === "wireless" && (
             <section className="flex flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4" data-connection-section>
@@ -189,104 +184,6 @@ function Action({
       {label}
     </button>
   );
-}
-
-function DeviceRail({ devices, inspected, onPick }: { devices: Device[]; inspected: Device | null; onPick: (id: string) => void }) {
-  if (devices.length === 0) return null;
-  return (
-    <ul className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible" aria-label="Phone to inspect" data-device-rail>
-      {devices.map((device) => (
-        <li key={device.id} className="shrink-0">
-          <button
-            type="button"
-            aria-pressed={inspected?.id === device.id}
-            onClick={() => onPick(device.id)}
-            data-inspect={device.id}
-            className="pc-toggle pc-toggle-md w-full min-w-40 flex-col !items-start px-3 py-1 text-left"
-          >
-            <span className="text-sm">{device.name}</span>
-            <span className={`text-meta ${device.status === "online" ? "text-[var(--pc-signal)]" : "text-[var(--pc-warn)]"}`}>
-              {sentenceCase(device.status)}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function InfoPanel({ device }: { device: Device | null }) {
-  const [extra, setExtra] = useState<string>("");
-  useEffect(() => {
-    // A phone that is not connected cannot be asked: its last known details are shown.
-    if (!device || device.status !== "online") return;
-    let cancel = false;
-    void devicesClient
-      .runCommand([device], "info")
-      .then((response) => {
-        if (!cancel) setExtra(response.results[0]?.output || response.results[0]?.error || "");
-      })
-      .catch((error: unknown) => {
-        if (!cancel) setExtra(error instanceof Error ? error.message : "info failed");
-      });
-    return () => {
-      cancel = true;
-    };
-  }, [device]);
-
-  if (!device) return <EmptyState title="No phones">Connect a phone by USB, or add one in the Wireless tab.</EmptyState>;
-  const fields = parseInfo(extra);
-  const rows: Array<[string, string]> = [
-    ["Name", device.name],
-    ["Model", fields.model || device.model],
-    [device.platform === "ios" ? "iOS" : "Android", fields.android || device.androidVersion],
-    ["Serial", device.serial],
-    ["Resolution", `${device.resolution.width} × ${device.resolution.height}`],
-    ["Refresh Rate", device.fps ? `${device.fps} Hz` : "—"],
-    ["Battery", fields.level ? `${fields.level}%` : device.battery != null ? `${device.battery}%` : "—"],
-    ["Temperature", fields.temperature || (device.temperatureC != null ? `${device.temperatureC}°C` : "—")],
-    ["Storage", fields.storage || "—"],
-    ["RAM", fields.ram || "—"],
-    ["Connection", device.connection === "usb" ? "USB" : "Network"],
-    ["Host", device.host],
-    ["ADB", device.status === "online" ? "Connected" : device.status],
-  ];
-  return (
-    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4">
-      <h3 className="t-heading text-[var(--pc-ink)]" data-inspecting>
-        Inspecting: {device.name}
-      </h3>
-      {device.status !== "online" && (
-        <p className="text-xs text-[var(--pc-warn)]">This phone is {device.status}: these are its last known details.</p>
-      )}
-    <dl data-device-info className="grid grid-cols-[8rem_minmax(0,1fr)] gap-y-1 text-sm">
-      {rows.map(([label, value]) => (
-        <div key={label} className="contents">
-          <dt className="text-[var(--pc-muted)]">{label}</dt>
-          <dd className="font-mono text-xs text-[var(--pc-ink)]">{value}</dd>
-        </div>
-      ))}
-    </dl>
-    </div>
-  );
-}
-
-function parseInfo(text: string) {
-  const fields: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    const [key, ...rest] = line.split(":");
-    if (!key || rest.length === 0) continue;
-    fields[key.trim().toLowerCase()] = rest.join(":").trim();
-  }
-  const temp = fields.temperature;
-  return {
-    model: fields.model,
-    android: fields.android || fields.ios,
-    level: fields.level,
-    temperature: temp ? `${(Number(temp) / 10).toFixed(0)}°C` : "",
-    storage: fields.storage,
-    ram: fields.ram,
-  };
 }
 
 function RecoveryList() {

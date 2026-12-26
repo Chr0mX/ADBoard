@@ -98,6 +98,7 @@ impl AppState {
         // Everything else is an Android feature (apps, files, shell, screen size, power) and says so.
         if device.platform == adboard_protocol::Platform::Ios {
             match op {
+                "deviceInfo" => return op_error(device, "\"deviceInfo\" is not available for iPhones"),
                 "info" => {
                     return op_ok(
                         device,
@@ -131,7 +132,18 @@ impl AppState {
                 _ => return op_error(device, format!("\"{op}\" is not available for iPhones")),
             }
         }
+        if op == "deviceInfo" {
+            let info = match &self.inner.adb_path {
+                Some(adb) => crate::device_info::collect(adb, &device.serial, arg == Some("full")).await,
+                None => crate::device_info::mock_info(device),
+            };
+            return match serde_json::to_string(&info) {
+                Ok(json) => op_ok(device, json),
+                Err(error) => op_error(device, error.to_string()),
+            };
+        }
         if op == "displaySize" {
+            crate::device_info::forget(&device.serial);
             return self.apply_display_size(device, arg).await;
         }
         if op == "rotate" {
