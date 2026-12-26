@@ -1405,3 +1405,60 @@ async fn browser_preflight_allows_the_file_conflict_header() {
         .to_string();
     assert!(allowed.contains("x-adboard-conflict"), "{allowed}");
 }
+
+#[tokio::test]
+async fn node_mode_switches_live_and_controllers_never_return_their_token() {
+    let state = AppState::new(Role::Controller, "node-test".into(), "node-test".into(), 0, None);
+    let token = state.api_token().to_string();
+    let app = router_with_auth(state.clone(), WebAuth::new(None, false));
+    let send = |method: &'static str, uri: String, body: serde_json::Value| {
+        let app = app.clone();
+        let token = token.clone();
+        async move {
+            let response = app.oneshot(json_request(method, &uri, &token, body)).await.unwrap();
+            (response.status(), body_text(response).await)
+        }
+    };
+
+    let (status, added) = send("POST", "/api/controllers".into(), serde_json::json!({ "name": "Desk", "url": "http://127.0.0.1:1/adb/", "token": "very-secret" })).await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    assert!(added.contains(r#""hasToken":true"#) && !added.contains("very-secret"));
+    let (_, listed) = send("GET", "/api/controllers".into(), serde_json::json!({})).await;
+    assert!(listed.contains(r#""url":"http://127.0.0.1:1/adb""#) && !listed.contains("very-secret"), "{listed}");
+    let (status, _) = send("POST", "/api/controllers".into(), serde_json::json!({ "name": "x", "url": "ftp://nope" })).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // The fleet tools answer in Controller mode and are off in Agent mode, without a restart.
+    let (status, _) = send("POST", "/api/macro/validate".into(), serde_json::json!({})).await;
+    assert_ne!(status, StatusCode::CONFLICT);
+    let (status, body) = send("PUT", "/api/node".into(), serde_json::json!({ "mode": "agent" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(state.role(), Role::Agent);
+    let (status, _) = send("POST", "/api/macro/validate".into(), serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, health) = send("GET", "/api/health".into(), serde_json::json!({})).await;
+    assert!(health.contains(r#""role":"agent""#) && health.contains(r#""protocol":1"#), "{health}");
+    // And back: an agent is never locked in.
+    let (status, _) = send("PUT", "/api/node".into(), serde_json::json!({ "mode": "controller" })).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(state.role(), Role::Controller);
+
+    // Pinned by a flag or variable: read-only.
+    state.node().set_source(crate::node::Source::Env);
+    let (status, _) = send("PUT", "/api/node".into(), serde_json::json!({ "mode": "agent" })).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn shizuku_and_diagnostics_run_on_the_mock_fleet() {
+    let state = AppState::new(Role::Controller, "diag-test".into(), "diag-test".into(), 0, None);
+    let id = state.list_devices().await[0].id.clone();
+    let token = state.api_token().to_string();
+    let app = router_with_auth(state, WebAuth::new(None, false));
+    for (op, arg, expect) in [("shizuku", "install", "installed (mock phone)"), ("diag", "runtime", "h264"), ("diag", "getprop", "ro.serialno"), ("diag", "logcat", "no log")] {
+        let body = serde_json::json!({ "targetIds": [id], "op": op, "arg": arg });
+        let response = app.clone().oneshot(json_request("POST", "/api/device/command", &token, body)).await.unwrap();
+        let text = body_text(response).await;
+        assert!(text.contains(expect), "{op} {arg}: {text}");
+    }
+}

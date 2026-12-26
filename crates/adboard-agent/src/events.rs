@@ -986,6 +986,7 @@ pub fn record_command(op: &str, arg: Option<&str>, results: &[adboard_protocol::
                 format!("{label} {package}")
             }
             ("tweak", Some(name)) => format!("{label} {name}"),
+            ("shizuku", Some("install" | "reinstall")) => "Install Shizuku".to_string(),
             _ => label.to_string(),
         };
         let event = if result.ok {

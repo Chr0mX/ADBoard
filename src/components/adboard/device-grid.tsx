@@ -2,7 +2,6 @@
 
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { DeviceCard } from "@/components/adboard/device-card";
-import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import type { Device } from "@/lib/devices/types";
 import type { SelectionEvent } from "@/hooks/use-adboard";
 import { useMemo } from "react";
@@ -93,7 +92,6 @@ export function DeviceGrid({
           <option value={NO_GROUP}>No group</option>
         </select>
       )}
-      <WirelessAdb />
       {filter && devices.length === 0 && <p className="text-sm text-[var(--pc-muted)]">No phones in this group.</p>}
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-4 pr-2">

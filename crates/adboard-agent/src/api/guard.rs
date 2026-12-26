@@ -69,6 +69,9 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
         ["", "api", "device", "command" | "push"] => PhoneBody,
         ["", "api", "device", "pull"] => PhoneQuery("deviceId", Level::Admin),
         ["", "api", "uploads", _] => UploadAdmin,
+        ["", "api", "shizuku", "release"] => UploadAdmin,
+        ["", "api", "node"] => if get { AnyUser } else { Admin },
+        ["", "api", "controllers", ..] => Admin,
         ["", "api", "scrcpy", "options"] => if get { AnyUser } else { PhoneBody },
 
         ["", "api", "macro", "runs"] => if get { AnyUser } else { PhoneBody },
@@ -111,7 +114,7 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 /// Operations of `/api/device/command` that only read: they are not written to the audit log (the Files panel lists a
 /// folder with one of them on every click).
 pub(crate) fn op_is_read_only(op: &str) -> bool {
-    matches!(op, "info" | "packages" | "appDetail" | "appState" | "activities" | "status" | "files" | "filesDetail")
+    matches!(op, "info" | "packages" | "appDetail" | "appState" | "activities" | "status" | "files" | "filesDetail" | "diag")
 }
 
 /// What a Standard User may do with each operation of `/api/device/command`. Unknown operations need Full Admin.

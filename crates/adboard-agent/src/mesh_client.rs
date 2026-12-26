@@ -63,6 +63,21 @@ fn update_link(change: impl FnOnce(&mut ControllerLink)) {
 }
 
 /// How the agent's connection to the controller is doing (for `GET /health`).
+/// The link was switched off (mode or controller changed).
+pub fn link_stopped() {
+    update_link(|l| {
+        *l = ControllerLink { state: "off".into(), failures: 0, connections: 0, last_error: None, last_connected_ms: None, next_attempt_ms: None };
+    });
+}
+
+/// How to reach and sign in to a controller.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Uplink {
+    pub url: String,
+    pub token: String,
+    pub tls_verify: bool,
+}
+
 pub fn link_status() -> ControllerLink {
     link().lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -89,14 +104,18 @@ pub fn is_silent(last_heard: std::time::Instant, now: std::time::Instant, limit:
     now.saturating_duration_since(last_heard) > limit
 }
 
+/// [`run_uplink`] with this node's own token (the tests' entry).
+#[cfg(test)]
+pub async fn run_agent_client_with(state: AppState, url: String, timing: LinkTiming) {
+    let token = state.api_token().to_string();
+    run_uplink(state, Uplink { url, token, tls_verify: true }, timing).await
+}
+
 /// Run forever: connect to controller, register, forward devices, handle proxies. When the
 /// connection ends or cannot be made, try again after a growing, jittered delay (so many agents
 /// that lost the controller together do not return in lockstep).
-pub async fn run_agent_client(state: AppState, url: String) {
-    run_agent_client_with(state, url, LinkTiming::default()).await
-}
-
-pub async fn run_agent_client_with(state: AppState, url: String, timing: LinkTiming) {
+pub async fn run_uplink(state: AppState, uplink: Uplink, timing: LinkTiming) {
+    let Uplink { url, token, tls_verify } = uplink;
     let Some(_claim) = WorkerClaim::take() else {
         warn!(%url, "a controller connection worker is already running; not starting another");
         return;
@@ -114,7 +133,7 @@ pub async fn run_agent_client_with(state: AppState, url: String, timing: LinkTim
             update_link(|l| l.last_error = Some(format!("controller address refused: {reason}")));
             return;
         }
-        let request = match ws_request_with_token(&url, state.api_token()) {
+        let request = match ws_request_with_token(&url, &token) {
             Ok(request) => request,
             Err(e) => {
                 error!(error = %e, %url, "invalid controller URL");
@@ -123,7 +142,15 @@ pub async fn run_agent_client_with(state: AppState, url: String, timing: LinkTim
             }
         };
         let started = std::time::Instant::now();
-        let outcome = match tokio::time::timeout(timing.connect_timeout, connect_async(request)).await {
+        let outcome = match tokio::time::timeout(timing.connect_timeout, async {
+            if tls_verify {
+                connect_async(request).await
+            } else {
+                let connector = tokio_tungstenite::Connector::Rustls(crate::controllers::tls(false));
+                tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector)).await
+            }
+        })
+        .await {
             Ok(Ok((ws, _))) => {
                 info!(%url, recovered_after_failures = failures, "agent connected to controller");
                 update_link(|l| {
@@ -182,7 +209,12 @@ async fn session(
         inject: state.inject_mode(),
         http_base: Some(
             crate::env::var("HTTP_BASE").unwrap_or_else(|_| {
-                format!("http://127.0.0.1:{}", state.inner.port)
+                let saved = state.node().saved().http_base;
+                if saved.is_empty() {
+                    format!("http://127.0.0.1:{}", state.inner.port)
+                } else {
+                    saved
+                }
             }),
         ),
     });

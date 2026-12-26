@@ -13,6 +13,7 @@ import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody, Taskbar
 import { AccessBody } from "@/components/adboard/desk/access-settings";
 import { McpBody } from "@/components/adboard/desk/mcp-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
+import { ControllersBody, NodeModeBody } from "@/components/adboard/desk/node-settings";
 import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
 
 /*
@@ -60,6 +61,12 @@ export function SettingsDesktop() {
       : []),
     ...(hasAccount
       ? [{ id: "mcp", label: "MCP server", group: "Alerts and account", title: "MCP server", blurb: "Let AI clients see and control your phones.", body: <McpBody /> } satisfies Entry]
+      : []),
+    ...(session.isGlobalAdmin
+      ? [
+          { id: "node", label: "Node mode", group: "This computer", title: "Node mode", blurb: "Whether this ADBoard is a controller or an agent.", body: <NodeModeBody /> } satisfies Entry,
+          { id: "controllers", label: "Controllers", group: "This computer", title: "Controllers", blurb: "Other ADBoard controllers, and the one to follow as an agent.", body: <ControllersBody /> } satisfies Entry,
+        ]
       : []),
   ];
   const categories: SettingsCategory[] = entries.map(({ id, label, group }) => ({ id, label, group }));

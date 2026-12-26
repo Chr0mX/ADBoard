@@ -7,6 +7,7 @@ mod macros;
 mod flows;
 mod account;
 mod mcp_settings;
+mod node;
 mod admin;
 mod auth;
 mod guard;
@@ -18,6 +19,7 @@ mod ws_close;
 mod video_diag;
 use account::*;
 use mcp_settings::*;
+use node::*;
 use auth::*;
 use guard::{authorize, op_is_read_only};
 pub(crate) use guard::{device_json, scrub_target_ids, visible_devices, visible_ids, Ctx};
@@ -279,6 +281,11 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
             post(device_push).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
         )
         .route("/api/device/pull", get(device_pull))
+        .route("/api/shizuku/release", post(shizuku_release_fetch))
+        .route("/api/node", get(node_get).put(node_put))
+        .route("/api/controllers", get(controllers_list).post(controller_add))
+        .route("/api/controllers/{id}", axum::routing::patch(controller_update).delete(controller_remove))
+        .route("/api/controllers/{id}/test", post(controller_test))
         .route(
             "/api/host/files",
             get(crate::host_files::list_files)
@@ -358,6 +365,7 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
     }
 
     let router = router
+        .layer(middleware::from_fn_with_state(state.clone(), mode_gate))
         .layer(middleware::from_fn_with_state(state.clone(), authorize))
         .layer(middleware::from_fn_with_state(state.clone(), require_api_token))
         .layer(middleware::from_fn(auth_context))
@@ -586,6 +594,8 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
         instance: PROCESS.0.clone(),
         uptime_secs: PROCESS.1.elapsed().as_secs(),
         ready: crate::device_manager::fleet_ready(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        protocol: adboard_protocol::PROTOCOL_VERSION,
     })
 }
 

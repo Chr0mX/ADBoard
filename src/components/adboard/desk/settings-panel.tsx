@@ -36,6 +36,7 @@ import { NotificationsCard } from "@/components/adboard/desk/notifications-card"
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccessBody } from "@/components/adboard/desk/access-settings";
+import { ControllersBody, NodeModeBody } from "@/components/adboard/desk/node-settings";
 import { McpBody } from "@/components/adboard/desk/mcp-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 
@@ -425,6 +426,19 @@ export function SettingsPanel() {
           <h3 className={CARD_TITLE}>Appearance</h3>
           <AppearanceBody />
         </section>
+
+        {session.isGlobalAdmin && (
+          <>
+            <section className={CARD} data-settings-node>
+              <h3 className={CARD_TITLE}>Node mode</h3>
+              <NodeModeBody />
+            </section>
+            <section className={CARD} data-settings-controllers>
+              <h3 className={CARD_TITLE}>Controllers</h3>
+              <ControllersBody />
+            </section>
+          </>
+        )}
 
         <VirtualDisplayCard />
 

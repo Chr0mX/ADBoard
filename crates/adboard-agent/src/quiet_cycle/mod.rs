@@ -273,7 +273,10 @@ pub fn force_phase(phase: Phase) {
 /// something wakes it (the loop started, stopped or changed, or a phone connected).
 async fn run_loop(state: AppState, tick: Duration) {
     loop {
-        reconcile(&state).await;
+        // Fleet automation waits while this node is an agent.
+        if state.role() == adboard_protocol::Role::Controller {
+            reconcile(&state).await;
+        }
         let (enabled, ends) = {
             let cycle = lock(&runtime().cycle);
             (cycle.enabled, cycle.phase_ends_ms)

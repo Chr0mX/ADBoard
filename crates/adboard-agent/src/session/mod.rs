@@ -232,6 +232,11 @@ impl SessionManager {
         self.video_source
     }
 
+    /// The scrcpy server version this computer would start, when a server jar is present.
+    pub fn scrcpy_server_version(&self) -> Option<String> {
+        self.scrcpy_server.as_deref().map(|jar| crate::scrcpy_video::scrcpy_server_version(jar, self.scrcpy_path.as_deref()))
+    }
+
     pub fn inject_mode(&self) -> InjectMode {
         self.inject_mode
     }

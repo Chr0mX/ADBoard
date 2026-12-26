@@ -11,11 +11,11 @@ The Developer tab is for people who want to look under the bonnet. **ADB Shell**
 - [ADB Shell](#adb-shell)
 - [Logcat](#logcat)
 - [Logs](#logs)
-- [Device Information](#device-information)
+- [Diagnostics](#diagnostics)
 - [How to](#how-to)
 - [Good to know](#good-to-know)
 
-The page title is **Developer**, with four buttons: **ADB Shell**, **Logcat**, **Logs** and **Device Information**.
+The page title is **Developer**, with four buttons: **ADB Shell**, **Logcat**, **Logs** and **Diagnostics**.
 
 ## ADB Shell
 
@@ -62,13 +62,16 @@ Logs lists every phone, one card each. The card shows the phone's name, its sess
 
 This is a status view, not a stream of the phone's own system log. The View Logs button on an offline phone in Manage takes you here (see the [Manage guide](manage.md#recovery-list)).
 
-## Device Information
+## Diagnostics
 
-![The Device Information sub-tab with a link to the phone's details](images/developer-info.jpg)
+Read-only facts about one phone and about ADBoard itself:
 
-*Device Information: a link into the Manage information page.*
+- **ADBoard agent and connection**: mode, version, uptime, round trip from this page, outages seen, open pages, connected agents, MCP on or off.
+- **ADB and transport**, **scrcpy session** (server version, codec, size, target and measured source FPS), **Shizuku runtime** (version, running, UID 2000 = shell or 0 = root) and four **developer flags**.
+- **System properties**: `getprop`, searchable and copyable.
+- **Logcat snapshot**: the newest 400 lines at a chosen level, filtered, at most 128 KB.
 
-This sub-tab shows a single button, "Open <phone name> information", for the phone you were last looking at. Pressing it opens Manage, Information, which lists the model, Android version, serial, battery, storage and more. See the [Manage guide](manage.md#information). If no phone is selected, the sub-tab is empty.
+A dash means unset or not reported. Hardware details stay in Manage, Information. Everything but the agent card needs Full Admin of the phone.
 
 ## How to
 

@@ -6,6 +6,9 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// Bumped when an agent and a controller of different builds can no longer work together.
+pub const PROTOCOL_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionType {
@@ -404,6 +407,11 @@ pub struct HealthResponse {
     /// The first look at the phones is done (false for a moment after a start).
     #[serde(default)]
     pub ready: bool,
+    /// ADBoard's release, and the version of the agent ↔ controller protocol (absent on older builds).
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub protocol: u32,
 }
 
 /// An agent's connection to its controller, for diagnostics (`GET /health`).

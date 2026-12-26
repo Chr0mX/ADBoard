@@ -191,6 +191,13 @@ impl MeshRegistry {
         }
     }
 
+    /// Drop every agent (this node stopped being a controller).
+    pub async fn disconnect_all(&self) {
+        for (_, host) in self.hosts.write().await.drain() {
+            host.cancel.notify_one();
+        }
+    }
+
     pub async fn touch(&self, host_id: &str) {
         if let Some(h) = self.hosts.write().await.get_mut(host_id) {
             h.last_seen = Instant::now();
@@ -507,22 +514,25 @@ pub fn detect_os() -> String {
     std::env::consts::OS.to_string()
 }
 
-pub fn parse_role() -> Role {
+/// `--role` and `ADBOARD_ROLE`, each if given.
+pub fn parse_role() -> (Option<Role>, Option<Role>) {
+    let env = crate::env::var("ROLE").ok().filter(|v| !v.trim().is_empty()).map(|v| parse_role_str(&v));
+    (cli_role(), env)
+}
+
+fn cli_role() -> Option<Role> {
     // Prefer CLI: --role controller|agent
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--role" {
             if let Some(v) = args.next() {
-                return parse_role_str(&v);
+                return Some(parse_role_str(&v));
             }
         } else if let Some(v) = arg.strip_prefix("--role=") {
-            return parse_role_str(v);
+            return Some(parse_role_str(v));
         }
     }
-    crate::env::var("ROLE")
-        .ok()
-        .map(|v| parse_role_str(&v))
-        .unwrap_or(Role::Controller)
+    None
 }
 
 fn parse_role_str(v: &str) -> Role {

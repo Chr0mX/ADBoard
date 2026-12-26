@@ -783,7 +783,7 @@ async fn talk<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, head: &[u8], bo
     Ok(raw)
 }
 
-fn parse_reply(raw: &[u8]) -> Option<Reply> {
+pub(crate) fn parse_reply(raw: &[u8]) -> Option<Reply> {
     let split = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
     let head = String::from_utf8_lossy(&raw[..split]);
     let mut body = raw[split + 4..].to_vec();

@@ -67,11 +67,9 @@ Folders cannot be dragged; only files can.
 
 ## Where screenshots and recordings land
 
-- **Screenshots** taken with Manage, Screenshot, Save locally (or Copy to clipboard) are stored in the PC pane under Screenshots/<phone serial>/, one folder per phone.
-- **Screenshots saved to the device** go to the phone's Pictures folder.
-- **Recordings** are made on the phone, by default in Movies on the PHONE pane. To keep one on the PC, press Download next to it. It lands in the PC Downloads folder.
+- The **Screenshot** and **Start screen recording** steps of Shell Automation still save here: screenshots under Screenshots/<phone serial>/, recordings on the phone in Movies.
 
-The PC folder named Recordings is there for your own use. ADBoard does not fill it for you.
+APKs/ also holds the Shizuku-Next release that Auto-install Shizuku downloaded.
 
 ## How to
 

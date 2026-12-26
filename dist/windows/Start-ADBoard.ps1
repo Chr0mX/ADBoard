@@ -8,8 +8,9 @@
 
 [CmdletBinding()]
 param(
-    [ValidateSet("controller", "agent")]
-    [string] $Role = "controller",
+    # Pins the mode. Left out, it is chosen in Settings (and ADBOARD_ROLE, if already set, still applies).
+    [ValidateSet("", "controller", "agent")]
+    [string] $Role = "",
 
     [string] $Bind = "127.0.0.1",
 
@@ -48,7 +49,7 @@ $ScrcpyServer = Join-Path $Root "vendor\scrcpy\scrcpy-server"
 
 if (-not $HostId) { $HostId = $HostName }
 
-$env:ADBOARD_ROLE = $Role
+if ($Role) { $env:ADBOARD_ROLE = $Role }
 $env:ADBOARD_BIND = $Bind
 $env:ADBOARD_PORT = "$Port"
 $env:ADBOARD_HOST = $HostName
@@ -89,7 +90,7 @@ if ($Mock) {
 }
 
 $Host.UI.RawUI.WindowTitle = "ADBoard"
-Write-Host "Starting ADBoard ($Role) on http://${Bind}:${Port}/"
+Write-Host "Starting ADBoard on http://${Bind}:${Port}/"
 $Data = if ($env:ADBOARD_DATA_DIR) { $env:ADBOARD_DATA_DIR } else { Join-Path $env:LOCALAPPDATA "ADBoard" }
 Write-Host "Macros, scripts and settings: $Data"
 Write-Host "Point UI: NEXT_PUBLIC_AGENT_URL=http://127.0.0.1:${Port}  (or the LAN IP if Bind=0.0.0.0)"

@@ -159,6 +159,17 @@ pub(super) fn validate_apk_upload(filename: &str, bytes: &[u8]) -> Result<(), St
     Ok(())
 }
 
+/// Download the latest Shizuku-Next APK (or confirm the cached one) before installing it on phones.
+pub(super) async fn shizuku_release_fetch(ctx: Ctx) -> Result<Json<crate::shizuku_release::Release>, (StatusCode, String)> {
+    let fetched = crate::shizuku_release::ensure().await;
+    if let Ok((release, _)) = &fetched {
+        if !release.cached {
+            ctx.audit(auth_log::FILE_ACTION, "", "download", &format!("Shizuku-Next {}", release.apk.tag));
+        }
+    }
+    fetched.map(|(release, _)| Json(release)).map_err(|e| (StatusCode::BAD_GATEWAY, e))
+}
+
 pub(super) async fn device_command(
     State(state): State<AppState>,
     ctx: Ctx,
@@ -166,9 +177,10 @@ pub(super) async fn device_command(
 ) -> Result<Json<adboard_protocol::DeviceCommandResponse>, (StatusCode, String)> {
     let (op, arg) = (body.op.clone(), body.arg.clone());
     let targets = body.target_ids.join(",");
-    // Status reads of Shizuku and the phone tweaks change nothing.
+    // Status reads of Shizuku and the phone tweaks change nothing, and neither do diagnostics.
     let read_only = match op.as_str() {
-        "shizuku" => !matches!(body.arg.as_deref(), Some("start")),
+        "shizuku" => !matches!(body.arg.as_deref(), Some("start" | "install" | "reinstall")),
+        "diag" => true,
         "tweak" => matches!(body.arg2.as_deref(), None | Some("status")),
         _ => false,
     };

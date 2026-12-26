@@ -37,6 +37,10 @@ The names come from a public device list. ADBoard downloads it at most once a da
 
 ## Adding a second computer
 
+**From the page.** On the controller set `ADBOARD_TOKEN` and let it listen on the network. On the second computer open ADBoard, add that controller under **Settings → Controllers** (address and token), press **Test connection**, then switch **Settings → Node mode** to **Agent** and enter the address the controller reaches this computer at. The second computer then shows a short agent page, from which you can switch back. While it is an agent, its macros, schedules, Quiet Mode Loop and text reading pause.
+
+**With environment variables**, as below (these pin the mode).
+
 You can add a second PC or a Linux box (for example a Proxmox LXC container) so its phones show up in the same ADBoard. The second computer runs the same program in **agent** mode and connects to the controller. Phones plugged into it then appear in your device grid, and a card for it appears under Hosts.
 
 You need, on the second computer: the ADBoard program, plus ADB and scrcpy next to it (see the project README for how to fetch them). The controller must be reachable from the second computer over the network.

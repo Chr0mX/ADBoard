@@ -93,7 +93,7 @@ impl AppState {
         }
 
         if let Some(host_id) = by_remote.keys().next() {
-            if self.inner.role != Role::Controller {
+            if self.role() != Role::Controller {
                 return Err(format!("cannot reach remote host {host_id} from agent"));
             }
         }
@@ -199,7 +199,7 @@ impl AppState {
         }
 
         for (host_id, group) in by_remote {
-            if self.inner.role != Role::Controller {
+            if self.role() != Role::Controller {
                 return Err(format!("cannot reach remote host {host_id} from agent"));
             }
             let ids: Vec<String> = group.iter().map(|d| d.id.clone()).collect();
@@ -298,7 +298,7 @@ impl AppState {
         }
         let mut remote_tasks = Vec::new();
         for (host_id, group) in by_remote {
-            if self.inner.role != Role::Controller {
+            if self.role() != Role::Controller {
                 return Err(format!("cannot reach remote host {host_id} from agent"));
             }
             let state = self.clone();
@@ -498,7 +498,7 @@ impl AppState {
         }
 
         if let Some(host_id) = by_remote.keys().next() {
-            if self.inner.role != Role::Controller {
+            if self.role() != Role::Controller {
                 return Err(format!("cannot reach remote host {host_id} from agent"));
             }
         }

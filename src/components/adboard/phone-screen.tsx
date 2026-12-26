@@ -4,7 +4,6 @@ import { countRender } from "@/lib/video/perf-core";
 import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-  Camera,
   ChevronDown,
   ChevronUp,
   Circle,
@@ -17,7 +16,6 @@ import {
   RefreshCw,
   Smartphone,
   Square,
-  Video,
   Zap,
   Mouse,
   RotateCcw,
@@ -49,11 +47,6 @@ import type {
   TapBroadcast,
 } from "@/lib/devices/types";
 import { devicesClient } from "@/lib/api/client";
-import {
-  downloadScreenshots,
-  startScreenRecords,
-  stopScreenRecords,
-} from "@/lib/desk/capture";
 import { offlineOverlayCopy } from "@/lib/ui/connection-copy";
 import { useFullscreen } from "@/hooks/use-fullscreen";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
@@ -198,7 +191,6 @@ export function PhoneScreen({
   const [installing, setInstalling] = useState(false);
   const [captureNote, setCaptureNote] = useState<string | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [screenRecording, setScreenRecording] = useState(false);
 
   // Grid view shows its own tiles; decoding the big screen too would run a
   // second decoder for the same phone.
@@ -508,51 +500,6 @@ export function PhoneScreen({
     }
   };
 
-  const noteFromCapture = (
-    rows: { state: string; deviceName: string; detail: string }[],
-    fallback: string,
-  ) => {
-    const failed = rows.filter((row) => row.state !== "ok");
-    if (failed.length === 0) {
-      return rows[0]?.detail || fallback;
-    }
-    return failed.map((row) => `${row.deviceName}: ${row.detail}`).join(" · ");
-  };
-
-  const takeScreenshot = async () => {
-    if (capturing || captureTargets.length === 0) return;
-    setCapturing(true);
-    try {
-      const rows = await downloadScreenshots(captureTargets);
-      setCaptureNote(noteFromCapture(rows, "Screenshot saved"));
-    } catch (error) {
-      setCaptureNote(error instanceof Error ? error.message : "Screenshot failed");
-    } finally {
-      setCapturing(false);
-    }
-  };
-
-  const toggleScreenRecord = async () => {
-    if (capturing || captureTargets.length === 0) return;
-    setCapturing(true);
-    try {
-      if (screenRecording) {
-        const rows = await stopScreenRecords(captureTargets);
-        setScreenRecording(false);
-        setCaptureNote(noteFromCapture(rows, "Recording stopped"));
-      } else {
-        const rows = await startScreenRecords(captureTargets);
-        const ok = rows.some((row) => row.state === "ok");
-        setScreenRecording(ok);
-        setCaptureNote(noteFromCapture(rows, "Recording started on device"));
-      }
-    } catch (error) {
-      setCaptureNote(error instanceof Error ? error.message : "Screen record failed");
-    } finally {
-      setCapturing(false);
-    }
-  };
-
   const reconnectDevice = async () => {
     if (!device) return;
     setCapturing(true);
@@ -811,37 +758,6 @@ export function PhoneScreen({
             {fillWindow && !isIos && (
               <ApkFileButton disabled={noAdmin || installing} onFile={pickApk} />
             )}
-            {fillWindow && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={noInput || capturing || captureTargets.length === 0}
-                onClick={() => void takeScreenshot()}
-                aria-label="Screenshot and download"
-                data-control-screenshot
-                className={cn(PC_HIT_LABELED, "min-w-11 px-3")}
-              >
-                <Camera className="size-4" />
-              </Button>
-            )}
-            {fillWindow && (
-              <Button
-                type="button"
-                variant="ghost"
-                disabled={noInput || capturing || captureTargets.length === 0}
-                onClick={() => void toggleScreenRecord()}
-                aria-label={screenRecording ? "Stop screen record" : "Start screen record"}
-                data-control-screenrecord
-                data-pressed={screenRecording ? "true" : undefined}
-                className={cn(
-                  PC_HIT_LABELED,
-                  "min-w-11 px-3",
-                  "pc-toggle-warn",
-                )}
-              >
-                <Video className="size-4" />
-              </Button>
-            )}
             {fillWindow && showScreensButton && (
               <Button
                 type="button"
@@ -939,35 +855,7 @@ export function PhoneScreen({
           </Toggle>
           </div>
           <span aria-hidden data-tool-divider className={sideDock ? "hidden" : "hidden h-5 w-px shrink-0 bg-[var(--pc-line)] lg:block"} />
-          <div role="group" aria-label="Capture" data-tool-group="capture" className={sideDock ? "flex flex-col gap-1.5" : "contents lg:flex lg:items-center lg:gap-1.5"}>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={noInput || capturing || captureTargets.length === 0}
-            onClick={() => void takeScreenshot()}
-            aria-label="Screenshot and download"
-            data-control-screenshot
-            className={toolControlClass}
-          >
-            <Camera className="size-4" />
-            <span className={toolLabelClass}>Shot</span>
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={noInput || capturing || captureTargets.length === 0}
-            onClick={() => void toggleScreenRecord()}
-            aria-label={screenRecording ? "Stop screen record" : "Start screen record"}
-            data-control-screenrecord
-            data-pressed={screenRecording ? "true" : undefined}
-            className={cn(
-              toolControlClass,
-              "pc-toggle-warn",
-            )}
-          >
-            <Video className="size-4" />
-            <span className={toolLabelClass}>{screenRecording ? "Stop" : "Rec"}</span>
-          </Button>
+          <div role="group" aria-label="Gestures" data-tool-group="capture" className={sideDock ? "flex flex-col gap-1.5" : "contents lg:flex lg:items-center lg:gap-1.5"}>
           {gestureButtons("tool")}
           {recording && (
             <span
@@ -1549,9 +1437,6 @@ export function PhoneScreen({
                 onQuietChange: quiet.toggle,
                 onOpenMacros: onMacroDockChange ? () => onMacroDockChange(true) : undefined,
                 macroRunning,
-                onScreenshot: () => void takeScreenshot(),
-                screenRecording,
-                onScreenRecordToggle: () => void toggleScreenRecord(),
               }}
             />
             {statsMode === "show" && (
@@ -1596,8 +1481,6 @@ export function PhoneScreen({
           replaying={replaying}
           refreshing={refreshing}
           installing={installing}
-          capturing={capturing}
-          screenRecording={screenRecording}
           onKeyboardChange={onKeyboardChange}
           onMouseChange={onMouseChange}
           onRecordToggle={() => {
@@ -1607,8 +1490,6 @@ export function PhoneScreen({
           onReplay={() => void replayRecording()}
           onRefresh={() => void refreshVideo()}
           onInstallFile={(file) => void pickApk(file)}
-          onScreenshot={() => void takeScreenshot()}
-          onScreenRecordToggle={() => void toggleScreenRecord()}
           onOpenDevices={() => onOpenDevices?.()}
           onOpenMacros={onMacroDockChange ? () => onMacroDockChange(true) : undefined}
           cursorMode={cursorMode}

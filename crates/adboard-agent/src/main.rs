@@ -8,7 +8,11 @@ mod audio;
 mod backoff;
 mod cron;
 mod device_manager;
+mod controllers;
 mod device_models;
+mod node;
+mod diagnostics;
+mod shizuku_release;
 mod data_dir;
 mod device_ops;
 mod env;
@@ -51,7 +55,7 @@ mod web_auth;
 
 use crate::adb::adb_binary;
 use crate::device_manager::AppState;
-use crate::mesh::{controller_ws_url, parse_role};
+use crate::mesh::parse_role;
 use adboard_protocol::Role;
 use std::net::SocketAddr;
 use tracing::info;
@@ -91,13 +95,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let monitoring = notify::init();
     events::init(monitoring.history);
 
-    let role = parse_role();
+    let (cli_role, env_role) = parse_role();
+    let (role, role_source) = node::resolve(cli_role, env_role, node::saved_at_startup().mode);
+    // The port follows only the flag or variable: switching the mode in Settings must not move the page.
     let port: u16 = crate::env::var("PORT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(match role {
-            Role::Controller => DEFAULT_PORT,
-            Role::Agent => DEFAULT_PORT + 1,
+        .unwrap_or(match cli_role.or(env_role) {
+            Some(Role::Agent) => DEFAULT_PORT + 1,
+            _ => DEFAULT_PORT,
         });
 
     let host_name = crate::env::var("HOST").unwrap_or_else(|_| hostname_fallback());
@@ -107,19 +113,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     api::note_process_start();
     let adb = adb_binary();
     let state = AppState::new(role, host_id.clone(), host_name.clone(), port, adb);
+    state.node().set_source(role_source);
     state.spawn_adb_watcher();
     ios::manager::spawn(state.clone());
     state.spawn_session_reaper();
     stream_watch::spawn(state.clone());
     api::spawn_video_history(state.clone());
 
-    if role == Role::Agent {
-        let url = controller_ws_url().unwrap_or_else(|| "ws://127.0.0.1:3848/ws/agent".into());
-        let agent_state = state.clone();
-        tokio::spawn(async move {
-            mesh_client::run_agent_client(agent_state, url).await;
-        });
-    }
+    // Follows a controller whenever the node is in Agent mode.
+    node::spawn_supervisor(state.clone());
 
     // Macro schedules run on the agent, with or without a browser open.
     macro_automation::spawn_scheduler(state.clone());

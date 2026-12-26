@@ -19,8 +19,6 @@ const ITEMS: Array<{ id: string; label: string; need: Level; run?: boolean; conf
   { id: "restartAdb", label: "Restart ADB", run: true, need: "admin" },
   { id: "reboot", label: "Reboot", confirm: "Reboot Device?", need: "admin" },
   { id: "shutdown", label: "Shutdown", confirm: "Shut down device?", need: "admin" },
-  { id: "screenshot", label: "Screenshot", section: "manage", tool: "screenshot", need: "control" },
-  { id: "record", label: "Record", section: "manage", tool: "record", need: "control" },
   { id: "install", label: "Install APK", section: "apps", tool: "install", need: "admin" },
   { id: "uninstall", label: "Uninstall APK", section: "apps", tool: "packages", need: "admin" },
   { id: "launch", label: "Launch App", section: "apps", tool: "packages", need: "control" },
@@ -32,7 +30,7 @@ const ITEMS: Array<{ id: string; label: string; need: Level; run?: boolean; conf
 ];
 
 /** What an iPhone's menu offers: what ADBoard can do to one (no adb, APKs, packages or shell). */
-const IOS_ITEM_IDS = new Set(["reconnect", "screenshot", "record", "info"]);
+const IOS_ITEM_IDS = new Set(["reconnect", "info"]);
 
 export function DeviceMenu({
   device,

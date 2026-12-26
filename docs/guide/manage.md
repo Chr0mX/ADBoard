@@ -2,7 +2,7 @@ Back to the [guide index](README.md)
 
 # Manage
 
-The Manage tab is where you look after your phones as devices. You can reconnect them, restart their ADB link, reboot or shut them down, take screenshots, record the screen, read basic phone details and add phones over Wi-Fi. Almost everything works on the phones you tick in the **Target devices** list, so one click can act on several phones at once.
+The Manage tab is where you look after your phones as devices. You can reconnect them, restart their ADB link, reboot or shut them down, read basic phone details and add phones over Wi-Fi. **Information** shows the one phone you pick; **Actions** and **Tweaks** work on the phones you tick.
 
 
 **ADB** (Android Debug Bridge) is the tool ADBoard uses to talk to your phones. "ADB link" below means that connection between the ADBoard computer and one phone.
@@ -11,8 +11,6 @@ The Manage tab is where you look after your phones as devices. You can reconnect
 
 - [The common layout](#the-common-layout)
 - [Actions](#actions)
-- [Screenshot](#screenshot)
-- [Record](#record)
 - [Information](#information)
 - [Wireless](#wireless)
 - [Tweaks](#tweaks)
@@ -22,12 +20,9 @@ The Manage tab is where you look after your phones as devices. You can reconnect
 
 ## The common layout
 
-The page title is **Device management**. Under it are six buttons: **Actions**, **Screenshot**, **Record**, **Information**, **Wireless** and **Tweaks**. The button for the open sub-tab is filled in.
+The page title is **Device management**. Under it are the buttons **Information**, **Actions**, **Wireless** and **Tweaks** (and **iPhone** when one is connected). The button for the open sub-tab is filled in.
 
-Below that, the page has two columns:
-
-- On the left, **Target devices**. Each phone has a tick box, its name and its state (for example Online or Offline). Tick the phones you want to act on.
-- On the right, the controls for the open sub-tab, then a result list, then (if any phone is offline) the recovery list.
+**Information** has a list of phones: pick the one to inspect. **Actions** and **Tweaks** show **Batch selected (N)** with a tick box per phone. A result list and, if any phone is offline, the recovery list follow.
 
 When you open Manage, the phones you already had selected on the Control tab are ticked. If none were, the phone you were last looking at is ticked.
 
@@ -49,53 +44,13 @@ Reboot and Shutdown always show a confirmation box first:
 - With one phone ticked, the box is titled "Reboot Device?" or "Shut down device?" and lists the phone's name. Press **Reboot** or **Shutdown** in the box to go ahead, or **Cancel** (or the Escape key) to back out.
 - With several phones ticked, the box is titled "Reboot 3 devices?" (or "Shut down 3 devices?"), lists every name and warns that this affects every checked phone. The confirm button stays greyed out until you type the word `reboot` or `shutdown` in the box.
 
-## Screenshot
-
-![The Screenshot sub-tab with three save buttons](images/manage-screenshot.jpg)
-
-*Screenshot: choose where the picture goes.*
-
-Screenshots are saved as PNG pictures. A short note on the page says: "Saves land in Screenshots/<serial>/ on the host. Several phones each get their own folder." The "host" is the computer running ADBoard, and the serial is the phone's own ID number.
-
-| Button | What it does |
-|---|---|
-| Save locally | Takes a screenshot of each ticked phone, stores it on the ADBoard computer and also downloads it through your browser, named after the phone. |
-| Copy to clipboard | Takes a screenshot and copies the picture so you can paste it elsewhere. The result line says "Copied to clipboard". Your browser may refuse to give clipboard access; the result line then shows the reason. |
-| Save to device | Takes the screenshot and keeps it on the phone itself, in its Pictures folder. The result line shows the file's name on the phone. |
-
-Pictures saved on the ADBoard computer are in the Screenshots folder; you can browse them in the [Files tab](files.md). See [where ADBoard keeps your data](../storage.md).
-
-## Record
-
-![The Record sub-tab with the recording form](images/manage-record.jpg)
-
-*Record: the form, with Start and Stop.*
-
-This records the phone screen to a video file (MP4) stored on the phone.
-
-| Field | What it does |
-|---|---|
-| Resolution | 1280 x 720, 1920 x 1080, or Device size. |
-| FPS | Device default, 30 or 60. This is only a request: the page tells you "Requested 30 fps. screenrecord uses the device frame rate." The phone picks its own frame rate. |
-| Bitrate | Video quality as a whole number (bits per second). The starting value is 8000000. |
-| Format | Always mp4. Read only. |
-| Audio | Switched off and cannot be changed: Android's screen recorder has no audio. |
-| Output directory | Where on the phone to put the file. The starting value is /sdcard/Movies. Must start with a slash. |
-
-| Button | What it does |
-|---|---|
-| Start | Starts recording on each ticked phone. The result line shows the file path on the phone (the file is named adboard- followed by a number, ending .mp4). |
-| Stop | Stops recording on each ticked phone. The file stays on the phone. |
-
-A recording stops by itself after 3 minutes (180 seconds). To keep a recording, copy it off the phone with the [Files tab](files.md) (look in the Movies folder on the PHONE side).
-
 ## Information
 
 ![The Information sub-tab listing phone details](images/manage-info.jpg)
 
 *Information: details for one phone.*
 
-This shows a list of facts about one phone. It uses the first ticked phone, or the phone you were last looking at if none is ticked. If there is no phone, it says "Select a device."
+This shows a list of facts about one phone. The phone is the one highlighted in the list on this sub-tab, under the heading **Inspecting: <name>**; tick boxes elsewhere do not change it. An offline phone shows its last known details.
 
 The list shows: Name, Model, Android (version), Serial, Resolution, Refresh Rate, Battery, Temperature, Storage, RAM, Connection (USB or Network), Host (the computer the phone is attached to) and ADB (Connected, or the phone's state). A dash means the value was not available.
 
@@ -107,7 +62,7 @@ The list shows: Name, Model, Android (version), Serial, Resolution, Refresh Rate
 
 This lets you connect a phone without a cable. The phone and the ADBoard computer must be on the same network. Wireless connections need a phone that supports Wireless debugging and working ADB.
 
-The sub-tab opens with an **Add wireless** button (it opens or closes the form) and a form that starts open.
+Wireless pairing is only here (it is no longer in the Devices column of Control). The sub-tab opens with an **Add wireless** button (it opens or closes the form) and a form that starts open.
 
 First, on the phone: open Developer options and turn on Wireless debugging. (Developer options is hidden until you tap the phone's Build number seven times in Settings, About phone.)
 
@@ -135,6 +90,8 @@ One card per ticked, online phone, with three switches. Each switch shows what t
 
 The card also shows whether **Shizuku** is running, with **Start** when it isn't. **Start Shizuku on all** starts it on every phone listed, which you need after a reboot. Open the Shizuku app once on each phone first. **Refresh** reads everything again.
 
+**Auto-install Shizuku** (one phone, or all listed) installs the latest [Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next) release. See [phone controls](../phone-controls.md#auto-install-shizuku).
+
 ## Recovery list
 
 Whenever a phone is not online, an orange card appears at the bottom of every Manage sub-tab. It reads "<phone name> Offline" and "Last seen:" with a time. It has three buttons:
@@ -146,13 +103,6 @@ Whenever a phone is not online, an orange card appears at the bottom of every Ma
 | View Logs | Opens Developer, Logs for this phone. See the [Developer guide](developer.md). |
 
 ## How to
-
-### Take a screenshot of several phones
-
-1. Open Manage, then **Screenshot**.
-2. Tick the phones in **Target devices**.
-3. Press **Save locally**.
-4. Read the result list: each phone shows a tick and "Saved" (or a path), or a cross and the reason.
 
 ### Add a phone over Wi-Fi with a QR code
 
@@ -180,5 +130,4 @@ Once a phone has been paired, you can connect later by entering just the address
 - Nothing happens until at least one phone is ticked. Buttons do nothing with an empty selection.
 - Reboot and Shutdown always ask first. With more than one phone you must also type the word to confirm.
 - The result list shows one line per phone: a tick and the outcome, a cross and the error, or a dash and "Skipped" for phones you did not tick. A ticked phone that is offline shows "No result", because ADBoard does not send commands to phones that are not online. The exceptions are Reconnect and Restart ADB, which do try offline phones.
-- Screen recordings stay on the phone and last at most 3 minutes.
 - Phones on another computer ("host") are handled by that computer. If it cannot be reached, the result line says so. See the [Hosts guide](hosts.md).

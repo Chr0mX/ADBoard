@@ -32,8 +32,6 @@ export const TASKBAR_TOOL_GROUP: Record<TaskbarToolId, TaskbarGroup> = {
   record: "capture",
   replay: "capture",
   apk: "capture",
-  screenshot: "capture",
-  screenrec: "capture",
   stats: "device",
   devices: "device",
   cursor: "device",
@@ -69,8 +67,6 @@ export const TASKBAR_TOOL_IDS = [
   "pip",
   "quiet",
   "macro",
-  "screenshot",
-  "screenrec",
 ] as const;
 
 /**
@@ -101,8 +97,6 @@ export const TASKBAR_TOOL_LABELS: Record<TaskbarToolId, string> = {
   pip: "Pop out",
   quiet: "Quiet mode",
   macro: "Macros",
-  screenshot: "Screenshot",
-  screenrec: "Screen record",
 };
 
 const ID_SET = new Set<string>(TASKBAR_TOOL_IDS);

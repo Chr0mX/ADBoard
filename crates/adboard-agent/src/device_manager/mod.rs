@@ -83,7 +83,7 @@ pub struct AppState {
 }
 
 pub struct InnerState {
-    pub role: Role,
+    pub node: crate::node::Node,
     pub host_id: String,
     pub host_name: String,
     pub port: u16,
@@ -190,7 +190,8 @@ impl AppState {
         let api_token = resolve_api_token();
         let app = Self {
             inner: Arc::new(InnerState {
-                role,
+                // Tests keep the node's settings in memory.
+                node: crate::node::Node::new(role, (!cfg!(test)).then(crate::data_dir::config_dir)),
                 host_id,
                 host_name,
                 port,
@@ -243,7 +244,20 @@ impl AppState {
     }
 
     pub fn role(&self) -> Role {
-        self.inner.role
+        self.inner.node.role()
+    }
+
+    pub fn node(&self) -> &crate::node::Node {
+        &self.inner.node
+    }
+
+    /// Change mode while running: an agent has no agents of its own, and the fleet changes with it.
+    pub async fn switch_role(&self, role: Role) {
+        self.inner.node.set_role(role);
+        if role == Role::Agent {
+            self.inner.mesh.disconnect_all().await;
+        }
+        self.publish_fleet().await;
     }
 
     pub fn host_id(&self) -> &str {
@@ -290,7 +304,7 @@ impl AppState {
     /// Merged fleet: local + remote agents (controller) or local only (agent).
     pub async fn list_devices(&self) -> Vec<Device> {
         let mut devices = self.list_local_devices().await;
-        if self.inner.role == Role::Controller {
+        if self.role() == Role::Controller {
             devices.extend(self.inner.mesh.remote_devices().await);
         }
         devices
@@ -322,14 +336,14 @@ impl AppState {
 
     pub async fn list_sessions(&self) -> Vec<SessionStatus> {
         let mut sessions = self.list_local_sessions().await;
-        if self.inner.role == Role::Controller {
+        if self.role() == Role::Controller {
             sessions.extend(self.inner.mesh.remote_sessions().await);
         }
         sessions
     }
 
     pub async fn remote_owner(&self, serial_or_id: &str) -> Option<String> {
-        if self.inner.role != Role::Controller {
+        if self.role() != Role::Controller {
             return None;
         }
         // Prefer remote only when not local.
@@ -624,7 +638,7 @@ impl AppState {
         T: serde::Serialize,
         R: serde::de::DeserializeOwned,
     {
-        if self.inner.role != Role::Controller {
+        if self.role() != Role::Controller {
             return Err(format!("cannot reach remote host {host_id} from agent"));
         }
         let base = self
@@ -775,6 +789,15 @@ fn install_error(device: &Device, detail: String) -> NavTargetResult {
 
 /// Biggest reply accepted from another agent. They answer with small JSON.
 const MAX_PROXY_REPLY: usize = 8 * 1024 * 1024;
+
+/// [`http_post_bytes`], with the file-transfer reply limit when `slow`.
+pub(crate) async fn http_post_slow(slow: bool, url: &str, headers: &[(&str, &str)], body: &[u8]) -> Result<(u16, String), String> {
+    if !slow {
+        return http_post_bytes(url, headers, body).await;
+    }
+    let wait = crate::adb::LIMIT_TRANSFER + Duration::from_secs(30);
+    http_post_limited(url, headers, body, Duration::from_secs(5), Duration::from_secs(30), wait).await
+}
 
 pub(crate) async fn http_post_bytes(
     url: &str,

@@ -35,10 +35,9 @@ describe("normalizeTaskbarPins", () => {
 });
 
 describe("taskbar tools", () => {
-  it("offers Macros, Screenshot and Screen record in the customisation list", () => {
+  it("offers Macros and drops the removed screenshot and record tools from saved pins", () => {
     assert.ok(TASKBAR_TOOL_IDS.includes("macro"));
-    assert.ok(TASKBAR_TOOL_IDS.includes("screenshot"));
-    assert.ok(TASKBAR_TOOL_IDS.includes("screenrec"));
+    assert.deepEqual(normalizeTaskbarPins(["screenshot", "macro", "screenrec"]), ["macro"]);
   });
 });
 

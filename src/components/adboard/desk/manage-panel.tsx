@@ -1,18 +1,16 @@
 "use client";
 
 import { TriangleAlert } from "lucide-react";
-import { SwitchRow } from "@/components/ui/switch";
-import { saveBlob } from "@/lib/api/download";
 import { useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
 import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import { PhoneTweaksPanel } from "@/components/adboard/desk/phone-tweaks";
 import { IosPhonesCard } from "@/components/adboard/desk/ios-phones-card";
 import type { Device } from "@/lib/devices/types";
-import { downloadScreenshots } from "@/lib/desk/capture";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import {
   ConfirmDialog,
+  EmptyState,
   PanelFrame,
   ResultList,
   TargetChecks,
@@ -22,12 +20,11 @@ import {
   useChecked,
   type ResultRow,
 } from "@/components/adboard/desk/bits";
+import { sentenceCase } from "@/lib/utils";
 
 const TABS = [
-  { id: "actions", label: "Actions" },
-  { id: "screenshot", label: "Screenshot" },
-  { id: "record", label: "Record" },
   { id: "info", label: "Information" },
+  { id: "actions", label: "Actions" },
   { id: "wireless", label: "Wireless" },
   { id: "tweaks", label: "Tweaks" },
   { id: "iphone", label: "iPhone" },
@@ -36,9 +33,14 @@ const TABS = [
 /** The iPhone tab only exists once an iPhone is connected. */
 const ANDROID_TABS = TABS.filter((item) => item.id !== "iphone");
 
+/** Only these act on the ticked phones; the others show one phone, or none. */
+const BATCH_TABS: ReadonlySet<string> = new Set(["actions", "tweaks"]);
+
 export function ManagePanel() {
   const desk = useDesk();
-  const [tab, setTab] = useState(desk.focusTool && TABS.some((item) => item.id === desk.focusTool) ? desk.focusTool : "actions");
+  const [tab, setTab] = useState(desk.focusTool && TABS.some((item) => item.id === desk.focusTool) ? desk.focusTool : "info");
+  // The phone being looked at: its own choice, never read from the batch ticks.
+  const [inspectId, setInspectId] = useState<string | null>(desk.activeDevice?.id ?? null);
   const [checked, setChecked] = useChecked(desk.devices, desk.targets.length ? desk.targets : desk.devices.filter((d) => d.id === desk.activeDevice?.id));
   const [rows, setRows] = useState<ResultRow[]>([]);
   const [confirm, setConfirm] = useState<"reboot" | "shutdown" | null>(null);
@@ -47,6 +49,15 @@ export function ManagePanel() {
   useEffect(() => {
     if (desk.focusTool && TABS.some((item) => item.id === desk.focusTool)) setTab(desk.focusTool);
   }, [desk.focusTool]);
+
+  // "Device Information" from a phone's menu picks that phone. Set while rendering, not in an effect.
+  const activeId = desk.activeDevice?.id ?? null;
+  const [seenActiveId, setSeenActiveId] = useState(activeId);
+  if (activeId !== seenActiveId) {
+    setSeenActiveId(activeId);
+    if (activeId) setInspectId(activeId);
+  }
+  const inspected = desk.devices.find((device) => device.id === inspectId) ?? desk.activeDevice ?? desk.devices[0] ?? null;
 
   const targets = picked(desk.devices, checked);
 
@@ -76,7 +87,7 @@ export function ManagePanel() {
   }
 
   return (
-    <PanelFrame title="Device management" panel="manage" clean description="Actions for the phones you select.">
+    <PanelFrame title="Device management" panel="manage" clean description="Inspect one phone, act on several, and connect phones over Wi-Fi.">
       <div className="flex flex-wrap gap-2">
         {(desk.devices.some((d) => d.platform === "ios") ? TABS : ANDROID_TABS).map((item) => (
           <button
@@ -91,9 +102,12 @@ export function ManagePanel() {
         ))}
       </div>
       <div className="flex flex-col gap-4">
-        <div className="rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4">
-          <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
-        </div>
+        {BATCH_TABS.has(tab) && (
+          <div className="rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4" data-batch-select>
+            <p className="mb-2 t-heading text-[var(--pc-ink)]">Batch selected ({targets.length})</p>
+            <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
+          </div>
+        )}
         <div className="flex flex-col gap-3">
           {tab === "actions" && (
             <div className="flex flex-wrap gap-2">
@@ -103,12 +117,19 @@ export function ManagePanel() {
               <Action label="Shutdown" disabled={busy} onClick={() => setConfirm("shutdown")} />
             </div>
           )}
-          {tab === "screenshot" && (
-            <ScreenshotTools busy={busy} devices={targets} onDone={setRows} />
+          {tab === "info" && (
+            <div className="grid min-w-0 gap-3 lg:grid-cols-[14rem_minmax(0,1fr)]">
+              <DeviceRail devices={desk.devices} inspected={inspected} onPick={setInspectId} />
+              <InfoPanel key={inspected?.id ?? "none"} device={inspected} />
+            </div>
           )}
-          {tab === "record" && <RecordTools busy={busy} onRun={run} />}
-          {tab === "info" && <InfoPanel device={targets[0] ?? desk.activeDevice} />}
-          {tab === "wireless" && <WirelessAdb initialOpen />}
+          {tab === "wireless" && (
+            <section className="flex flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4" data-connection-section>
+              <h3 className="t-heading text-[var(--pc-ink)]">Wireless ADB</h3>
+              <p className="text-xs text-[var(--pc-muted)]">Pair, connect and disconnect phones over Wi-Fi.</p>
+              <WirelessAdb initialOpen />
+            </section>
+          )}
           {tab === "tweaks" && <PhoneTweaksPanel devices={targets} />}
           {tab === "iphone" && <IosPhonesCard />}
           <ResultList rows={rows} />
@@ -170,164 +191,35 @@ function Action({
   );
 }
 
-function ScreenshotTools({
-  devices,
-  busy,
-  onDone,
-}: {
-  devices: Device[];
-  busy: boolean;
-  onDone: (rows: ResultRow[]) => void;
-}) {
-  const [working, setWorking] = useState(false);
-
-  async function shoot(mode: "local" | "clipboard" | "device") {
-    if (devices.length === 0) return;
-    setWorking(true);
-    try {
-      if (mode === "local") {
-        onDone(await downloadScreenshots(devices));
-        return;
-      }
-      const response = await devicesClient.runCommand(
-        devices,
-        "screenshot",
-        mode === "device" ? "device" : undefined,
-      );
-      const rows: ResultRow[] = response.results.map((result) => ({
-        deviceId: result.deviceId,
-        deviceName: result.deviceName,
-        state: result.ok ? "ok" : "error",
-        detail: result.ok ? result.output || "Saved" : result.error || "Failed",
-      }));
-      if (mode === "clipboard" && rows[0]?.state === "ok" && response.results[0]?.output) {
-        try {
-          const file = await devicesClient.fetchHostFile(response.results[0].output);
-          await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
-          rows[0].detail = "Copied to clipboard";
-        } catch (error) {
-          rows[0].detail = error instanceof Error ? error.message : "Clipboard unavailable";
-          rows[0].state = "error";
-        }
-      }
-      onDone(rows);
-    } catch (error) {
-      onDone([
-        {
-          deviceId: "shot",
-          deviceName: "Screenshot",
-          state: "error",
-          detail: error instanceof Error ? error.message : "Failed",
-        },
-      ]);
-    } finally {
-      setWorking(false);
-    }
-  }
-
+function DeviceRail({ devices, inspected, onPick }: { devices: Device[]; inspected: Device | null; onPick: (id: string) => void }) {
+  if (devices.length === 0) return null;
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-sm text-[var(--pc-muted)]">
-        Saves land in Screenshots/&lt;serial&gt;/ on the host. Several phones each get their own folder.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <Action label="Save locally" disabled={busy || working} onClick={() => void shoot("local")} />
-        <Action label="Copy to clipboard" disabled={busy || working} onClick={() => void shoot("clipboard")} />
-        <Action label="Save to device" disabled={busy || working} onClick={() => void shoot("device")} />
-      </div>
-    </div>
-  );
-}
-
-function RecordTools({
-  busy,
-  onRun,
-}: {
-  busy: boolean;
-  onRun: (op: string, arg?: string, arg2?: string) => Promise<void>;
-}) {
-  const [size, setSize] = useState("1280x720");
-  const [fps, setFps] = useState("device");
-  const [bitrate, setBitrate] = useState("8000000");
-  const [dest, setDest] = useState("/sdcard/Movies");
-
-  return (
-    <form
-      className="grid gap-2 sm:grid-cols-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const packed = [size === "device" ? "" : size, dest].filter(Boolean).join("|");
-        void onRun("recordStart", bitrate, packed);
-      }}
-    >
-      <label className="text-sm">
-        Resolution
-        <select
-          value={size}
-          onChange={(event) => setSize(event.target.value)}
-          className="mt-1 h-11 w-full rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] text-[var(--pc-ink)] px-2"
-        >
-          <option value="1280x720">1280 × 720</option>
-          <option value="1920x1080">1920 × 1080</option>
-          <option value="device">Device size</option>
-        </select>
-      </label>
-      <label className="text-sm">
-        FPS
-        <select
-          value={fps}
-          onChange={(event) => setFps(event.target.value)}
-          className="mt-1 h-11 w-full rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] text-[var(--pc-ink)] px-2"
-        >
-          <option value="device">Device default</option>
-          <option value="30">30</option>
-          <option value="60">60</option>
-        </select>
-      </label>
-      <label className="text-sm">
-        Bitrate
-        <input
-          value={bitrate}
-          onChange={(event) => setBitrate(event.target.value)}
-          className="mt-1 h-11 w-full rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] text-[var(--pc-ink)] px-2 font-mono text-xs"
-        />
-      </label>
-      <label className="text-sm">
-        Format
-        <input value="mp4" readOnly className="mt-1 h-11 w-full rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] text-[var(--pc-ink)] px-2" />
-      </label>
-      <SwitchRow label="Audio" description="Android screenrecord has no audio" disabled checked={false} readOnly className="-mx-2" />
-      <label className="text-sm">
-        Output directory
-        <input
-          value={dest}
-          onChange={(event) => setDest(event.target.value)}
-          className="mt-1 h-11 w-full rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] text-[var(--pc-ink)] px-2 font-mono text-xs"
-        />
-      </label>
-      <div className="flex gap-2 sm:col-span-2">
-        <button
-          type="submit"
-          disabled={busy}
-          className="h-11 rounded-lg bg-[var(--pc-accent-fill)] px-4 text-sm font-semibold text-white"
-        >
-          Start
-        </button>
-        <Action label="Stop" disabled={busy} onClick={() => void onRun("recordStop")} />
-      </div>
-      {fps !== "device" && (
-        <p className="text-xs text-[var(--pc-muted)] sm:col-span-2">
-          Requested {fps} fps. screenrecord uses the device frame rate.
-        </p>
-      )}
-    </form>
+    <ul className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible" aria-label="Phone to inspect" data-device-rail>
+      {devices.map((device) => (
+        <li key={device.id} className="shrink-0">
+          <button
+            type="button"
+            aria-pressed={inspected?.id === device.id}
+            onClick={() => onPick(device.id)}
+            data-inspect={device.id}
+            className="pc-toggle pc-toggle-md w-full min-w-40 flex-col !items-start px-3 py-1 text-left"
+          >
+            <span className="text-sm">{device.name}</span>
+            <span className={`text-meta ${device.status === "online" ? "text-[var(--pc-signal)]" : "text-[var(--pc-warn)]"}`}>
+              {sentenceCase(device.status)}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
 function InfoPanel({ device }: { device: Device | null }) {
   const [extra, setExtra] = useState<string>("");
   useEffect(() => {
-    if (!device) return;
+    // A phone that is not connected cannot be asked: its last known details are shown.
+    if (!device || device.status !== "online") return;
     let cancel = false;
     void devicesClient
       .runCommand([device], "info")
@@ -342,7 +234,7 @@ function InfoPanel({ device }: { device: Device | null }) {
     };
   }, [device]);
 
-  if (!device) return <p className="text-sm text-[var(--pc-muted)]">Select a device.</p>;
+  if (!device) return <EmptyState title="No phones">Connect a phone by USB, or add one in the Wireless tab.</EmptyState>;
   const fields = parseInfo(extra);
   const rows: Array<[string, string]> = [
     ["Name", device.name],
@@ -360,6 +252,13 @@ function InfoPanel({ device }: { device: Device | null }) {
     ["ADB", device.status === "online" ? "Connected" : device.status],
   ];
   return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4">
+      <h3 className="t-heading text-[var(--pc-ink)]" data-inspecting>
+        Inspecting: {device.name}
+      </h3>
+      {device.status !== "online" && (
+        <p className="text-xs text-[var(--pc-warn)]">This phone is {device.status}: these are its last known details.</p>
+      )}
     <dl data-device-info className="grid grid-cols-[8rem_minmax(0,1fr)] gap-y-1 text-sm">
       {rows.map(([label, value]) => (
         <div key={label} className="contents">
@@ -368,6 +267,7 @@ function InfoPanel({ device }: { device: Device | null }) {
         </div>
       ))}
     </dl>
+    </div>
   );
 }
 

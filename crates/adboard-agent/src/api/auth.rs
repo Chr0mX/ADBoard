@@ -292,7 +292,8 @@ pub(super) async fn require_api_token(
     }
     let provided = token_from_request(request.headers(), request.uri());
     let principal = match provided {
-        Some(token) if tokens_match(&token, state.api_token()) => Some(Principal::Server),
+        // An agent also accepts the controller it follows: that controller proxies commands with its own token.
+        Some(token) if tokens_match(&token, state.api_token()) || state.node().is_uplink_token(&token) => Some(Principal::Server),
         Some(token) => auth.token_principal(&token),
         None => None,
     }

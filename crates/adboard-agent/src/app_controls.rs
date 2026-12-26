@@ -842,7 +842,8 @@ pub mod mock {
                     phone.shizuku = true;
                     Ok("running (pid 4242)".into())
                 }
-                _ => Err("use status or start".into()),
+                "install" | "reinstall" => Ok("installed (mock phone)".into()),
+                _ => Err("use status, start, install or reinstall".into()),
             },
             "tweak" => {
                 let name = arg.unwrap_or("");

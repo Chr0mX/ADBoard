@@ -63,7 +63,7 @@ impl AppState {
                     arg2: command.arg2.clone(),
                 };
                 async move {
-                    if self.inner.role != Role::Controller {
+                    if self.role() != Role::Controller {
                         return Err(format!("cannot reach remote host {host_id}"));
                     }
                     self.proxy_command_http(&host_id, &forwarded).await
@@ -146,6 +146,18 @@ impl AppState {
         }
         if matches!(op, "tap" | "swipe" | "longPress") {
             return self.gesture(device, op, arg, arg2).await;
+        }
+        if op == "shizuku" && matches!(arg, Some("install" | "reinstall")) && self.inner.adb_path.is_some() {
+            return match self.install_shizuku(&device.serial, arg == Some("reinstall")).await {
+                Ok(output) => op_ok(device, output),
+                Err(error) => op_error(device, error),
+            };
+        }
+        if op == "diag" {
+            return match self.diagnose(device, arg.unwrap_or("runtime"), arg2).await {
+                Ok(output) => op_ok(device, output),
+                Err(error) => op_error(device, error),
+            };
         }
         let Some(adb) = self.inner.adb_path.clone() else {
             return match op {
@@ -234,6 +246,84 @@ impl AppState {
         {
             Ok(output) => op_ok(device, output),
             Err(error) => op_error(device, error),
+        }
+    }
+
+    /// Install the latest Shizuku-Next. `reinstall` removes the app that is there first; only the person asks for
+    /// that, after being told why. A different signing key is reported, never worked around.
+    async fn install_shizuku(&self, serial: &str, reinstall: bool) -> Result<String, String> {
+        // Downloaded and verified before anything is removed from the phone.
+        let (release, path) = crate::shizuku_release::ensure().await?;
+        if reinstall {
+            let Some(adb) = self.inner.adb_path.clone() else { return Err("adb is not available".into()) };
+            let args: Vec<String> = ["-s", serial, "uninstall", crate::app_controls::SHIZUKU_PACKAGE].map(String::from).to_vec();
+            crate::device_ops::adb_text(&adb, &args).await.map_err(|e| format!("could not uninstall the existing Shizuku: {e}"))?;
+        }
+        let result = self.inner.sessions.install_apk(serial, &path).await;
+        if result.status == InjectStatus::Error {
+            let detail = result.detail.unwrap_or_else(|| "install failed".into());
+            return Err(shizuku_install_error(detail));
+        }
+        let mut done = format!("installed {}", release.apk.tag);
+        if let Some(warning) = release.warning {
+            done.push_str(&format!(" ({warning})"));
+        }
+        Ok(done)
+    }
+
+    /// Read-only Developer diagnostics for a phone this computer has.
+    async fn diagnose(&self, device: &Device, section: &str, filter: Option<&str>) -> Result<String, String> {
+        let adb = self.inner.adb_path.clone();
+        match section {
+            "runtime" => {
+                let serial = &device.serial;
+                let sessions = &self.inner.sessions;
+                let launch = sessions.prefs().await.launch();
+                let before = sessions.video_hub().source_stats(serial).await;
+                let started = std::time::Instant::now();
+                tokio::time::sleep(Duration::from_millis(1000)).await;
+                let after = sessions.video_hub().source_stats(serial).await;
+                let fps = after.frames.saturating_sub(before.frames) as f64 / started.elapsed().as_secs_f64();
+                let session = sessions.get_session(serial).await;
+                let size = sessions.video_display_size(serial).await;
+                let virtual_prefix = format!("{serial}#");
+                let virtual_displays = self.list_local_devices().await.iter().filter(|d| d.serial.starts_with(&virtual_prefix)).count();
+                let phone = match &adb {
+                    Some(adb) => crate::diagnostics::runtime(adb, serial).await,
+                    None => serde_json::json!({ "adb": { "serial": serial, "state": "mock phone (no adb)" } }),
+                };
+                let mut out = serde_json::json!({
+                    "stream": {
+                        "state": session.as_ref().map(|s| s.stream),
+                        "backend": session.as_ref().map(|s| s.backend.clone()),
+                        "note": session.as_ref().map(|s| s.note.clone()),
+                        "serverVersion": self.inner.sessions.scrcpy_server_version(),
+                        "codec": "h264",
+                        "videoSize": size.map(|(w, h)| format!("{w}x{h}")),
+                        "maxSize": launch.max_size,
+                        "targetFps": launch.max_fps,
+                        "sourceFps": (fps * 10.0).round() / 10.0,
+                        "targetBitrate": launch.video_bit_rate,
+                        "frames": after.frames,
+                        "keyframes": after.keyframes,
+                        "viewers": after.subscribers,
+                        "virtualDisplays": virtual_displays,
+                    }
+                });
+                if let (Some(out), Some(phone)) = (out.as_object_mut(), phone.as_object()) {
+                    out.extend(phone.clone());
+                }
+                serde_json::to_string(&out).map_err(|e| e.to_string())
+            }
+            "getprop" => match &adb {
+                Some(adb) => crate::diagnostics::getprop(adb, &device.serial).await,
+                None => Ok(format!("[ro.product.model]: [{}]\n[ro.serialno]: [{}]", device.model, device.serial)),
+            },
+            "logcat" => match &adb {
+                Some(adb) => crate::diagnostics::logcat(adb, &device.serial, filter.unwrap_or("I")).await,
+                None => Ok("mock phone: no log".into()),
+            },
+            _ => Err("use runtime, getprop or logcat".into()),
         }
     }
 
@@ -453,7 +543,10 @@ impl AppState {
         };
         let url = format!("{}/api/device/command", base.trim_end_matches('/'));
         let body = serde_json::to_vec(request).map_err(|e| e.to_string())?;
-        let (status, text) = http_post_bytes(
+        // An install can download the APK and then move it to the phone: give it the transfer limit.
+        let slow = request.op.trim() == "shizuku";
+        let (status, text) = http_post_slow(
+            slow,
             &url,
             &[
                 ("Content-Type", "application/json"),
@@ -472,5 +565,24 @@ impl AppState {
         let response: DeviceCommandResponse =
             serde_json::from_str(&text).map_err(|e| format!("command proxy JSON: {e}"))?;
         Ok(response.results)
+    }
+}
+
+/// Turn adb's signature refusal into one the page recognises and explains.
+pub(super) fn shizuku_install_error(detail: String) -> String {
+    if detail.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+        format!("SIGNATURE_MISMATCH: the installed Shizuku is signed with a different key. {detail}")
+    } else {
+        detail
+    }
+}
+
+#[cfg(test)]
+mod signature_tests {
+    #[test]
+    fn only_a_signature_refusal_is_marked() {
+        let refused = super::shizuku_install_error("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]".into());
+        assert!(refused.starts_with("SIGNATURE_MISMATCH:"));
+        assert_eq!(super::shizuku_install_error("Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]".into()), "Failure [INSTALL_FAILED_INSUFFICIENT_STORAGE]");
     }
 }

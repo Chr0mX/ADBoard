@@ -46,7 +46,7 @@ Each card in the Devices column shows:
 - its state: **Online**, **Offline** or **Unauthorized**,
 - its model and screen size,
 - battery and temperature when known,
-- a **...** button (also opens on right-click) with a menu of actions for that phone, such as Reconnect, Restart ADB, Reboot, Shutdown, Screenshot, Install APK, Open Shell, Device Information and [Add virtual display](#virtual-displays).
+- a **...** button (also opens on right-click) with a menu of actions for that phone, such as Reconnect, Restart ADB, Reboot, Shutdown, Install APK, Open Shell, Device Information and [Add virtual display](#virtual-displays).
 
 If a phone is unauthorized, the card says "Authorize USB debugging on the device." If it cannot be reached, it says "Device unreachable."
 
@@ -101,7 +101,7 @@ When **All** or **Multi** is the control mode and more than one phone is control
 
 ## Who gets your input: Selected, Multi and All
 
-The control mode decides which phones receive your taps, swipes, typing, Back/Home/Recent, volume and power, and screenshots.
+The control mode decides which phones receive your taps, swipes, typing, Back/Home/Recent, volume and power.
 
 | Mode | Who gets your input |
 |---|---|
@@ -139,8 +139,6 @@ The row of buttons under the phone. On a wide window each button shows a text la
 | **Replay** | Plays the latest recording back on the target phones. It shows "Playing" while it runs. It is greyed out until you have a recording. If you have more than one, a small list appears under the phone so you can pick which one to replay. |
 | **Refresh** | Drops the video and starts it again. Use it when the picture freezes or looks broken. |
 | **APK** | Opens a file picker. Choose an .apk file and ADBoard installs it on the target phones. A note under the phone says how it went. |
-| **Shot** | Takes a screenshot of each target phone and downloads each one to your computer as a PNG named after the phone. |
-| **Rec** | Starts a screen recording on the phone itself, saved in its Movies folder. The button changes to **Stop**. The video file stays on the phone. |
 | **Fill** | Makes the phone view fill the whole window. See [Fill window](#fill-window). |
 | **Grid** | Switches to Grid view. See [Grid view](#grid-view). |
 | **Macro** | Opens or closes the [Macro panel](#macro-panel). |
@@ -362,8 +360,6 @@ Then a grid of tool buttons (icons only):
 | Touch | Touch on or off. |
 | Record, Replay | Record touches and play them back. |
 | Refresh | Restarts the video. |
-| Camera | Screenshot of each target phone, downloaded. |
-| Video camera | Starts or stops a screen recording on the phone. |
 | **APK** | Install an APK file. |
 | Grid | Grid view on or off. |
 | Stats (bars icon) | Shows or hides the stats line. |
@@ -395,9 +391,9 @@ On a touch screen, press and hold any taskbar button for half a second to open *
 1. Open **Settings** and find **Phone taskbar**. Switch a tool on to add it, or off to remove it.
 2. Under **Order (left to right)**, press **Up** or **Down** on a pinned tool to move it.
 
-Each tool can be pinned once. When you reach the limit of 21 tools, the other switches are greyed out until you turn one off. Pins and the Show on the bar choices are saved on the ADBoard computer, so every browser that opens this ADBoard shows the same taskbar, and it is kept after you restart ADBoard or refresh the page.
+Each tool can be pinned once. When you reach the limit of 19 tools, the other switches are greyed out until you turn one off. Pins and the Show on the bar choices are saved on the ADBoard computer, so every browser that opens this ADBoard shows the same taskbar, and it is kept after you restart ADBoard or refresh the page.
 
-These tools can be pinned: Keyboard, Touch, Record, Replay, Refresh, APK, Grid, Stats, Devices, Manage, Cursor, Restart device, Device info, Device actions, Rotate, Fullscreen, Pop out, Quiet mode, **Macros** (opens the Macro dock), **Screenshot** and **Screen record**. Fullscreen and Pop out only appear in browsers that support them. Stream quality and the other settings stay in the Tools panel. A dot on the Macros button means a macro is running.
+These tools can be pinned: Keyboard, Touch, Record, Replay, Refresh, APK, Grid, Stats, Devices, Manage, Cursor, Restart device, Device info, Device actions, Rotate, Fullscreen, Pop out, Quiet mode and **Macros** (opens the Macro dock). Fullscreen and Pop out only appear in browsers that support them. Stream quality and the other settings stay in the Tools panel. A dot on the Macros button means a macro is running.
 
 ### Stats on a phone
 

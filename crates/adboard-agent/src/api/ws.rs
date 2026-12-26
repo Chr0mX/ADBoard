@@ -208,7 +208,30 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
     info!(%serial, "logcat websocket disconnected");
 }
 
+static BROWSERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Pages holding a live event socket right now.
+pub(super) fn browser_count() -> usize {
+    BROWSERS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+struct Counted;
+
+impl Counted {
+    fn new() -> Self {
+        BROWSERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Counted
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        BROWSERS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(super) async fn handle_socket(socket: WebSocket, state: AppState, live: Live) {
+    let _counted = Counted::new();
     let (mut sender, mut receiver) = socket.split();
     let mut events = state.subscribe();
 

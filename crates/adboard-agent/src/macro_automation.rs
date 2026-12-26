@@ -462,7 +462,10 @@ pub fn spawn_scheduler(state: AppState) {
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            tick(&state, now_ms()).await;
+            // An agent node has no macro pages: its schedules wait for Controller mode.
+            if state.role() == adboard_protocol::Role::Controller {
+                tick(&state, now_ms()).await;
+            }
         }
     });
 }

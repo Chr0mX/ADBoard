@@ -9,12 +9,12 @@ Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set;
 | Variable | Default | Purpose |
 |---|---|---|
 | `ADBOARD_DATA_DIR` | see [storage.md](storage.md) | Data folder (macros, scripts, settings, logs, backups); set it for portable mode |
-| `ADBOARD_ROLE` / `--role` | `controller` | `controller` or `agent` |
+| `ADBOARD_ROLE` / `--role` | unset | `controller` or `agent`. Unset: chosen in Settings → Node mode (saved in `config/node.json`, applies at once; controller by default). Set: read-only in the page. The default port stays 3848 unless this is `agent` |
 | `ADBOARD_BIND` | `0.0.0.0` | Listen address. Use `127.0.0.1` for this computer only, `0.0.0.0` for LAN and LXC agents |
 | `ADBOARD_PORT` | `3848` / `3849` | Listen port (agent defaults to 3849) |
 | `ADBOARD_HOST` | OS hostname | Host display label on devices |
 | `ADBOARD_HOST_ID` | same as host | Stable mesh id |
-| `ADBOARD_CONTROLLER_URL` | `ws://127.0.0.1:3848/ws/agent` | Agent → controller |
+| `ADBOARD_CONTROLLER_URL` | unset | Agent → controller. Unset: the first enabled entry of Settings → Controllers (`config/controllers.json`, holds that controller's token); an agent started with `--role`/`ADBOARD_ROLE` and neither uses `ws://127.0.0.1:3848/ws/agent` |
 | `ADBOARD_HTTP_BASE` | `http://127.0.0.1:$PORT` | Advertised for controller video proxy |
 | `ADBOARD_MOCK_PROFILE` | `all` (agent → `lxc`) | `all` / `windows` / `lxc` |
 | `ADBOARD_MCP` and `ADBOARD_MCP_*` | off; set in Settings | MCP server for AI clients; these win over Settings. See [mcp.md](mcp.md) |

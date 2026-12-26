@@ -104,7 +104,7 @@ scrcpy and ADB carry the video and input. ADBoard handles device discovery, sess
 | Rust binary (`adboard-agent`) | `crates/adboard-agent` | **3848** controller / **3849** agent |
 | Shared protocol types | `crates/adboard-protocol` | none |
 
-The same binary has two roles, set with `--role` or `ADBOARD_ROLE`:
+The same binary has two roles, chosen in **Settings → Node mode** (or pinned with `--role` / `ADBOARD_ROLE`):
 
 - **controller** (default): serves the UI and API, owns the local phones, collects remote agents and proxies their video
 - **agent**: runs ADB, scrcpy or the test pattern locally and registers with a controller over WebSocket
@@ -117,13 +117,13 @@ Each tab has a page in the [user guide](docs/guide/README.md), with screenshots 
 
 | Tab | What it does | Guide |
 |---|---|---|
-| **Control** | The live phone: Back / Home / Recent, keyboard, touch, record and replay, screenshots, Grid view, Pop out, and a floating Tools panel with a pinnable taskbar on small screens | [control.md](docs/guide/control.md) |
-| **Manage** | Actions on the ticked phones: reconnect, restart ADB, reboot, screenshot, record, information, Wi-Fi pairing and per-phone tweaks | [manage.md](docs/guide/manage.md) |
+| **Control** | The live phone: Back / Home / Recent, keyboard, touch, record and replay, Grid view, Pop out, and a floating Tools panel with a pinnable taskbar on small screens | [control.md](docs/guide/control.md) |
+| **Manage** | One-phone information, actions on ticked phones (reconnect, restart ADB, reboot), Wi-Fi pairing, tweaks and Shizuku install | [manage.md](docs/guide/manage.md) |
 | **Apps** | Saved app buttons, APK install, package scan, and per-app controls (permissions, app ops, battery, network, intents) | [apps.md](docs/guide/apps.md) |
 | **Files** | The PC and the phone side by side; upload and drag files between them | [files.md](docs/guide/files.md) |
 | **Macros** | Finger-touch macros, one saved file each, run per phone; optional text steps read the screen with offline OCR | [macros.md](docs/guide/macros.md) |
 | **Shell Automation** | Jobs of app, file, key, shell-command and touch steps run on many phones, built next to a live preview | [shell-automation.md](docs/guide/shell-automation.md) |
-| **Developer** | ADB shell, live logcat, logs and device information | [developer.md](docs/guide/developer.md) |
+| **Developer** | ADB shell, live logcat, logs and runtime diagnostics | [developer.md](docs/guide/developer.md) |
 | **Hosts** | The computers that run ADB and their phones; a second PC or an LXC joins as an agent | [hosts.md](docs/guide/hosts.md) |
 | **Events** | History of phones connecting and dropping, macro runs, installs, crashes and failures, with optional Discord notifications | [monitoring.md](docs/monitoring.md) |
 | **Storage** | Where your data lives; move it, back it up, export or import the whole library | [storage.md](docs/storage.md) |

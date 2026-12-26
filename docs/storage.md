@@ -36,6 +36,8 @@ ADBoard\
 │                    builder_state.json           Shell Automation / Macros editor state, per browser
 │                    macro_queue.json, macro_schedules.json, macro_assignments.json
 │                    wireless_devices.json        saved Wi-Fi ADB phones
+│                    node.json                    Controller or Agent mode, and the agent's advertised address
+│                    controllers.json             saved controllers with their tokens (this computer only)
 │                    auth.json                    the single account of versions before users (left untouched after it was migrated)
 │                    auth.users.json              accounts: name, role, status, Argon2id hash, last sign-in
 │                    auth.access.json            groups, who has which level on which phone or group, phone names and notes

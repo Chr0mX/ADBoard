@@ -4,6 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
 import { Switch } from "@/components/ui/switch";
+import { ConfirmDialog } from "@/components/adboard/desk/bits";
+import { fetchShizukuRelease } from "@/lib/api/node";
+import { installStep, isSignatureMismatch } from "@/lib/devices/shizuku-install";
 import { parseTweaks, TWEAKS, type PhoneTweaks, type TweakName } from "@/lib/devices/app-controls";
 
 interface PhoneState {
@@ -80,6 +83,45 @@ export function PhoneTweaksPanel({ devices }: { devices: Device[] }) {
     }
   }
 
+  // What auto-install is doing on each phone, and the phones that need an uninstall first.
+  const [install, setInstall] = useState<Record<string, string>>({});
+  const [mismatch, setMismatch] = useState<Device[]>([]);
+
+  async function installShizuku(phones: Device[], reinstall: boolean) {
+    setBusy("shizuku");
+    const note = (ids: string[], text: string) => setInstall((prev) => ({ ...prev, ...Object.fromEntries(ids.map((id) => [id, text])) }));
+    const ids = phones.map((p) => p.id);
+    try {
+      note(ids, installStep("downloading"));
+      const release = await fetchShizukuRelease();
+      note(ids, installStep(release.cached ? "cached" : "downloaded", release.tag, release.warning));
+      note(ids, installStep("installing", release.tag));
+      const conflicts: Device[] = [];
+      // One request per phone, so each row changes as that phone finishes.
+      await Promise.all(
+        phones.map(async (phone) => {
+          try {
+            const response = await devicesClient.runCommand([phone], "shizuku", reinstall ? "reinstall" : "install");
+            const result = response.results[0];
+            if (result?.ok) note([phone.id], result.output || "Installed");
+            else if (isSignatureMismatch(result?.error)) {
+              conflicts.push(phone);
+              note([phone.id], "Failed: a Shizuku signed with another key is installed");
+            } else note([phone.id], `Failed: ${result?.error || "no result"}`);
+          } catch (error) {
+            note([phone.id], `Failed: ${error instanceof Error ? error.message : "request failed"}`);
+          }
+        }),
+      );
+      setMismatch(conflicts);
+      await read(phones);
+    } catch (error) {
+      note(ids, `Failed: ${error instanceof Error ? error.message : "download failed"}`);
+    } finally {
+      setBusy(null);
+    }
+  }
+
   async function startShizuku(phones: Device[]) {
     setBusy("shizuku");
     try {
@@ -104,12 +146,15 @@ export function PhoneTweaksPanel({ devices }: { devices: Device[] }) {
     <div className="flex flex-col gap-3" data-phone-tweaks>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-[var(--pc-muted)]">Phone-wide settings, one switch per phone. Each switch shows what the phone reports.</p>
-        <span className="flex gap-2">
+        <span className="flex flex-wrap gap-2">
           <button type="button" className={smallButton} disabled={busy != null} onClick={() => void read(online)}>
             Refresh
           </button>
           <button type="button" className={smallButton} disabled={busy != null} onClick={() => void startShizuku(online)} data-shizuku-start-all>
             Start Shizuku on all
+          </button>
+          <button type="button" className={smallButton} disabled={busy != null} onClick={() => void installShizuku(online, false)} data-shizuku-install-all>
+            Auto-install Shizuku on all
           </button>
         </span>
       </div>
@@ -130,6 +175,16 @@ export function PhoneTweaksPanel({ devices }: { devices: Device[] }) {
                   )}
                 </span>
               </div>
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <button type="button" className={smallButton} disabled={busy != null} onClick={() => void installShizuku([phone], false)} data-shizuku-install={phone.id}>
+                  Auto-install Shizuku
+                </button>
+                {install[phone.id] && (
+                  <span className="min-w-0 break-words text-xs text-[var(--pc-muted)]" role="status">
+                    {install[phone.id]}
+                  </span>
+                )}
+              </div>
               {TWEAKS.map((tweak) => (
                 <label key={tweak.name} className="pc-choice-row -mx-2 justify-between" data-tweak={tweak.name}>
                   <span className="flex min-w-0 flex-col">
@@ -148,6 +203,25 @@ export function PhoneTweaksPanel({ devices }: { devices: Device[] }) {
           );
         })}
       </ul>
+      {mismatch.length > 0 && (
+        <ConfirmDialog
+          title="Uninstall the existing Shizuku?"
+          body={
+            <div className="flex flex-col gap-2">
+              <p>{mismatch.map((p) => p.name).join(", ")}: the installed Shizuku is signed with a different key than Shizuku-Next, so Android will not update it.</p>
+              <p>It has to be uninstalled first, which removes its settings and app permissions. A Shizuku server already running may stay active until it is stopped or the phone restarts.</p>
+            </div>
+          }
+          confirmLabel="Uninstall and install"
+          busy={busy != null}
+          onCancel={() => setMismatch([])}
+          onConfirm={() => {
+            const phones = mismatch;
+            setMismatch([]);
+            void installShizuku(phones, true);
+          }}
+        />
+      )}
     </div>
   );
 }

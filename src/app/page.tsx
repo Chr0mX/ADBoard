@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ADBoardApp } from "@/components/adboard/adboard-app";
+import { NodeGate } from "@/components/adboard/node-gate";
 import { PrefsGate } from "@/components/adboard/prefs-gate";
 import { SignInGate } from "@/components/adboard/sign-in-gate";
 import { DeviceHint } from "@/components/pwa/device-hint";
@@ -14,7 +15,9 @@ export default function Home() {
   return (
     <SignInGate>
       <PrefsGate>
-        <ADBoardApp />
+        <NodeGate>
+          <ADBoardApp />
+        </NodeGate>
       </PrefsGate>
       <DeviceHint />
       <RegisterSw script="/sw.js" scope="/" />

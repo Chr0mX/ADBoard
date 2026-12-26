@@ -51,6 +51,14 @@ The same switches are a Shell Automation step: **Phone tweak**.
 
 This works for Shizuku, thedjchi's fork and Shizuku-Next, which all install as `moe.shizuku.privileged.api`. Open the app once on the phone first. **Start Shizuku on all** and the Shell Automation step **Start Shizuku** are handy after reboots, because the server does not survive one.
 
+## Auto-install Shizuku
+
+**Manage → Tweaks → Auto-install Shizuku** installs the latest release of `rushiranpise/Shizuku-Next`. It needs Full Admin of the phone.
+
+- The agent that has the phone asks GitHub (with `curl`, so `HTTPS_PROXY` applies), takes `shizuku-next.apk` or `shizuku-v*-next.apk`, never a `-debug.apk`, and checks size, ZIP header and the release's SHA-256.
+- The APK is kept in the Files area as `APKs/shizuku-next-<tag>.apk` with `shizuku-next.json`; an unchanged release is not downloaded again. If GitHub cannot be asked, a verified cached copy is used and the page says so.
+- If another Shizuku signed with a different key is installed, Android refuses the update. The page asks before uninstalling it; a Shizuku server already running may stay active until it is stopped or the phone restarts.
+
 ## Developer → Logcat
 
 Live `logcat` from one phone:

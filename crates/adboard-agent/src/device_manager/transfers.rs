@@ -40,7 +40,7 @@ impl AppState {
         }
 
         for (host_id, group) in by_remote {
-            if self.inner.role != Role::Controller {
+            if self.role() != Role::Controller {
                 return Err(format!("cannot reach remote host {host_id} from agent"));
             }
             for d in &group {

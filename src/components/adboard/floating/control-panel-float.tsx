@@ -6,7 +6,6 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
-  Camera,
   Circle,
   Info,
   Mouse,
@@ -21,7 +20,6 @@ import {
   Play,
   RefreshCw,
   Smartphone,
-  Video,
   Volume2,
   VolumeX,
   Zap,
@@ -67,16 +65,12 @@ interface ControlPanelFloatProps {
   replaying: boolean;
   refreshing: boolean;
   installing: boolean;
-  capturing?: boolean;
-  screenRecording?: boolean;
   onKeyboardChange: (on: boolean) => void;
   onMouseChange: (on: boolean) => void;
   onRecordToggle: () => void;
   onReplay: () => void;
   onRefresh: () => void;
   onInstallFile: (file: File) => void;
-  onScreenshot?: () => void;
-  onScreenRecordToggle?: () => void;
   onOpenDevices: () => void;
   onOpenMacros?: () => void;
   cursorMode?: boolean;
@@ -156,16 +150,12 @@ export function ControlPanelFloat({
   replaying,
   refreshing,
   installing,
-  capturing = false,
-  screenRecording = false,
   onKeyboardChange,
   onMouseChange,
   onRecordToggle,
   onReplay,
   onRefresh,
   onInstallFile,
-  onScreenshot,
-  onScreenRecordToggle,
   onOpenDevices,
   onOpenMacros,
   cursorMode = false,
@@ -423,45 +413,6 @@ export function ControlPanelFloat({
               onClick={onRefresh}
             >
               <RefreshCw className={cn("size-5", !taskbarEdit && refreshing && "animate-spin")} />
-            </Button>
-          </PinableTool>
-          {/* Stay enabled while editing: a disabled button would swallow the pin tap. */}
-          <PinableTool {...pinProps("screenshot")}>
-            <Button
-              type="button"
-              variant="ghost"
-              aria-label={
-                taskbarEdit
-                  ? `${pins.includes("screenshot") ? "Unpin" : "Pin"} ${TASKBAR_TOOL_LABELS.screenshot}`
-                  : "Screenshot and download"
-              }
-              data-control-screenshot
-              disabled={!taskbarEdit && (offline || capturing || targetIds.length === 0)}
-              className={HIT}
-              onClick={() => onScreenshot?.()}
-            >
-              <Camera className="size-5" />
-            </Button>
-          </PinableTool>
-          <PinableTool {...pinProps("screenrec")}>
-            <Button
-              type="button"
-              variant="ghost"
-              aria-label={
-                taskbarEdit
-                  ? `${pins.includes("screenrec") ? "Unpin" : "Pin"} ${TASKBAR_TOOL_LABELS.screenrec}`
-                  : screenRecording
-                    ? "Stop screen record"
-                    : "Start screen record"
-              }
-              aria-pressed={taskbarEdit ? pins.includes("screenrec") : undefined}
-              data-control-screenrecord
-              data-pressed={!taskbarEdit && screenRecording ? "true" : undefined}
-              disabled={!taskbarEdit && (offline || capturing || targetIds.length === 0)}
-              className={cn(HIT, "pc-toggle-warn")}
-              onClick={() => onScreenRecordToggle?.()}
-            >
-              <Video className="size-5" />
             </Button>
           </PinableTool>
           <PinableTool {...pinProps("apk")}>

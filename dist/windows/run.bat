@@ -11,7 +11,7 @@ if not exist "%~dp0ADBoard.exe" (
   exit /b 1
 )
 
-set "ADBOARD_ROLE=controller"
+rem The mode (Controller or Agent) is chosen in Settings. Setting ADBOARD_ROLE pins it.
 set "ADBOARD_BIND=0.0.0.0"
 set "ADBOARD_PORT=3848"
 set "ADBOARD_HOST=windows-host"

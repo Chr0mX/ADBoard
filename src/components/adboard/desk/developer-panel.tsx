@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
 import { useDesk } from "@/components/adboard/desk/desk-context";
+import { DeveloperDiagnostics } from "@/components/adboard/desk/developer-diagnostics";
 import { LogcatView } from "@/components/adboard/desk/logcat-view";
 import {
   PanelFrame,
@@ -89,14 +90,14 @@ export function DeveloperPanel() {
   }
 
   return (
-    <PanelFrame title="Developer" panel="developer" clean description="Run an ADB shell command, follow logcat, read session logs and device information.">
+    <PanelFrame title="Developer" panel="developer" clean description="Run an ADB shell command, follow logcat, read session logs and runtime diagnostics.">
       <div className="flex flex-wrap gap-2">
         {(
           [
             ["shell", "ADB Shell"],
             ["logcat", "Logcat"],
             ["logs", "Logs"],
-            ["info", "Device Information"],
+            ["info", "Diagnostics"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -161,10 +162,12 @@ export function DeveloperPanel() {
           })}
         </ul>
       )}
-      {tab === "info" && desk.activeDevice && (
-        <button type="button" className="h-11 self-start text-sm text-[var(--pc-accent)]" onClick={() => desk.open("manage", "info", desk.activeDevice?.id)}>
-          Open {desk.activeDevice.name} information
-        </button>
+      {tab === "info" && (
+        <DeveloperDiagnostics
+          devices={desk.devices}
+          preferred={desk.activeDevice}
+          onHardware={(id) => desk.open("manage", "info", id)}
+        />
       )}
     </PanelFrame>
   );

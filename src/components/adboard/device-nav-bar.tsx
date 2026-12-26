@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Camera,
   ChevronLeft,
   Circle,
   EllipsisVertical,
@@ -26,7 +25,6 @@ import {
   Shrink,
   Smartphone,
   Square,
-  Video,
   Zap,
 } from "lucide-react";
 import { StatsBarsIcon } from "@/components/adboard/stats-bars-icon";
@@ -92,11 +90,6 @@ export interface TaskbarToolHandlers {
   onOpenMacros?: () => void;
   /** A macro is running on some phone: the Macros button shows a dot. */
   macroRunning?: boolean;
-  /** Saves a screenshot of each target phone. */
-  onScreenshot?: () => void;
-  screenRecording?: boolean;
-  /** Starts or stops the screen recording on each target phone. */
-  onScreenRecordToggle?: () => void;
 }
 
 interface DeviceNavBarProps {
@@ -634,39 +627,6 @@ function PinnedToolButton({
           {handlers.macroRunning && (
             <span data-macro-running className="absolute right-1 top-1 size-1.5 rounded-full bg-[var(--pc-accent)]" aria-hidden />
           )}
-        </Button>
-      );
-    case "screenshot":
-      if (!handlers.onScreenshot) return null;
-      return (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={offline}
-          aria-label="Screenshot"
-          data-taskbar-tool="screenshot"
-          className={hit}
-          onClick={handlers.onScreenshot}
-        >
-          <Camera className={iconClass} />
-        </Button>
-      );
-    case "screenrec":
-      if (!handlers.onScreenRecordToggle) return null;
-      return (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          disabled={offline}
-          aria-label={handlers.screenRecording ? "Stop screen record" : "Start screen record"}
-          aria-pressed={Boolean(handlers.screenRecording)}
-          data-taskbar-tool="screenrec"
-          className={hit}
-          onClick={handlers.onScreenRecordToggle}
-        >
-          <Video className={iconClass} />
         </Button>
       );
     default:
