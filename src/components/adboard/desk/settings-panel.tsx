@@ -26,6 +26,8 @@ import { TOUCH_DIAGNOSTICS_KEY } from "@/components/adboard/touch-diagnostics";
 import { TOUCH_KEY } from "@/lib/prefs-keys";
 import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
+import { HealthBody } from "@/components/adboard/desk/health-limits";
+import { AutoRulesBody } from "@/components/adboard/desk/auto-rules";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccessBody } from "@/components/adboard/desk/access-settings";
@@ -361,6 +363,16 @@ export function SettingsPanel() {
         <IosToolsCard />
 
         <NotificationsCard />
+
+        <section className={CARD} data-settings-health>
+          <h3 className={CARD_TITLE}>Phone health</h3>
+          <HealthBody />
+        </section>
+
+        <section className={CARD} data-settings-rules>
+          <h3 className={CARD_TITLE}>Automatic actions</h3>
+          <AutoRulesBody />
+        </section>
 
         {(session.authRequired || session.canSetPassword) && (
           <section className={CARD} data-settings-account>

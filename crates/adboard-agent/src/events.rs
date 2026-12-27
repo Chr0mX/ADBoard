@@ -8,8 +8,8 @@
 //! file is copied to `backups/corrupt/` first.
 //!
 //! Recording never depends on notifications: an event is stored first and
-//! only then offered to `notify` (Discord), which may drop or fail it on its
-//! own. Identical events in a burst (same kind, phone and summary within
+//! only then offered to `notify` (Discord and the other channels), which may
+//! drop or fail it on its own. Identical events in a burst (same kind, phone and summary within
 //! five minutes) are folded into the first one as `repeats`, so a phone that
 //! flaps or a poll that fails every two seconds cannot flood the history or
 //! Discord.
@@ -36,7 +36,7 @@ const FOLD_WINDOW_MS: u64 = 5 * 60_000;
 /// How far back to look for an event to fold into.
 const FOLD_LOOKBACK: usize = 64;
 const MAX_TEXT: usize = 2000;
-const NEVER_FOLD: &[&str] = &["system.started", "system.stopped", "system.unclean_shutdown", "system.panic"];
+const NEVER_FOLD: &[&str] = &["system.started", "system.stopped", "system.unclean_shutdown", "system.panic", "rule.ran", "rule.failed"];
 pub const MAX_PAGE: usize = 200;
 
 pub fn now_ms() -> u64 {
@@ -67,7 +67,7 @@ impl Severity {
 }
 
 /// Event categories. Each can be turned on or off for notifications.
-pub const CATEGORIES: &[&str] = &["device", "macro", "app", "scrcpy", "adb", "system", "notification"];
+pub const CATEGORIES: &[&str] = &["device", "macro", "app", "scrcpy", "health", "adb", "system", "notification"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +99,11 @@ pub struct Event {
     pub repeats: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_at: Option<u64>,
+    /// The other ADBoard computer it happened on (id and name); absent for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_name: Option<String>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -122,6 +127,8 @@ impl Event {
             meta: Map::new(),
             repeats: 0,
             last_at: None,
+            host: None,
+            host_name: None,
         }
     }
     pub fn source(mut self, source: &str) -> Self {
@@ -155,8 +162,9 @@ impl Event {
     }
 
     fn fold_key_matches(&self, other: &Event) -> bool {
-        // Starts and stops are each worth a line, however close together.
+        // Starts, stops and what a rule did are each worth a line, however close together.
         !NEVER_FOLD.contains(&other.kind.as_str())
+            && self.host.is_none()
             && self.kind == other.kind && self.device_id == other.device_id && self.summary == other.summary && self.run_id == other.run_id
     }
 }
@@ -316,10 +324,17 @@ impl EventLog {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Store another computer's event as it is: that computer has folded it already. Returns it with its id here.
+    pub fn file(&self, event: Event) -> Event {
+        let event = clean(event);
+        let mut inner = self.lock();
+        self.append(&mut inner, event)
+    }
+
     /// Store an event. Returns it with its id, or None when it was folded
     /// into an identical recent one (which is then not notified again).
     pub fn record(&self, event: Event) -> Option<Event> {
-        let mut event = clean(event);
+        let event = clean(event);
         let mut inner = self.lock();
         let now = event.at;
         if let Some(previous) = inner
@@ -335,6 +350,10 @@ impl EventLog {
             inner.dirty = true;
             return None;
         }
+        Some(self.append(&mut inner, event))
+    }
+
+    fn append(&self, inner: &mut Inner, mut event: Event) -> Event {
         event.id = inner.next_id;
         inner.next_id += 1;
         if let Some(path) = &self.path {
@@ -345,12 +364,24 @@ impl EventLog {
             }
         }
         inner.events.push_back(event.clone());
-        self.trim(&mut inner, now);
+        self.trim(inner, now_ms());
         let limit = inner.retention.max_events;
         if inner.file_lines > limit + limit / 10 + 50 {
-            self.compact(&mut inner);
+            self.compact(inner);
         }
-        Some(event)
+        event
+    }
+
+    pub fn latest_id(&self) -> u64 {
+        self.lock().next_id - 1
+    }
+
+    /// The events after `after` that `wanted` picks, oldest first and at most `max` (the newest), and the newest id of all.
+    pub fn after(&self, after: u64, max: usize, wanted: impl Fn(&Event) -> bool) -> (Vec<Event>, u64) {
+        let inner = self.lock();
+        let mut out: Vec<Event> = inner.events.iter().rev().take_while(|e| e.id > after).filter(|e| wanted(e)).take(max).cloned().collect();
+        out.reverse();
+        (out, inner.next_id - 1)
     }
 
     fn trim(&self, inner: &mut Inner, now: u64) {
@@ -607,6 +638,8 @@ pub struct Query {
     /// Device id.
     pub device: Option<String>,
     pub run: Option<String>,
+    /// Another ADBoard computer's id, or `local` for this one.
+    pub host: Option<String>,
     pub since: Option<u64>,
     pub until: Option<u64>,
     /// Paging cursor: events with a smaller id than this.
@@ -634,6 +667,11 @@ impl Query {
                 return false;
             }
         }
+        if let Some(host) = self.host.as_deref().filter(|h| !h.is_empty()) {
+            if event.host.as_deref().unwrap_or("local") != host {
+                return false;
+            }
+        }
         let last = event.last_at.unwrap_or(event.at);
         if self.since.is_some_and(|s| last < s) || self.until.is_some_and(|u| event.at > u) {
             return false;
@@ -647,7 +685,7 @@ impl Query {
                 event.device_name.as_deref().unwrap_or(""),
                 event.device_id.as_deref().unwrap_or(""),
                 event.run_id.as_deref().unwrap_or(""),
-                event.source,
+                format_args!("{} {}", event.source, event.host_name.as_deref().unwrap_or("")),
                 event.meta.values().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")
             )
             .to_lowercase();
@@ -744,11 +782,30 @@ pub fn shutdown() {
     let _ = std::fs::remove_file(crate::data_dir::logs_dir().join(RUNNING_MARKER));
 }
 
-/// Store an event and offer it to notifications.
+/// Wakes whoever passes events on (`mesh_client`) when there is a new one.
+fn new_event() -> &'static tokio::sync::watch::Sender<u64> {
+    static SENDER: OnceLock<tokio::sync::watch::Sender<u64>> = OnceLock::new();
+    SENDER.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+/// Follows the newest event id.
+pub fn follow() -> tokio::sync::watch::Receiver<u64> {
+    new_event().subscribe()
+}
+
+/// Store an event and offer it to the automatic rules and to notifications.
 pub fn record(event: Event) -> Option<Event> {
+    // The rules also see a repeat that the history only counts.
+    crate::auto_rules::offer(&event);
     let stored = log().record(event)?;
-    crate::notify::offer(&stored);
+    announce(&stored);
     Some(stored)
+}
+
+/// An event is in the history: offer it to notifications and to the controller this node follows.
+pub fn announce(event: &Event) {
+    crate::notify::offer(event);
+    new_event().send_replace(event.id);
 }
 
 fn install_panic_hook() {
@@ -897,6 +954,8 @@ pub fn spawn_watch(state: AppState) {
                         }
                         false
                     }
+                    // Agents coming and going are recorded with their reason (`remote_events::host_event`).
+                    Ok(ServerEvent::Notice { message }) if message.starts_with(crate::mesh::HOST_NOTICE) => false,
                     Ok(ServerEvent::Notice { message }) => {
                         let category = if message.to_lowercase().contains("adb") { "adb" } else { "system" };
                         record(Event::new(category, &format!("{category}.notice"), Severity::Warning, message).source("agent"));

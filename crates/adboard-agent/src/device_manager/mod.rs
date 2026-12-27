@@ -3,6 +3,7 @@
 mod commands;
 mod connections;
 mod fanout;
+pub(crate) use fanout::{fan_out, DEFAULT_LIMIT};
 mod input;
 pub use input::GestureOptions;
 use input::frame_tap;

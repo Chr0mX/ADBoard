@@ -451,6 +451,39 @@ pub async fn tick(state: &AppState, now: u64) -> usize {
     fired
 }
 
+/// Stop the tab wherever it plays and turn its schedules off, with `note` as their last result. Says whether it was
+/// playing and how many schedules were on.
+pub fn pause_macro(tab_id: &str, note: &str) -> Result<(bool, usize), String> {
+    let stopped = macro_runner::runs().stop(tab_id);
+    turn_off_schedules(shared_store::store(), tab_id, note).map(|off| (stopped, off))
+}
+
+fn turn_off_schedules(store: &shared_store::SharedStore, tab_id: &str, note: &str) -> Result<usize, String> {
+    // Again on the newer copy when a browser saved in between.
+    for _ in 0..5 {
+        let Some(stored) = store.get("macro-schedules") else { return Ok(0) };
+        let Some(mut list) = stored.value.as_array().cloned() else { return Ok(0) };
+        let mut off = 0;
+        for schedule in &mut list {
+            let same = schedule.pointer("/target/tabId").and_then(Value::as_str) == Some(tab_id);
+            if same && schedule.get("enabled").and_then(Value::as_bool) != Some(false) {
+                schedule["enabled"] = Value::from(false);
+                schedule["lastResult"] = Value::from(note);
+                off += 1;
+            }
+        }
+        if off == 0 {
+            return Ok(0);
+        }
+        match store.put("macro-schedules", Value::Array(list), stored.rev) {
+            Ok(_) => return Ok(off),
+            Err(shared_store::PutError::Conflict(_)) => continue,
+            Err(_) => return Err("the schedules could not be saved".into()),
+        }
+    }
+    Err("the schedules keep changing".into())
+}
+
 /// Start the 15 s scheduler loop (once per process).
 pub fn spawn_scheduler(state: AppState) {
     static STARTED: AtomicBool = AtomicBool::new(false);
@@ -491,6 +524,27 @@ mod tests {
         assert_eq!(next_run_at(&every, 1_000_600), Some(1_000_000 + ten));
         // Closed for an hour: one run at the latest slot.
         assert_eq!(next_run_at(&every, 1_000_000 + 6 * ten + 1000), Some(1_000_000 + 6 * ten));
+    }
+
+    #[test]
+    fn pausing_a_macro_turns_off_its_schedules_only() {
+        let dir = std::env::temp_dir().join(format!("adboard-pause-{}", uuid::Uuid::new_v4().simple()));
+        let store = shared_store::SharedStore::new(dir.clone());
+        assert_eq!(turn_off_schedules(&store, "farm", "x"), Ok(0));
+        let entry = |id: &str, target: Value, enabled: bool| json!({ "id": id, "kind": "every", "at": 1, "everyMinutes": 5, "enabled": enabled, "target": target });
+        let list = json!([
+            entry("a", json!({ "kind": "tab", "tabId": "farm" }), true),
+            entry("b", json!({ "kind": "tab", "tabId": "login" }), true),
+            entry("c", json!({ "kind": "queue" }), true),
+            entry("d", json!({ "kind": "tab", "tabId": "farm" }), false),
+        ]);
+        store.put("macro-schedules", list, 0).unwrap();
+        assert_eq!(turn_off_schedules(&store, "farm", "Turned off by a rule"), Ok(1));
+        let saved = store.get("macro-schedules").unwrap().value;
+        let on: Vec<bool> = saved.as_array().unwrap().iter().map(|s| s["enabled"].as_bool().unwrap()).collect();
+        assert_eq!(on, [false, true, true, false]);
+        assert_eq!(saved[0]["lastResult"], "Turned off by a rule");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

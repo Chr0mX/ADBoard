@@ -1,4 +1,4 @@
-//! Events, the Discord notification settings and the Quiet Mode Loop routes.
+//! Events, the notification settings, the browsers that get notifications and the Quiet Mode Loop routes.
 use super::*;
 
 /// GET /api/events — the event history, newest first (filters: q, severity,
@@ -94,7 +94,7 @@ pub(super) async fn quiet_cycle_stop(State(state): State<AppState>) -> Response 
     Json(crate::quiet_cycle::stop_and_restore(&state).await).into_response()
 }
 
-/// GET /api/notifications — Discord settings and delivery status (never the URL).
+/// GET /api/notifications — rules, channels and delivery status (never a URL, token or topic).
 pub(super) async fn notifications_get() -> Response {
     Json(crate::notify::public_settings()).into_response()
 }
@@ -110,24 +110,104 @@ pub(super) async fn notifications_put(Json(update): Json<crate::notify::Update>)
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct TestBody {
-    /// Try this URL before saving it; the saved one when missing.
+    /// Which channel (Discord when missing).
+    #[serde(default)]
+    channel: Option<crate::notify::Channel>,
+    /// Try these values before saving them; the saved ones when missing.
     #[serde(default)]
     webhook_url: Option<String>,
+    #[serde(default)]
+    channels: Option<serde_json::Value>,
 }
 
-/// POST /api/notifications/test — send a test message to Discord now.
+/// POST /api/notifications/test — send a test message on one channel now.
 pub(super) async fn notifications_test(
     State(state): State<AppState>,
     body: Option<Json<TestBody>>,
 ) -> Response {
-    let url = body.and_then(|Json(b)| b.webhook_url);
-    match crate::notify::send_test(url, &state.inner.host_name).await {
+    let body = body.map(|Json(b)| b).unwrap_or_default();
+    let draft = if body.webhook_url.is_some() || body.channels.is_some() {
+        match serde_json::from_value(serde_json::json!({ "webhookUrl": body.webhook_url, "channels": body.channels })) {
+            Ok(draft) => Some(draft),
+            Err(error) => return auth_error(StatusCode::BAD_REQUEST, &error.to_string()),
+        }
+    } else {
+        None
+    };
+    match crate::notify::send_test(body.channel.unwrap_or(crate::notify::Channel::Discord), draft, &state.inner.host_name).await {
         Ok(message) => Json(serde_json::json!({ "ok": true, "message": message })).into_response(),
         Err(error) => (
             StatusCode::BAD_GATEWAY,
             Json(serde_json::json!({ "ok": false, "error": error })),
         )
             .into_response(),
+    }
+}
+
+/// GET /api/rules — the automatic actions, what they did, and what can be chosen for them.
+pub(super) async fn rules_get() -> Response {
+    Json(crate::auto_rules::public()).into_response()
+}
+
+/// PUT /api/rules — turn them on or off, or replace the list (missing fields stay).
+pub(super) async fn rules_put(Json(change): Json<crate::auto_rules::Update>) -> Response {
+    match crate::auto_rules::update(change) {
+        Ok(rules) => Json(rules).into_response(),
+        Err(error) => auth_error(StatusCode::BAD_REQUEST, &error),
+    }
+}
+
+/// Whose browser this is: the account, or `local` for the ADBoard computer (and an ADBoard without accounts).
+fn push_owner(ctx: &Ctx) -> String {
+    match &ctx.principal {
+        crate::principal::Principal::User(user) => user.id.clone(),
+        _ => "local".into(),
+    }
+}
+
+/// GET /api/notifications/push — the key to subscribe with, and the browsers that did.
+pub(super) async fn push_list(ctx: Ctx) -> Response {
+    let owner = push_owner(&ctx);
+    let key = match crate::notify::push().public_key() {
+        Ok(key) => key,
+        Err(error) => return auth_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    };
+    let browsers: Vec<serde_json::Value> = crate::notify::push()
+        .list()
+        .into_iter()
+        .map(|b| {
+            let person = ctx.auth.users().get(&b.owner).map(|u| u.label().to_string());
+            serde_json::json!({ "id": b.id, "label": b.label, "app": b.app, "created": b.created, "mine": b.owner == owner, "person": person })
+        })
+        .collect();
+    Json(serde_json::json!({ "publicKey": key, "browsers": browsers })).into_response()
+}
+
+/// POST /api/notifications/push — this browser said yes to notifications.
+pub(super) async fn push_add(ctx: Ctx, Json(new): Json<crate::notify::NewSubscription>) -> Response {
+    match crate::notify::push().add(&push_owner(&ctx), new) {
+        Ok(added) => {
+            crate::events::record(
+                crate::events::Event::new("notification", "notification.configured", crate::events::Severity::Info, format!("{} gets notifications", added.label)).source("settings"),
+            );
+            (StatusCode::CREATED, Json(serde_json::json!({ "id": added.id }))).into_response()
+        }
+        Err(error) => auth_error(StatusCode::BAD_REQUEST, &error),
+    }
+}
+
+/// DELETE /api/notifications/push/{id} — no more notifications to that browser.
+pub(super) async fn push_remove(Path(id): Path<String>) -> Response {
+    match crate::notify::push().remove(&id) {
+        Ok(Some(label)) => {
+            crate::events::record(
+                crate::events::Event::new("notification", "notification.configured", crate::events::Severity::Info, format!("{label} gets no more notifications")).source("settings"),
+            );
+            StatusCode::NO_CONTENT.into_response()
+        }
+        // Already gone is what was asked for.
+        Ok(None) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => auth_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     }
 }
 

@@ -439,6 +439,17 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: AppState) {
             check.tick().await;
             let registered = registered_host.lock().await.clone();
             if let Some((id, conn)) = registered {
+                match state.mesh().check_silence(&id, conn).await {
+                    Some(crate::mesh::LinkChange::WentSilent) => {
+                        crate::remote_events::host_event("system.host_silent", &id, &host_label(&state, &id).await, "Its phones are shown as stale until it answers.".into());
+                        state.publish_fleet().await;
+                    }
+                    Some(crate::mesh::LinkChange::SpeaksAgain(secs)) => {
+                        crate::remote_events::host_event("system.host_back", &id, &host_label(&state, &id).await, format!("It did not answer for {}.", crate::events::duration_label(secs)));
+                        state.publish_fleet().await;
+                    }
+                    None => {}
+                }
                 if let Some(age) = state.mesh().silence_of(&id, conn).await {
                     if age > crate::mesh::AGENT_DEAD_AFTER {
                         warn!(host_id = %id, silent_secs = age.as_secs(), "agent went silent; closing its connection");
@@ -458,14 +469,20 @@ pub(super) async fn handle_agent_socket(socket: WebSocket, state: AppState) {
     let registered = registered_host.lock().await.clone();
     if let Some((id, conn)) = registered {
         // Only the connection that is still the registered one removes the host.
+        let name = host_label(&state, &id).await;
         if state.mesh().unregister_conn(&id, conn).await {
+            crate::remote_events::host_event("system.host_lost", &id, &name, "Its phones cannot be used until it connects again. It tries by itself.".into());
             state.publish_fleet().await;
             state.publish(ServerEvent::Notice {
-                message: format!("agent {id} disconnected"),
+                message: format!("{}{id} disconnected", crate::mesh::HOST_NOTICE),
             });
         }
     }
     info!("agent websocket disconnected");
+}
+
+async fn host_label(state: &AppState, host_id: &str) -> String {
+    state.list_hosts().await.into_iter().find(|h| h.host_id == host_id).map(|h| h.name).unwrap_or_else(|| host_id.to_string())
 }
 
 pub(super) async fn handle_agent_frame(
@@ -489,9 +506,17 @@ pub(super) async fn handle_agent_frame(
                 )
                 .await?;
             *registered_host.lock().await = Some((hello.host_id.clone(), conn_id));
+            if let Some(away) = mesh.away_for(&hello.host_id) {
+                crate::remote_events::host_event("system.host_back", &hello.host_id, &hello.host_name, format!("It was away for {}.", crate::events::duration_label(away / 1000)));
+            }
+            if let Some(latest) = hello.latest_event {
+                mesh.note_events(&hello.host_id);
+                let _ = cmd_tx.send(ControllerToAgent::SendEvents { after: crate::remote_events::ask_after(&hello.host_id, latest) });
+            }
             state.publish(ServerEvent::Notice {
                 message: format!(
-                    "agent registered: {} ({}){}",
+                    "{}registered: {} ({}){}",
+                    crate::mesh::HOST_NOTICE,
                     hello.host_name,
                     hello.host_id,
                     hello
@@ -532,6 +557,15 @@ pub(super) async fn handle_agent_frame(
         } => {
             mesh.set_session(&id, session.clone()).await;
             state.publish(ServerEvent::SessionUpdated { session });
+        }
+        AgentToController::Events { events, .. } => {
+            // Under the name this connection registered with, whatever the frame says.
+            let host = registered_host.lock().await.clone();
+            if let Some((id, _)) = host {
+                let name = host_label(state, &id).await;
+                let count = crate::remote_events::receive(&id, &name, events);
+                debug!(host_id = %id, count, "events received from an agent");
+            }
         }
         AgentToController::TapResult {
             request_id,

@@ -145,7 +145,7 @@ pub(super) fn parse_control_mode(value: &str) -> Result<ControlMode, String> {
     }
 }
 
-pub(super) fn validate_apk_upload(filename: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn validate_apk_upload(filename: &str, bytes: &[u8]) -> Result<(), String> {
     let name = filename.trim();
     let bad_name = name.is_empty()
         || name.len() > 180

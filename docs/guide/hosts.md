@@ -25,6 +25,8 @@ Each computer gets a card with:
 - A line with the system (windows or linux), its state (for example online), and either "this controller" (the computer your browser is connected to) or "remote agent" (another computer that joined the controller).
 - A list of its phones, with their model, screen size and state; **Online** is shown in green. A computer with no phones says "No devices reported."
 
+A remote agent also has a line about its connection: for how long it has been connected, not answering or gone, and when it was last heard from. A second line counts how often it reconnected or stopped answering since the controller started. The list refreshes every 10 seconds. An agent that is gone stays listed for a day. What happens on it (macros, crashes, phone health) is in the controller's [Events](../monitoring.md#other-adboard-computers), marked with its name.
+
 If the list of hosts cannot be fetched, a red message shows the reason and the page falls back to grouping your phones by the host name each phone reports.
 
 ### Phone names

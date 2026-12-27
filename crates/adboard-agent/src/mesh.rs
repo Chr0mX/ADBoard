@@ -1,7 +1,7 @@
 //! Multi-host mesh: controller registry of remote agents + outbound agent client.
 
 use adboard_protocol::{
-    now_ms, ControlMode, ControllerToAgent, Device, DeviceStatus, HostInfo, HostStatus, MappedTap, NavActionType,
+    now_ms, ControlMode, ControllerToAgent, Device, DeviceStatus, HostInfo, HostLink, HostStatus, MappedTap, NavActionType,
     NavTargetResult, NormalizedPoint, PointerPhase, Role, SessionAction, SessionStatus,
 };
 use std::collections::HashMap;
@@ -15,6 +15,28 @@ const AGENT_STALE_SECS: u64 = 15;
 /// An agent connection silent for this long is closed by the controller (heartbeats come every 5 s).
 pub const AGENT_DEAD_AFTER: Duration = Duration::from_secs(45);
 const PROXY_TIMEOUT: Duration = Duration::from_secs(8);
+/// How a notice about an agent's connection starts.
+pub const HOST_NOTICE: &str = "agent ";
+/// A host that is gone stays in the list, as offline, for this long.
+const LOST_SHOWN_MS: u64 = 24 * 3_600_000;
+
+/// What is remembered about a host's connection, also while it is away.
+struct HostRecord {
+    name: String,
+    os: String,
+    connections: u32,
+    link: HostLink,
+    last_seen_ms: u64,
+    silent: bool,
+}
+
+/// How a host's connection changed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LinkChange {
+    WentSilent,
+    /// It answers again after this many seconds.
+    SpeaksAgain(u64),
+}
 
 /// A silent agent's phones: what was online is only "stale" now. Offline and unauthorized phones stay as reported.
 fn devices_as_known(devices: &[Device], silent_for: Duration) -> Vec<Device> {
@@ -71,6 +93,8 @@ pub struct RemoteHost {
 /// Controller-side registry of connected agents.
 pub struct MeshRegistry {
     hosts: RwLock<HashMap<String, RemoteHost>>,
+    /// Every host seen since this ADBoard started.
+    records: std::sync::Mutex<HashMap<String, HostRecord>>,
     pending: Mutex<Pending>,
     local_host_id: String,
     local_host_name: String,
@@ -81,6 +105,7 @@ impl MeshRegistry {
     pub fn new(local_host_id: String, local_host_name: String) -> Arc<Self> {
         Arc::new(Self {
             hosts: RwLock::new(HashMap::new()),
+            records: std::sync::Mutex::default(),
             pending: Mutex::new(Pending {
                 taps: HashMap::new(),
                 navs: HashMap::new(),
@@ -122,6 +147,7 @@ impl MeshRegistry {
             );
             existing.cancel.notify_one();
         }
+        self.note_connected(&host_id, &host_name, &os);
         hosts.insert(
             host_id.clone(),
             RemoteHost {
@@ -139,6 +165,64 @@ impl MeshRegistry {
         );
         info!(%host_id, conn_id, "agent registered");
         Ok(conn_id)
+    }
+
+    fn records(&self) -> std::sync::MutexGuard<'_, HashMap<String, HostRecord>> {
+        self.records.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn note_connected(&self, host_id: &str, name: &str, os: &str) {
+        let now = now_ms();
+        let mut records = self.records();
+        let record = records.entry(host_id.to_string()).or_insert_with(|| HostRecord {
+            name: name.into(),
+            os: os.into(),
+            connections: 0,
+            link: HostLink::default(),
+            last_seen_ms: now,
+            silent: false,
+        });
+        (record.name, record.os) = (name.into(), os.into());
+        record.connections += 1;
+        record.link.reconnects = record.connections - 1;
+        record.link.connected_ms = now;
+        record.link.events = false;
+        (record.last_seen_ms, record.silent) = (now, false);
+    }
+
+    /// The agent sends its events here.
+    pub fn note_events(&self, host_id: &str) {
+        if let Some(record) = self.records().get_mut(host_id) {
+            record.link.events = true;
+        }
+    }
+
+    /// When this host was lost, if it is back after being away: milliseconds.
+    pub fn away_for(&self, host_id: &str) -> Option<u64> {
+        let records = self.records();
+        let link = &records.get(host_id)?.link;
+        link.lost_ms.filter(|_| link.reconnects > 0).map(|lost| link.connected_ms.saturating_sub(lost))
+    }
+
+    /// Look at how long the agent has been quiet. Reports the moment it stops answering and the moment it answers again.
+    pub async fn check_silence(&self, host_id: &str, conn_id: u64) -> Option<LinkChange> {
+        let quiet = self.silence_of(host_id, conn_id).await?;
+        let stale = quiet > Duration::from_secs(AGENT_STALE_SECS);
+        let now = now_ms();
+        let mut records = self.records();
+        let record = records.get_mut(host_id)?;
+        record.last_seen_ms = now.saturating_sub(quiet.as_millis() as u64);
+        if stale == record.silent {
+            return None;
+        }
+        record.silent = stale;
+        if stale {
+            record.link.silences += 1;
+            record.link.silent_ms = Some(record.last_seen_ms);
+            Some(LinkChange::WentSilent)
+        } else {
+            Some(LinkChange::SpeaksAgain(now.saturating_sub(record.link.silent_ms.unwrap_or(now)) / 1000))
+        }
     }
 
     /// How long since the agent last sent anything (None when it is not registered).
@@ -164,7 +248,11 @@ impl MeshRegistry {
         let mut hosts = self.hosts.write().await;
         match hosts.get(host_id) {
             Some(host) if host.conn_id == conn_id => {
-                hosts.remove(host_id);
+                let gone = hosts.remove(host_id);
+                if let (Some(record), Some(host)) = (self.records().get_mut(host_id), gone) {
+                    record.last_seen_ms = now_ms().saturating_sub(host.last_seen.elapsed().as_millis() as u64);
+                    record.link.lost_ms = Some(now_ms());
+                }
                 info!(%host_id, conn_id, "agent unregistered");
                 true
             }
@@ -261,6 +349,7 @@ impl MeshRegistry {
             device_count: local_device_count,
             local: true,
             last_seen_ms: Some(now_ms()),
+            link: None,
         }];
         let hosts = self.hosts.read().await;
         for h in hosts.values() {
@@ -278,6 +367,24 @@ impl MeshRegistry {
                 device_count: h.devices.len(),
                 local: false,
                 last_seen_ms: Some(now_ms().saturating_sub(age.as_millis() as u64)),
+                link: self.records().get(&h.host_id).map(|r| r.link.clone()),
+            });
+        }
+        // Hosts that were here and are not any more: seeing them offline is better than wondering.
+        let now = now_ms();
+        for (id, record) in self.records().iter() {
+            if hosts.contains_key(id) || *id == self.local_host_id || record.link.lost_ms.is_none_or(|lost| now.saturating_sub(lost) > LOST_SHOWN_MS) {
+                continue;
+            }
+            list.push(HostInfo {
+                host_id: id.clone(),
+                name: record.name.clone(),
+                os: record.os.clone(),
+                status: HostStatus::Offline,
+                device_count: 0,
+                local: false,
+                last_seen_ms: Some(record.last_seen_ms),
+                link: Some(record.link.clone()),
             });
         }
         list.sort_by(|a, b| a.name.cmp(&b.name));
@@ -733,6 +840,39 @@ mod tests {
 
         mesh.touch("lxc").await;
         assert_eq!(mesh.remote_devices().await[0].status, DeviceStatus::Online);
+    }
+
+    #[tokio::test]
+    async fn a_hosts_connection_is_remembered_through_silence_loss_and_return() {
+        let mesh = registry();
+        let (first, _) = register(&mesh, "lxc").await;
+        assert_eq!(mesh.away_for("lxc"), None, "the first time is not a return");
+        assert_eq!(mesh.check_silence("lxc", first).await, None);
+        let quiet = |secs: u64| {
+            let mesh = mesh.clone();
+            async move { mesh.hosts.write().await.get_mut("lxc").unwrap().last_seen = Instant::now() - Duration::from_secs(secs) }
+        };
+        quiet(AGENT_STALE_SECS + 5).await;
+        assert_eq!(mesh.check_silence("lxc", first).await, Some(LinkChange::WentSilent));
+        assert_eq!(mesh.check_silence("lxc", first).await, None, "said once");
+        quiet(0).await;
+        assert!(matches!(mesh.check_silence("lxc", first).await, Some(LinkChange::SpeaksAgain(secs)) if secs >= AGENT_STALE_SECS));
+
+        mesh.note_events("lxc");
+        assert!(mesh.unregister_conn("lxc", first).await);
+        let infos = mesh.host_infos(0).await;
+        let gone = infos.iter().find(|h| h.host_id == "lxc").expect("still listed");
+        let link = gone.link.clone().unwrap();
+        assert_eq!((gone.status, gone.device_count, link.silences, link.reconnects), (HostStatus::Offline, 0, 1, 0));
+        assert!(link.lost_ms.is_some() && link.silent_ms.is_some() && link.events);
+        assert_eq!(mesh.registered_count().await, 0);
+
+        register(&mesh, "lxc").await;
+        assert!(mesh.away_for("lxc").is_some());
+        let infos = mesh.host_infos(0).await;
+        let back: Vec<_> = infos.iter().filter(|h| h.host_id == "lxc").collect();
+        assert_eq!((back.len(), back[0].status, back[0].link.as_ref().unwrap().reconnects), (1, HostStatus::Online, 1));
+        assert!(infos.iter().find(|h| h.local).unwrap().link.is_none());
     }
 
     #[tokio::test]

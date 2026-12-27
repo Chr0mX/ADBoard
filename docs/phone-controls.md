@@ -71,7 +71,7 @@ WebSocket: `/ws/devices/{serial}/logcat`. The first client message is `{"package
 
 ## App crashes in Events
 
-ADBoard follows each online phone's crash buffer (`logcat -b crash`). A Java or native crash is recorded as **app.crashed** (category Apps, level Error), with the first lines of the report. Discord follows the Apps level in **Settings → Discord notifications**. See [monitoring.md](monitoring.md).
+ADBoard follows each online phone's crash buffer (`logcat -b crash`). A Java or native crash is recorded as **app.crashed** (category Apps, level Error), with the first lines of the report. Notifications follow the Apps level in **Settings → Notifications**, and an [automatic action](monitoring.md#automatic-actions) can open the app again. See [monitoring.md](monitoring.md).
 
 ## "Open app" step
 

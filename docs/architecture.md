@@ -36,8 +36,9 @@ Application
 │   ├── api/mod.rs          HTTP + WS router, CORS; api/auth.rs checks the token, api/guard.rs who may use a route
 │   ├── web_auth.rs / users.rs / access.rs / passkeys.rs / totp.rs / session_file.rs   accounts, sessions, access levels
 │   ├── mcp/                MCP server at /mcp (its own token)
-│   ├── events.rs / notify.rs   event history, Discord
-│   └── mesh.rs / mesh_client.rs / node.rs / controllers.rs
+│   ├── events.rs / notify/     event history; Discord, ntfy, Telegram, webhook and browser notifications
+│   ├── health.rs / auto_rules.rs / script_runner.rs   phone health limits, automatic actions and the scripts they play
+│   └── mesh.rs / mesh_client.rs / remote_events.rs / node.rs / controllers.rs
 ├── UI (src)
 │   ├── components/adboard/adboard-app.tsx      desktop page /
 │   ├── components/adboard-m/mobile-app.tsx     phone app /m/
@@ -66,6 +67,8 @@ The data folder is `ADBoard` in the repository root for the Windows pack and `ad
 - **Phones:** the agent keeps one record of which phones are connected, with a connection generation per phone (`device_manager/connections.rs`). Two sources feed it and it counts each change once: the `adb track-devices` stream, read straight from the adb server (`device_manager/tracker.rs`), and the `adb devices -l` poll (`watcher.rs`), which stays the authority and the fallback (every 2 s, every 6 s while the stream delivers). A change wakes the poll at once. A phone that dropped and returned between two polls moves its generation, so its stream is restarted once; retries and restarts begun for an older generation stop when they find the generation changed. The Quiet Mode Loop is told about the same events.
 - **Agent to controller:** the agent retries with a growing, jittered delay (1 s up to 30 s, `backoff.rs`), resets it after a connection that held, closes a controller that has gone silent for 20 s, and runs one connection worker only. `GET /health` shows the state. The controller closes an agent connection silent for 45 s, cancels a connection that was replaced, and a replaced connection cannot remove its successor.
 - **Browser:** the page never replaces a real phone list with sample phones. When the agent cannot be reached it keeps the last list, shows the phones that were online as `stale`, and says when the list was last confirmed; it retries with a jittered backoff and an out-of-order answer never overwrites a newer one (`src/lib/devices/fleet-state.ts`).
+
+- **Events of an agent:** its hello says it can send them (`latestEvent`); the controller answers with the last one it has, the agent sends what came after and then each new one (`remote_events.rs`). An older controller never asks and an older agent never offers, so neither gets a frame it does not know.
 
 ## Operator vs developer
 

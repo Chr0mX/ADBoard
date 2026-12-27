@@ -93,7 +93,7 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 
         ["", "api", "apps", "icon" | "meta"] => PhoneQuery("serial", Level::View),
 
-        ["", "api", "events", ..] | ["", "api", "notifications", ..] | ["", "api", "quiet-cycle", ..] => Admin,
+        ["", "api", "events", ..] | ["", "api", "notifications", ..] | ["", "api", "rules", ..] | ["", "api", "quiet-cycle", ..] => Admin,
         ["", "api", "host", "files", "raw"] if get => CaptureFile,
         ["", "api", "host", ..] | ["", "api", "system", ..] => Admin,
 

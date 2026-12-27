@@ -50,11 +50,14 @@ ADBoard\
 │                    auth.totp.json               two-step sign-in: sealed secrets and hashed recovery codes per account
 │                    auth.totp.key                the key those secrets are sealed with
 │                    auth.settings.json           proxy and skip-sign-in settings saved from the web page
-│                    monitoring.json              Discord webhook and notification rules, history limits (agent only, never sent to browsers)
+│                    monitoring.json              notification channels with their secrets, rules, health limits, history limits (agent only, never sent to browsers)
+│                    push.json                    browsers that get notifications, and the key pair they are sent with (secret)
+│                    rules.json                   automatic actions
 │                    migration.json               what was moved in from older versions
 │                    .revisions.json              internal (revision numbers)
 ├── logs\            adboard.log (rotated at 5 MB, 3 kept), shell_run_history.json
 │                    events.jsonl                 event history (Events tab), one event per line, bounded by its limits
+│                    .remote-events.json          how far each other computer's events were read
 │                    auth.jsonl                   the sign-in log (Settings → Sign-in log), rotated at 5 MB
 │                    ios\                         what the iPhone tools printed, for iPhones on iOS 26 and older
 │                    .adboard-running             present while ADBoard runs; tells a crash from a clean stop

@@ -2,7 +2,7 @@ Back to the [guide index](README.md)
 
 # Settings
 
-The **Settings** tab is one place for the choices that change how ADBoard looks and behaves: how the phone screens are streamed, how your keyboard and mouse reach the phones, how the grid and the phone taskbar are arranged, the look, virtual displays, iPhone tools, Discord notifications, your account, and what this computer is (controller or agent). Where ADBoard keeps your data is in the **Storage** tab. Every switch here is the same switch you find elsewhere in ADBoard (for example in Control), so a change made here shows up there too.
+The **Settings** tab is one place for the choices that change how ADBoard looks and behaves: how the phone screens are streamed, how your keyboard and mouse reach the phones, how the grid and the phone taskbar are arranged, the look, virtual displays, iPhone tools, notifications, phone health, automatic actions, your account, and what this computer is (controller or agent). Where ADBoard keeps your data is in the **Storage** tab. Every switch here is the same switch you find elsewhere in ADBoard (for example in Control), so a change made here shows up there too.
 
 
 On the desktop page the topics are listed on the left and one is open at a time. On the phone app and in a narrow window they are cards, one under the other. Some only appear in certain situations.
@@ -22,7 +22,9 @@ On the desktop page the topics are listed on the left and one is open at a time.
 - [Appearance](#appearance)
 - [Virtual displays](#virtual-displays)
 - [iPhone tools](#iphone-tools)
-- [Discord notifications](#discord-notifications)
+- [Notifications](#notifications)
+- [Phone health](#phone-health)
+- [Automatic actions](#automatic-actions)
 - [Account](#account)
 - [Security, access and the sign-in log](#security-access-and-the-sign-in-log)
 - [MCP server](#mcp-server)
@@ -139,9 +141,24 @@ You can't change a display's size or density after it exists. Close it and add a
 
 What an iPhone needs on the ADBoard computer, with a tick for what is there and a **Download** button for what ADBoard can fetch itself. Android phones do not use any of it. See [iPhone support](../ios.md).
 
-## Discord notifications
+## Notifications
 
-ADBoard can post the events you choose, such as a phone going offline or a macro failing, to a Discord channel. This card holds the webhook address, the on/off switch, which kinds of event to send and at what level, and the offline-alert, message-detail and cooldown choices. The webhook address is kept on the ADBoard computer and never shown again once saved; **Remove webhook** forgets it, after asking. The full steps are in [Events and Discord notifications](../monitoring.md#discord).
+ADBoard can send the events you choose, such as a phone going offline or a macro failing, to Discord, ntfy, Telegram, a webhook of yours, or a browser or phone that agreed to it.
+
+- **Where to send** lists the channels. Click one to set it up, test it, pause it or remove it. Addresses and tokens are kept on the ADBoard computer and never shown again once saved.
+- **What to send** has a level for each kind of event, then the offline-alert, message-detail and cooldown choices.
+- **Quiet hours** hold back all but the serious events between two times of day.
+- **In this browser** plays a sound for new warnings and errors while an ADBoard page is open.
+
+The full steps for each channel are in [Notifications](../monitoring.md#notifications).
+
+## Phone health
+
+When a phone's battery is hot or low, its storage nearly full, or its live screen stands still, ADBoard writes an event. Here you choose the limits, or turn one off. See [Phone health](../monitoring.md#phone-health).
+
+## Automatic actions
+
+Rules such as "when the game crashes, open it again". Off until you turn them on. Press **Add a rule**, choose what starts it and what to do, for which phones, and how often at most. The list shows when each rule last ran; every run is also in the Events tab. See [Automatic actions](../monitoring.md#automatic-actions).
 
 ## Account
 

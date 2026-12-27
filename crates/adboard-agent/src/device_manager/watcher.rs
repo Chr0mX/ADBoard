@@ -647,6 +647,7 @@ impl AppState {
             ) {
                 sample.cpu_percent = adb::cpu_percent_between(prev, now);
             }
+            crate::health::note_discharging(&serial, sample.discharging);
             batteries.insert(
                 serial,
                 CachedBattery {

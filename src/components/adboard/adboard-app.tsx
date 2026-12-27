@@ -36,6 +36,7 @@ import { Button } from "@/components/ui/button";
 import { useADBoard } from "@/hooks/use-adboard";
 import { useDesktopShortcuts, useShortcutHint } from "@/hooks/use-desktop-shortcuts";
 import { isTopDialog, useFocusTrap } from "@/hooks/use-focus-trap";
+import { useNotificationOpen } from "@/hooks/use-notification-open";
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
 import { useVisualViewportLock } from "@/hooks/use-visual-viewport-lock";
 import { documentTitle } from "@/lib/ui/document-title";
@@ -159,6 +160,7 @@ export function ADBoardApp() {
     setOpenedFor(deviceId ?? null);
     setStoredSection(next);
   };
+  useNotificationOpen(() => open("events"));
 
   const onPointer = async (event: {
     phase: "down" | "move" | "up" | "cancel" | "hover" | "leave";
@@ -239,7 +241,7 @@ export function ADBoardApp() {
     >
     <div
       className="pc-shell fixed flex flex-col overflow-hidden"
-      data-ui-build="pc-shell-v140"
+      data-ui-build="pc-shell-v141"
     >
       <div className="pc-atmosphere" aria-hidden />
       {/* Keyboard users: jump past the section bar. Visible only when focused. */}

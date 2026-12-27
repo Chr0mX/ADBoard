@@ -217,6 +217,7 @@ async fn session(
                 }
             }),
         ),
+        latest_event: Some(crate::events::log().latest_id()),
     });
     send(&mut sink, &hello).await?;
 
@@ -246,9 +247,17 @@ async fn session(
     let mut heartbeat = tokio::time::interval(timing.heartbeat);
     // Anything from the controller (a frame, or the answer to our ping) proves it is alive.
     let mut last_heard = std::time::Instant::now();
+    // Set when the controller asks for this node's events: the last one it has.
+    let mut events_sent: Option<u64> = None;
+    let mut new_events = crate::events::follow();
 
     loop {
         tokio::select! {
+            changed = new_events.changed(), if events_sent.is_some() => {
+                if changed.is_ok() {
+                    forward_events(&state, &mut sink, &mut events_sent).await?;
+                }
+            }
             _ = heartbeat.tick() => {
                 if is_silent(last_heard, std::time::Instant::now(), timing.stale_after) {
                     return Err(format!("controller silent for {}s", last_heard.elapsed().as_secs()));
@@ -308,6 +317,10 @@ async fn session(
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         match serde_json::from_str::<ControllerToAgent>(&text) {
+                            Ok(ControllerToAgent::SendEvents { after }) => {
+                                events_sent = Some(after);
+                                forward_events(&state, &mut sink, &mut events_sent).await?;
+                            }
                             Ok(cmd) => {
                                 handle_controller_cmd(&state, &mut sink, cmd).await?;
                             }
@@ -328,6 +341,22 @@ async fn session(
             }
         }
     }
+}
+
+type Sink = futures_util::stream::SplitSink<
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    Message,
+>;
+
+/// Send what the controller does not have yet.
+async fn forward_events(state: &AppState, sink: &mut Sink, sent: &mut Option<u64>) -> Result<(), String> {
+    let Some(after) = *sent else { return Ok(()) };
+    let (frames, latest) = crate::remote_events::frames_after(after);
+    for events in frames {
+        send(sink, &AgentToController::Events { host_id: state.host_id().into(), events }).await?;
+    }
+    *sent = Some(latest);
+    Ok(())
 }
 
 async fn handle_controller_cmd(
@@ -432,6 +461,8 @@ async fn handle_controller_cmd(
             };
             send(sink, &reply).await?;
         }
+        // Handled by the caller, which keeps count of what was sent.
+        ControllerToAgent::SendEvents { .. } => {}
         ControllerToAgent::SessionStart { request_id, serial } => {
             reply_session(state, sink, request_id, &serial, SessionAction::Start).await?;
         }
@@ -646,6 +677,64 @@ mod tests {
         assert_eq!(link_status().failures, 0);
         worker.abort();
         let _ = worker.await; // its claim is released once it is dropped
+        server.abort();
+    }
+
+    /// Records what the agent sends as `events`; asks for them after id `after` when that is set.
+    async fn event_listener(after: Option<u64>) -> (String, Arc<Mutex<Vec<serde_json::Value>>>, tokio::task::JoinHandle<()>) {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let keep = got.clone();
+        let (url, _, server) = fake_controller(move |_, mut ws| {
+            let keep = keep.clone();
+            async move {
+                while let Some(Ok(message)) = ws.next().await {
+                    let Message::Text(text) = message else { continue };
+                    match serde_json::from_str::<AgentToController>(&text) {
+                        Ok(AgentToController::Hello(hello)) => {
+                            assert!(hello.latest_event.is_some(), "it says that it can");
+                            if let Some(after) = after {
+                                let ask = serde_json::to_string(&ControllerToAgent::SendEvents { after }).unwrap();
+                                ws.send(Message::Text(ask.into())).await.unwrap();
+                            }
+                        }
+                        Ok(AgentToController::Events { events, .. }) => keep.lock().unwrap().extend(events),
+                        _ => {}
+                    }
+                }
+            }
+        })
+        .await;
+        (url, got, server)
+    }
+
+    #[tokio::test]
+    async fn an_agent_sends_its_events_when_asked_and_only_then() {
+        use crate::events::{record, Event, Severity};
+        let _guard = ONE_AT_A_TIME.lock().await;
+        let mine = |list: &Arc<Mutex<Vec<serde_json::Value>>>, what: &str| list.lock().unwrap().iter().filter(|e| e["summary"] == what).count();
+        let missed = record(Event::new("macro", "macro.failed", Severity::Error, "link test: while away")).unwrap();
+
+        let (url, got, server) = event_listener(Some(missed.id - 1)).await;
+        let worker = tokio::spawn(run_agent_client_with(agent_state(), url, quick()));
+        assert!(wait_for(|| mine(&got, "link test: while away") == 1, 5).await, "what happened before it connected");
+        record(Event::new("health", "health.battery_hot", Severity::Warning, "link test: now"));
+        record(Event::new("device", "device.disconnected", Severity::Warning, "link test: seen by both"));
+        assert!(wait_for(|| mine(&got, "link test: now") == 1, 5).await, "and what happens from then on");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!((mine(&got, "link test: while away"), mine(&got, "link test: seen by both")), (1, 0));
+        worker.abort();
+        let _ = worker.await;
+        server.abort();
+
+        // A controller from before this existed never asks.
+        let (url, got, server) = event_listener(None).await;
+        let worker = tokio::spawn(run_agent_client_with(agent_state(), url, quick()));
+        assert!(wait_for(|| link_status().state == "connected", 5).await);
+        record(Event::new("macro", "macro.failed", Severity::Error, "link test: unasked"));
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert!(got.lock().unwrap().is_empty());
+        worker.abort();
+        let _ = worker.await;
         server.abort();
     }
 

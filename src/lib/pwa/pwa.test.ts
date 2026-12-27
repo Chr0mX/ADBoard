@@ -37,6 +37,49 @@ function load(file: string, store: Map<string, Map<string, string>>) {
   vm.runInNewContext(read(file), { self, caches, URL, fetch: async () => ({ ok: true, clone: () => ({}) }), Promise });
   return handlers;
 }
+/** A worker with its open pages; says what it showed, opened and told. */
+function loadForPush(file: string, pages: string[]) {
+  const seen = { shown: [] as Array<{ title: string; body: string; tag: string }>, opened: [] as string[], told: [] as string[], focused: [] as string[] };
+  const handlers: Record<string, Handler> = {};
+  const clients = pages.map((url) => ({
+    url: "http://h" + url,
+    postMessage: (message: { type: string }) => void seen.told.push(`${url} ${message.type}`),
+    focus: async () => void seen.focused.push(url),
+  }));
+  const self = {
+    location: { origin: "http://h" },
+    addEventListener: (n: string, h: Handler) => (handlers[n] = h),
+    clients: { matchAll: async () => clients, openWindow: async (url: string) => void seen.opened.push(url) },
+    registration: { showNotification: async (title: string, options: { body: string; tag: string }) => void seen.shown.push({ title, body: options.body, tag: options.tag }) },
+  };
+  vm.runInNewContext(read(file), { self, URL, Promise });
+  const send = async (name: string, event: object) => {
+    let done: Promise<unknown> = Promise.resolve();
+    handlers[name]({ ...event, waitUntil: (p: Promise<unknown>) => (done = p) });
+    await done;
+  };
+  return { seen, send };
+}
+
+test("each worker shows a push and opens Events in its own app", async () => {
+  const pages = ["/", "/m/control/"];
+  for (const [file, page, address] of [["public/sw.js", "/", "/?open=events"], ["public/m/sw.js", "/m/control/", "/m/more/events/"]]) {
+    const w = loadForPush(file, pages);
+    await w.send("push", { data: { json: () => ({ title: "S24 went offline", body: "Phone: S24", tag: "t" }) } });
+    // A push must always show something, whatever is in it.
+    await w.send("push", { data: null });
+    await w.send("push", { data: { json: () => { throw new Error("not JSON"); } } });
+    assert.deepEqual(w.seen.shown.map((n) => n.title), ["S24 went offline", "ADBoard", "ADBoard"], file);
+    assert.equal(w.seen.shown[0].body, "Phone: S24");
+    const click = { notification: { close: () => {} } };
+    await w.send("notificationclick", click);
+    assert.deepEqual([w.seen.told, w.seen.focused, w.seen.opened], [[`${page} adboard-open-events`], [page], []], file);
+    const none = loadForPush(file, pages.filter((p) => p !== page));
+    await none.send("notificationclick", click);
+    assert.deepEqual([none.seen.told, none.seen.opened], [[], [address]], file);
+  }
+});
+
 const fetchEvent = (u: string) => {
   let responded = false;
   const event = { request: { method: "GET", url: "http://h" + u, headers: { get: () => "" } }, respondWith: () => (responded = true) };

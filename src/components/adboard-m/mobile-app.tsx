@@ -43,6 +43,7 @@ import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
 import { useVisualViewportLock } from "@/hooks/use-visual-viewport-lock";
 import { sheetIsLeaving, useSheetHistoryStart } from "@/hooks/use-back-closes";
 import { useEventAlerts } from "@/lib/events/client";
+import { useNotificationOpen } from "@/hooks/use-notification-open";
 import { useMacroAutomation } from "@/lib/macro/automation-store";
 import { useConnectionAlerts } from "@/components/adboard/connection-alert";
 import { useMobileTitle } from "@/components/adboard-m/use-mobile-title";
@@ -104,6 +105,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   useSheetHistoryStart();
   /** Open an address. From inside a sheet it takes the sheet's place, so Back does not pass the sheet again. */
   const go = (path: string) => (sheetIsLeaving() ? router.replace(path) : router.push(path));
+  useNotificationOpen(() => go("/m/more/events/"));
   const [textSize, setTextSize] = useTextSize();
 
   const session = useAgentSessionInfo();
@@ -207,7 +209,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     <DeskProvider
       value={{ section, focusTool, openedFor, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
-      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v71">
+      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v72">
         <div className="pc-atmosphere" aria-hidden />
         <div data-m-top-cap aria-hidden />
         {showHeader && (

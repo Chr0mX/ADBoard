@@ -7,6 +7,8 @@ import { PanelFrame } from "@/components/adboard/desk/bits";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
+import { HealthBody } from "@/components/adboard/desk/health-limits";
+import { AutoRulesBody } from "@/components/adboard/desk/auto-rules";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody } from "@/components/adboard/desk/settings-panel";
@@ -48,7 +50,9 @@ export function SettingsDesktop() {
     { id: "grid", label: "Grid view", group: "Controls", title: "Grid view", blurb: "How the phone tiles are arranged.", body: <GridBody /> },
     { id: "taskbar", label: "Phone taskbar", group: "Controls", title: "Phone taskbar", blurb: "Which tools sit beside Back, Home and Recent.", action: <TaskbarReset />, body: <TaskbarEditor /> },
     { id: "appearance", label: "Appearance", group: "Look", title: "Appearance", blurb: "Dark or light, the colour theme, and the font used for technical values.", body: <AppearanceBody /> },
-    { id: "notifications", label: "Notifications", group: "Alerts and account", title: "Discord notifications", blurb: "Send problems and finished macro runs to a Discord channel.", body: <NotificationsCard bare /> },
+    { id: "notifications", label: "Notifications", group: "Alerts and account", title: "Notifications", blurb: "Send problems and finished macro runs to Discord, ntfy, Telegram, a webhook or a browser.", body: <NotificationsCard bare /> },
+    { id: "health", label: "Phone health", group: "Alerts and account", title: "Phone health", blurb: "When a hot battery, full storage or a stalled live screen becomes an event.", body: <HealthBody /> },
+    { id: "rules", label: "Automatic actions", group: "Alerts and account", title: "Automatic actions", blurb: "When something happens to a phone, let ADBoard do something about it.", body: <AutoRulesBody /> },
     ...(hasAccount
       ? [{ id: "account", label: "Account", group: "Alerts and account", title: "Account", blurb: "Password and sign-in.", body: <AccountBody /> } satisfies Entry]
       : []),

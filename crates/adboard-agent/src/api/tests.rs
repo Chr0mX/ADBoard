@@ -121,6 +121,23 @@ async fn events_and_notifications_api() {
     assert!(serde_json::from_str::<serde_json::Value>(&body_text(response).await).unwrap().is_array());
     // (Valid values are covered by notify's tests; changing the shared
     // settings here would race them.)
+    async fn read(response: axum::response::Response) -> serde_json::Value {
+        serde_json::from_str(&body_text(response).await).unwrap()
+    }
+    // Automatic actions start off, and a rule without its limits is refused.
+    let rules = read(app.clone().oneshot(call("GET", "/api/rules", serde_json::Value::Null)).await.unwrap()).await;
+    assert_eq!((&rules["enabled"], &rules["rules"]), (&serde_json::json!(false), &serde_json::json!([])));
+    let endless = serde_json::json!({ "enabled": true, "rules": [{ "id": "a", "name": "A", "enabled": true, "trigger": { "kind": "app.crashed" }, "action": { "type": "relaunch" }, "cooldownSecs": 0, "maxPerHour": 1000 }] });
+    let refused = app.clone().oneshot(call("PUT", "/api/rules", endless)).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let rules = read(app.clone().oneshot(call("GET", "/api/rules", serde_json::Value::Null)).await.unwrap()).await;
+    assert_eq!(rules["enabled"], false, "nothing of a refused change is kept");
+    // A browser's address at its push service must be a real one; the key to subscribe with is public.
+    let push = read(app.clone().oneshot(call("GET", "/api/notifications/push", serde_json::Value::Null)).await.unwrap()).await;
+    assert_eq!(push["publicKey"].as_str().map(str::len), Some(87));
+    let local = serde_json::json!({ "endpoint": "https://127.0.0.1/push", "keys": { "p256dh": "x", "auth": "y" } });
+    assert_eq!(app.clone().oneshot(call("POST", "/api/notifications/push", local)).await.unwrap().status(), StatusCode::BAD_REQUEST);
+
     let offline = call("PUT", "/api/notifications", serde_json::json!({ "offlineAlertMins": 99_999 }));
     assert_eq!(app.clone().oneshot(offline).await.unwrap().status(), StatusCode::BAD_REQUEST);
     let filtered = call("GET", "/api/events?severity=critical&q=zzz-nothing", serde_json::Value::Null);

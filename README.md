@@ -125,7 +125,7 @@ Each tab has a page in the [user guide](docs/guide/README.md), with screenshots 
 | **Shell Automation** | Jobs of app, file, key, shell-command and touch steps run on many phones, built next to a live preview | [shell-automation.md](docs/guide/shell-automation.md) |
 | **Developer** | ADB shell, live logcat, logs and runtime diagnostics | [developer.md](docs/guide/developer.md) |
 | **Hosts** | The computers that run ADB and their phones; a second PC or an LXC joins as an agent | [hosts.md](docs/guide/hosts.md) |
-| **Events** | History of phones connecting and dropping, macro runs, installs, crashes and failures, with optional Discord notifications | [monitoring.md](docs/monitoring.md) |
+| **Events** | History of phones connecting and dropping, macro runs, installs, crashes and failures, with optional notifications (Discord, ntfy, Telegram, webhook, browsers) and automatic actions | [monitoring.md](docs/monitoring.md) |
 | **Storage** | Where your data lives; move it, back it up, export or import the whole library | [storage.md](docs/storage.md) |
 | **Settings** | Stream quality and size, Quiet Mode and the Quiet Mode Loop, keyboard and touch, grid and taskbar options, the account, dark / light / system themes and the technical-value font, and installing ADBoard on an iPhone | [settings.md](docs/guide/settings.md) |
 
@@ -165,7 +165,7 @@ On the Windows pack the data is kept in the `ADBoard` folder in the repository r
 | [docs/storage.md](docs/storage.md) | The data folder |
 | [docs/macros.md](docs/macros.md) · [docs/shell-automation.md](docs/shell-automation.md) | Macros and Shell Automation |
 | [docs/phone-controls.md](docs/phone-controls.md) · [docs/virtual-display.md](docs/virtual-display.md) | App controls and extra Android displays |
-| [docs/monitoring.md](docs/monitoring.md) | Events and Discord |
+| [docs/monitoring.md](docs/monitoring.md) | Events, notifications, phone health and automatic actions |
 | [docs/performance.md](docs/performance.md) · [docs/typography.md](docs/typography.md) · [docs/themes.md](docs/themes.md) | Performance work, the type system and the colour themes |
 
 ## Limits

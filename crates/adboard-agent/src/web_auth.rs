@@ -161,6 +161,16 @@ pub fn start(auth: &Arc<WebAuth>) {
     });
 }
 
+/// May this owner of a browser subscription still see events? `local` is the ADBoard computer itself.
+pub fn may_see_events(owner: &str) -> bool {
+    owner == "local" || RUNNING.get().is_none_or(|auth| auth.users().get(owner).is_some_and(|u| u.is_active() && u.is_global_admin()))
+}
+
+/// The sign-in state this process serves with, for work that runs without a request.
+pub fn running() -> Option<Arc<WebAuth>> {
+    RUNNING.get().cloned()
+}
+
 /// A clean stop: write down when each session was last used.
 pub fn shutdown() {
     if let Some(auth) = RUNNING.get() {

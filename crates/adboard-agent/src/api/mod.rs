@@ -28,6 +28,7 @@ pub(crate) use guard::{device_json, scrub_target_ids, stops_an_app, visible_devi
 pub(crate) use auth::{host_is_direct, host_name, percent_encode, tokens_match};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
+pub(crate) use input::validate_apk_upload;
 use monitoring::*;
 use ws::*;
 use wireless::*;
@@ -340,6 +341,9 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/events/clear", post(events_clear))
         .route("/api/notifications", get(notifications_get).put(notifications_put))
         .route("/api/notifications/test", post(notifications_test))
+        .route("/api/notifications/push", get(push_list).post(push_add))
+        .route("/api/rules", get(rules_get).put(rules_put))
+        .route("/api/notifications/push/{id}", axum::routing::delete(push_remove))
         .route("/api/quiet-cycle", get(quiet_cycle_get).put(quiet_cycle_put))
         .route("/api/quiet-cycle/stop", post(quiet_cycle_stop))
         .route("/api/ios/devices", get(ios_devices))

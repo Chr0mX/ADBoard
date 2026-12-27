@@ -1,21 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Send } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { SwitchRow } from "@/components/ui/switch";
-import { ConfirmDialog } from "@/components/adboard/desk/bits";
+import { useStoredFlag } from "@/hooks/use-stored-flag";
+import { ChannelList, NoteLine, dropdownClass, fieldClass, rowClass, type Note } from "@/components/adboard/desk/notification-channels";
 import {
   CATEGORY_LABEL,
   NO_AGENT,
+  channelStates,
   fetchNotifications,
   hasAgent,
   saveNotifications,
-  testNotification,
   type EventCategory,
   type NotificationSettings,
   type NotificationUpdate,
   type NotifyLevel,
+  type QuietHours,
 } from "@/lib/events/client";
+import { alertSoundKey, playAlertSound } from "@/lib/events/alert-sound";
 import { cn } from "@/lib/utils";
 
 const LEVELS: Array<{ id: NotifyLevel; label: string }> = [
@@ -32,163 +34,91 @@ const CATEGORY_HINT: Partial<Record<EventCategory, string>> = {
   macro: "Failed (error), finished or stopped (everything)",
   app: "APK installs, uninstalls, app launch failures",
   scrcpy: "Live screen stopped or recovered",
+  health: "Battery hot or low, storage nearly full, live screen stalled",
   adb: "ADB failures and restarts",
-  system: "ADBoard started, crashed, history problems",
+  system: "ADBoard started, crashed, lost a computer, automatic actions",
 };
 
-const fieldClass =
-  "h-11 min-h-11 min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-xs text-[var(--pc-ink)] outline-none focus-visible:border-[var(--pc-accent)]";
-/* Narrow card: label above a full-width dropdown. Wide card (@md): label
-   beside a fixed-width dropdown. The card is the container, so the layout
-   follows its width, not the screen's. */
-const rowClass = "flex flex-col gap-2 py-1 @md:flex-row @md:items-center @md:justify-between";
-const dropdownClass = cn(fieldClass, "w-full @md:w-48 @md:shrink-0");
-const when = (ms?: number) => (ms ? new Date(ms).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : "never");
+const QUIET_ALLOW: Array<{ id: QuietHours["allow"]; label: string }> = [
+  { id: "off", label: "Nothing" },
+  { id: "critical", label: "Critical only" },
+  { id: "error", label: "Errors and critical" },
+  { id: "warning", label: "Warnings and up" },
+];
 
-/**
- * Discord notifications. The webhook URL goes to ADBoard and stays there:
- * this card only learns whether one is set.
- */
-/** `bare`: no card frame or title (the desktop Settings pane supplies its own). */
-export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
+/** The notification settings, read again every 15 s so the delivery figures move. */
+export function useNotificationSettings() {
   const [settings, setSettings] = useState<NotificationSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const [removing, setRemoving] = useState(false);
   const agent = hasAgent();
 
+  const load = useCallback(
+    () =>
+      fetchNotifications().then(setSettings, (e: unknown) => setError(e instanceof Error ? e.message : "ADBoard is not reachable")),
+    [],
+  );
   useEffect(() => {
     if (!agent) return;
-    let live = true;
-    const load = () =>
-      fetchNotifications().then(
-        (s) => live && setSettings(s),
-        (e: unknown) => live && setError(e instanceof Error ? e.message : "ADBoard is not reachable"),
-      );
-    void load();
-    // Delivery status changes as events are sent.
+    const first = setTimeout(() => void load(), 0);
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void load();
     }, 15_000);
     return () => {
-      live = false;
+      clearTimeout(first);
       clearInterval(timer);
     };
-  }, [agent]);
+  }, [agent, load]);
 
-  const save = async (update: NotificationUpdate, done?: string) => {
+  /** Why it was not saved, or null. */
+  const save = async (update: NotificationUpdate): Promise<string | null> => {
     setBusy(true);
-    setNote(null);
     try {
       setSettings(await saveNotifications(update));
-      if (done) setNote({ ok: true, text: done });
-      return true;
+      return null;
     } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : "Could not save" });
-      return false;
+      return e instanceof Error ? e.message : "Could not save";
     } finally {
       setBusy(false);
     }
   };
 
-  const test = async () => {
-    setBusy(true);
-    setNote(null);
-    try {
-      setNote({ ok: true, text: await testNotification(url.trim() || undefined) });
-    } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : "The test failed" });
-    } finally {
-      setBusy(false);
-      fetchNotifications().then(setSettings, () => {});
-    }
+  return { agent, settings, error, busy, save, reload: () => void load() };
+}
+
+/**
+ * Where events are sent, which ones, and when not. Addresses and tokens go to ADBoard and stay there: this card only
+ * learns whether one is set.
+ */
+/** `bare`: no card frame or title (the desktop Settings pane supplies its own). */
+export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
+  const { agent, settings, error, busy, save: put, reload } = useNotificationSettings();
+  const [note, setNote] = useState<Note | null>(null);
+  const [soundOn, setSoundOn] = useStoredFlag(alertSoundKey(), false);
+
+  const save = async (update: NotificationUpdate) => {
+    const problem = await put(update);
+    setNote(problem ? { ok: false, text: problem } : null);
   };
+  const quiet = settings?.quietHours;
+  const setQuiet = (change: Partial<QuietHours>) => quiet && void save({ quietHours: { ...quiet, ...change } });
+  const used = settings ? channelStates(settings).some((c) => c.state !== "unset") : false;
 
   return (
     <section
-      className={bare ? "@container flex min-w-0 flex-col gap-2" : "@container flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4"}
+      className={bare ? "@container flex min-w-0 flex-col gap-3" : "@container flex min-w-0 flex-col gap-3 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4"}
       data-settings-notifications
     >
-      <h3 className={bare ? "sr-only" : "t-heading text-[var(--pc-ink)]"}>Discord notifications</h3>
+      <h3 className={bare ? "sr-only" : "t-heading text-[var(--pc-ink)]"}>Notifications</h3>
       {!agent && <p className="text-xs text-[var(--pc-muted)]">{NO_AGENT}.</p>}
       {agent && !settings && <p className="text-xs text-[var(--pc-muted)]">{error ?? "Loading…"}</p>}
       {settings && (
         <>
-          <p className="text-xs text-[var(--pc-muted)]">
-            ADBoard posts the events you choose to a Discord channel. In Discord: channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
-          </p>
           <div className="flex flex-col gap-1">
-            <label className="text-xs text-[var(--pc-muted)]" htmlFor="discord-webhook">
-              Webhook URL{" "}
-              {settings.webhookSet && (
-                <span className="text-[var(--pc-signal)]" data-webhook-set>
-                  · set ({settings.webhookHint ?? "hidden"}); paste a new one to replace it
-                </span>
-              )}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="discord-webhook"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={url}
-                placeholder={settings.webhookSet ? "Saved on ADBoard (not shown)" : "https://discord.com/api/webhooks/…"}
-                onChange={(e) => setUrl(e.target.value)}
-                className={cn(fieldClass, "min-w-48 flex-1 font-mono")}
-                data-webhook-input
-                data-mono
-              />
-              <button
-                type="button"
-                className="pc-toggle pc-toggle-md"
-                disabled={busy || !url.trim()}
-                onClick={() => void save({ webhookUrl: url.trim() }, "Webhook saved.").then((ok) => ok && setUrl(""))}
-                data-webhook-save
-              >
-                Save
-              </button>
-              <button
-                type="button"
-                className="pc-toggle pc-toggle-md gap-1.5"
-                disabled={busy || (!url.trim() && !settings.webhookSet)}
-                onClick={() => void test()}
-                data-webhook-test
-              >
-                <Send className="size-3.5" aria-hidden /> {busy ? "Working…" : url.trim() ? "Test this URL" : "Send test"}
-              </button>
-              {settings.webhookSet && (
-                <button type="button" className="pc-toggle pc-toggle-md" disabled={busy} onClick={() => setRemoving(true)} data-webhook-remove>
-                  Remove webhook
-                </button>
-              )}
-            </div>
+            <h4 className="t-label text-[var(--pc-ink)]">Where to send</h4>
+            <ChannelList settings={settings} busy={busy} save={put} reload={reload} />
           </div>
-          {removing && (
-            <ConfirmDialog
-              title="Remove the Discord webhook?"
-              body={`ADBoard stops posting to ${settings.webhookHint ? `the webhook ${settings.webhookHint}` : "Discord"} and forgets its address. To start again you paste the full URL again. Events are still recorded.`}
-              confirmLabel="Remove webhook"
-              busy={busy}
-              onCancel={() => setRemoving(false)}
-              onConfirm={() => void save({ webhookUrl: "" }, "Webhook removed.").then(() => setRemoving(false))}
-            />
-          )}
-          {note && (
-            <p className={cn("text-xs", note.ok ? "text-[var(--pc-signal)]" : "text-[var(--pc-warn)]")} role="status" data-webhook-note>
-              {note.text}
-            </p>
-          )}
-          <SwitchRow
-            label="Send notifications"
-            description={settings.webhookSet ? "Turn off to pause Discord; events are still recorded" : "Add a webhook first"}
-            checked={settings.enabled}
-            disabled={busy}
-            onChange={(e) => void save({ enabled: e.target.checked })}
-            data-notifications-enabled
-          />
+          <NoteLine note={note} data-notifications-note />
           <div className="flex flex-col gap-1" data-notifications-categories>
             <h4 className="t-label text-[var(--pc-ink)]">What to send</h4>
             {(Object.keys(CATEGORY_HINT) as EventCategory[]).map((category) => (
@@ -198,7 +128,7 @@ export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
                   <span className="text-meta text-[var(--pc-muted)]">{CATEGORY_HINT[category]}</span>
                 </span>
                 <select
-                  value={settings.categories[category] ?? "off"}
+                  value={settings.categories[category] ?? (category === "health" ? "warning" : "off")}
                   disabled={busy}
                   onChange={(e) => void save({ categories: { [category]: e.target.value as NotifyLevel } })}
                   className={dropdownClass}
@@ -264,22 +194,82 @@ export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
               {![0, 30, 120, 300, 900, 3600].includes(settings.cooldownSecs) && <option value={settings.cooldownSecs}>{settings.cooldownSecs} s</option>}
             </select>
           </label>
-          {settings.webhookSet && (
-            <p className="text-meta text-[var(--pc-muted)]" data-notify-status>
-              Last delivered {when(settings.status.lastOkAt)} · {settings.status.sent} sent
-              {settings.status.failed ? ` · ${settings.status.failed} failed` : ""}
-              {settings.status.suppressed ? ` · ${settings.status.suppressed} held back by the cooldown` : ""}
-              {settings.status.dropped ? ` · ${settings.status.dropped} dropped` : ""}
-              {settings.status.queued ? ` · ${settings.status.queued} waiting` : ""}
-              {settings.status.lastError && (settings.status.lastErrorAt ?? 0) > (settings.status.lastOkAt ?? 0) && (
-                <span className="block text-[var(--pc-warn)]">
-                  Last error ({when(settings.status.lastErrorAt)}): {settings.status.lastError}
-                </span>
+          {quiet && (
+            <div className="flex flex-col gap-1" data-quiet-hours>
+              <h4 className="t-label text-[var(--pc-ink)]">Quiet hours</h4>
+              <SwitchRow
+                label="Hold notifications back at night"
+                description={`Everything is still in Events. The times are this ADBoard computer's (now ${settings.clock ?? "unknown"}${settings.quietNow ? ", quiet hours are running" : ""}).`}
+                checked={quiet.enabled}
+                disabled={busy}
+                onChange={(e) => setQuiet({ enabled: e.target.checked })}
+                data-quiet-enabled
+              />
+              {quiet.enabled && (
+                <>
+                  <div className={rowClass}>
+                    <span className="text-sm text-[var(--pc-ink)]">From and until</span>
+                    <span className="flex items-center gap-2">
+                      <TimeField label="Quiet hours start" value={quiet.start} disabled={busy} onCommit={(start) => setQuiet({ start })} />
+                      <TimeField label="Quiet hours end" value={quiet.end} disabled={busy} onCommit={(end) => setQuiet({ end })} />
+                    </span>
+                  </div>
+                  <label className={rowClass}>
+                    <span className="text-sm text-[var(--pc-ink)]">Still send</span>
+                    <select value={quiet.allow} disabled={busy} onChange={(e) => setQuiet({ allow: e.target.value as QuietHours["allow"] })} className={dropdownClass} data-quiet-allow>
+                      {QUIET_ALLOW.map((level) => (
+                        <option key={level.id} value={level.id}>
+                          {level.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
               )}
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <h4 className="t-label text-[var(--pc-ink)]">In this browser</h4>
+            <SwitchRow
+              label="Play a sound for new problems"
+              description="While an ADBoard page is open, for warnings and errors. Remembered for this browser only."
+              checked={soundOn}
+              onChange={(e) => {
+                setSoundOn(e.target.checked);
+                // Heard at once, and the click lets the browser play later ones.
+                if (e.target.checked) playAlertSound("warning");
+              }}
+              data-alert-sound
+            />
+          </div>
+          {used && (settings.status.suppressed > 0 || (settings.status.quiet ?? 0) > 0) && (
+            <p className="text-meta text-[var(--pc-muted)]" data-notify-status>
+              Not sent since ADBoard started: {settings.status.suppressed} because of the cooldown, {settings.status.quiet ?? 0} in quiet hours.
             </p>
           )}
         </>
       )}
     </section>
+  );
+}
+
+/** Saved when it is left or Enter is pressed: a time being typed is not a time yet. */
+function TimeField({ label, value, disabled, onCommit }: { label: string; value: string; disabled: boolean; onCommit: (value: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft && /^\d\d:\d\d$/.test(draft) && draft !== value) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <input
+      type="time"
+      aria-label={label}
+      value={draft ?? value}
+      disabled={disabled}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && commit()}
+      className={cn(fieldClass, "w-28")}
+    />
   );
 }

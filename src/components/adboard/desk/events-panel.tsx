@@ -9,6 +9,7 @@ import { setActiveTab } from "@/lib/macro/store";
 import {
   CATEGORY_LABEL,
   NO_AGENT,
+  channelStates,
   clearEvents,
   fetchEvents,
   fetchMacroStats,
@@ -100,6 +101,7 @@ export function EventsPanel({ desktop = false }: { desktop?: boolean } = {}) {
   const [category, setCategory] = useState<EventCategory | "">("");
   const [device, setDevice] = useState("");
   const [run, setRun] = useState("");
+  const [host, setHost] = useState("");
   const [range, setRange] = useState<RangeId>("7d");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -119,11 +121,12 @@ export function EventsPanel({ desktop = false }: { desktop?: boolean } = {}) {
       category: category || undefined,
       device: device || undefined,
       run: run || undefined,
+      host: host || undefined,
       since: range === "custom" ? dayStart(from) : preset && preset.ms > 0 ? now - preset.ms : undefined,
       until: range === "custom" ? dayEnd(to) : undefined,
       limit: PAGE,
     };
-  }, [q, severity, category, device, run, range, from, to, now]);
+  }, [q, severity, category, device, run, host, range, from, to, now]);
   const key = JSON.stringify({ ...query, since: range === "custom" ? query.since : range });
 
   const [result, setResult] = useState<{ key: string; page?: EventPage; error?: string } | null>(null);
@@ -198,7 +201,12 @@ export function EventsPanel({ desktop = false }: { desktop?: boolean } = {}) {
     return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [desk.devices, events]);
 
-  const filtered = Boolean(q || severity || category || device || run || range !== "7d");
+  // Other ADBoard computers that sent events here; the chosen one stays while nothing of it is shown.
+  const [hosts, setHosts] = useState<Record<string, string>>({});
+  const seenHosts = events.filter((e) => e.host && hosts[e.host] !== (e.hostName ?? e.host));
+  if (seenHosts.length > 0) setHosts({ ...hosts, ...Object.fromEntries(seenHosts.map((e) => [e.host!, e.hostName ?? e.host!])) });
+
+  const filtered = Boolean(q || severity || category || device || run || host || range !== "7d");
   const reset = () => {
     setSearch("");
     setQ("");
@@ -206,6 +214,7 @@ export function EventsPanel({ desktop = false }: { desktop?: boolean } = {}) {
     setCategory("");
     setDevice("");
     setRun("");
+    setHost("");
     setRange("7d");
   };
 
@@ -300,6 +309,17 @@ export function EventsPanel({ desktop = false }: { desktop?: boolean } = {}) {
               </option>
             ))}
           </select>
+          {Object.keys(hosts).length > 0 && (
+            <select aria-label="Computer" value={host} onChange={(e) => setHost(e.target.value)} className={fieldClass} data-events-host>
+              <option value="">All computers</option>
+              <option value="local">This computer</option>
+              {Object.entries(hosts).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
         {range === "custom" && (
           <div className="flex flex-wrap items-end gap-2" data-events-dates>
@@ -388,7 +408,8 @@ function EventRow({
 }) {
   const [open, setOpen] = useState(false);
   const meta = Object.entries(event.meta ?? {});
-  const tabId = typeof event.meta?.tabId === "string" ? event.meta.tabId : null;
+  // Another computer's macros are not in this one's list.
+  const tabId = !event.host && typeof event.meta?.tabId === "string" ? event.meta.tabId : null;
   return (
     <li
       className={flat ? "border-b border-[var(--pc-line)] last:border-b-0" : "rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)]"}
@@ -406,6 +427,7 @@ function EventRow({
           <span className="truncate font-mono text-meta text-[var(--pc-muted)]">
             {when(event.at)} · {CATEGORY_LABEL[event.category] ?? event.category}
             {event.deviceName ? ` · ${event.deviceName}` : ""}
+            {event.host ? ` · ${event.hostName ?? event.host}` : ""}
           </span>
         </span>
       </button>
@@ -459,7 +481,7 @@ function EventRow({
 
 const FLAT_TILE = "flex flex-col gap-0.5 border-l border-[var(--pc-line)] px-4 py-1 first:border-l-0 first:pl-0 max-sm:odd:border-l-0 max-sm:odd:pl-0";
 
-/** Counts for the last 24 hours, recent problems and Discord delivery. */
+/** Counts for the last 24 hours, recent problems and how notifications are doing. */
 function SummaryCard({
   flat,
   refresh,
@@ -487,6 +509,9 @@ function SummaryCard({
   const problems = (summary.bySeverity.warning ?? 0) + (summary.bySeverity.error ?? 0) + (summary.bySeverity.critical ?? 0);
   const runs = summary.macroRuns;
   const finished = runs.done + runs.failed + runs.stopped;
+  const channels = notify ? channelStates(notify).filter((c) => c.state !== "unset") : [];
+  const failing = channels.filter((c) => c.state === "failing").length;
+  const sent = channels.reduce((n, c) => n + (c.status?.sent ?? 0), 0);
   const phones = Object.entries(summary.problemDevices).sort((a, b) => b[1] - a[1]).slice(0, 6);
   return (
     <Section flat={flat} title="Last 24 hours" data-events-summary>
@@ -509,12 +534,12 @@ function SummaryCard({
           <span className="font-display text-xl font-semibold text-[var(--pc-ink)]">{summary.byCategory.device ?? 0}</span>
           <span className="text-meta text-[var(--pc-muted)]">phone connection changes</span>
         </div>
-        <div className={flat ? FLAT_TILE : "flex flex-col rounded-xl border border-[var(--pc-line)] p-2"} data-events-stat="discord">
-          <span className="font-display text-xl font-semibold text-[var(--pc-ink)]">
-            {!notify?.webhookSet ? "Off" : !notify.enabled ? "Paused" : notify.status.lastError && (notify.status.lastErrorAt ?? 0) > (notify.status.lastOkAt ?? 0) ? "Failing" : "On"}
+        <div className={flat ? FLAT_TILE : "flex flex-col rounded-xl border border-[var(--pc-line)] p-2"} data-events-stat="notifications">
+          <span className={cn("font-display text-xl font-semibold", failing ? "text-[var(--pc-warn)]" : "text-[var(--pc-ink)]")}>
+            {channels.length === 0 ? "Off" : failing ? "Failing" : channels.every((c) => c.state === "off") ? "Paused" : notify?.quietNow ? "Quiet" : "On"}
           </span>
           <span className="text-meta text-[var(--pc-muted)]">
-            Discord{notify?.webhookSet ? ` · ${notify.status.sent} sent${notify.status.failed ? `, ${notify.status.failed} failed` : ""}` : " · set up in Settings"}
+            notifications · {channels.length === 0 ? "set up in Settings" : failing ? `${failing} of ${channels.length} channels` : `${sent} sent`}
           </span>
         </div>
       </div>

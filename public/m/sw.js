@@ -2,7 +2,7 @@
    Own cache prefix: never deletes or reads the desktop worker's caches, and
    never answers with the desktop shell. */
 const CACHE_PREFIX = "adboard-m-";
-const CACHE_VERSION = "adboard-m-v71";
+const CACHE_VERSION = "adboard-m-v72";
 const SCOPE = "/m/";
 const SCREENS = ["control", "devices", "macros", "more"].concat(
   ["manage", "apps", "files", "automate", "developer", "hosts", "events", "storage", "users", "groups", "settings"].map((id) => "more/" + id),
@@ -44,6 +44,41 @@ self.addEventListener("activate", (event) => {
 function cacheable(response) {
   return response.ok && !response.redirected && response.type === "basic";
 }
+
+/* A message from ADBoard (Settings → Notifications → Browsers and phones). Browsers want every push to show something,
+   also one that cannot be read. */
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = (event.data && event.data.json()) || {};
+  } catch {
+    // Not from ADBoard, or damaged.
+  }
+  const text = (value, fallback) => (typeof value === "string" && value ? value : fallback);
+  const tag = text(message.tag, "adboard");
+  event.waitUntil(
+    self.registration.showNotification(text(message.title, "ADBoard"), {
+      body: text(message.body, "Something happened. Open Events to see it."),
+      icon: "/icons/icon-192.png",
+      // The same problem again replaces its older notification, and still makes itself heard.
+      tag,
+      renotify: true,
+    }),
+  );
+});
+
+/* Tapped: Events, in a phone page that is open, else in a new one. */
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+      const page = clients.find((client) => new URL(client.url).pathname.startsWith(SCOPE));
+      if (!page) return self.clients.openWindow("/m/more/events/");
+      page.postMessage({ type: "adboard-open-events" });
+      return page.focus();
+    }),
+  );
+});
 
 function isNetworkOnly(path) {
   if (path.startsWith("/api/") || path.startsWith("/ws")) return true;

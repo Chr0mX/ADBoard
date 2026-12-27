@@ -36,6 +36,7 @@ Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set;
 | `ADBOARD_MAX_VIRTUAL_DISPLAYS` | `1` | Extra Android displays (virtual displays) allowed per phone, 1 to 4. Can also be set in Settings, which takes priority. See [virtual-display.md](virtual-display.md) |
 | `ADBOARD_OCR_MODELS` | vendored `tools/ocr` / `vendor/ocr` | Folder with `text-detection.onnx` and `text-recognition.onnx` (or the older `.rten` pair) for macro text steps |
 | `NEXT_PUBLIC_AGENT_URL` | unset | UI → **controller** base URL |
+| `HTTPS_PROXY` / `NO_PROXY` | unset | Proxy for outgoing notifications (`http://` proxies), and the hosts to reach without it. See [monitoring.md](monitoring.md#delivery) |
 
 More flags the agent reads (checked against `crates/adboard-agent/src`):
 
@@ -176,8 +177,11 @@ Operations of `/api/device/command`:
 | POST | `/api/controllers/{id}/test` | Global Admin | Try to reach it |
 | GET | `/api/events` · `/api/events/summary` · `/api/events/macros` | Global Admin | Event history (filters, paging), 24-hour counts, results per macro ([monitoring.md](monitoring.md)) |
 | POST | `/api/events/clear` | Global Admin | Delete it, or what is older than `{before}` |
-| GET / PUT | `/api/notifications` | Global Admin | Discord settings and delivery status (the webhook URL is never returned) |
-| POST | `/api/notifications/test` | Global Admin | Send a test message |
+| GET / PUT | `/api/notifications` | Global Admin | Channels, rules, quiet hours, health limits and delivery status (addresses and tokens are never returned) |
+| POST | `/api/notifications/test` | Global Admin | Send a test message on one channel |
+| GET / POST | `/api/notifications/push` | Global Admin | The browsers that get notifications; add this one |
+| DELETE | `/api/notifications/push/{id}` | Global Admin | Remove one |
+| GET / PUT | `/api/rules` | Global Admin | Automatic actions: what to do when something happens to a phone ([monitoring.md](monitoring.md#automatic-actions)) |
 | GET / PUT | `/api/quiet-cycle` | Global Admin | The Quiet Mode Loop: `{intervalSecs, peekSecs}`, the quiet time and the 1 to 5 seconds the screen then comes on |
 | POST | `/api/quiet-cycle/stop` | Global Admin | End it and put the phones back |
 | GET | `/api/ios/devices` | signed in | iPhones and the step each one is at |

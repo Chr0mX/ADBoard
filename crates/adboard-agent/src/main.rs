@@ -21,6 +21,7 @@ mod events;
 mod flow;
 mod logcat;
 mod gesture;
+mod health;
 mod auth_log;
 mod host_files;
 mod ios;
@@ -36,6 +37,9 @@ mod principal;
 mod private_file;
 mod proxy;
 mod quiet_cycle;
+mod remote_events;
+mod auto_rules;
+mod script_runner;
 mod rate_limit;
 mod scrcpy_control;
 mod scrcpy_video;
@@ -95,9 +99,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Before anything reads the store or the account: bring older data over.
     migrate::run_at_startup();
-    // Event history (logs/events.jsonl) and Discord settings (config/monitoring.json).
+    // Event history (logs/events.jsonl) and notification settings (config/monitoring.json).
     let monitoring = notify::init();
     events::init(monitoring.history);
+    auto_rules::init();
 
     let (cli_role, env_role) = parse_role();
     let (role, role_source) = node::resolve(cli_role, env_role, node::saved_at_startup().mode);
@@ -137,6 +142,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     notify::start(host_name.clone());
     events::spawn_watch(state.clone());
     logcat::spawn_crash_watch(state.clone());
+    health::spawn(state.clone());
+    auto_rules::spawn(state.clone());
     // Every data folder exists from the start, even when empty.
     data_dir::ensure_folders(&data_dir::root().path);
     // The virtual display limit chosen in Settings.

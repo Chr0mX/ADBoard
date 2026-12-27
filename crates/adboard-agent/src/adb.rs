@@ -228,6 +228,8 @@ pub fn parse_adb_devices_l(stdout: &str) -> Vec<AdbDeviceLine> {
 pub struct BatterySample {
     pub level: Option<u8>,
     pub temperature_c: Option<f32>,
+    /// The battery is running down (`status` 3 or 4), whether or not a cable is in.
+    pub discharging: Option<bool>,
     /// Filled from the change in `cpu_times` between two polls.
     pub cpu_percent: Option<f32>,
     pub memory_percent: Option<f32>,
@@ -289,6 +291,7 @@ pub fn parse_vitals(text: &str) -> BatterySample {
 pub fn parse_dumpsys_battery(text: &str) -> BatterySample {
     let mut level = None;
     let mut temperature_c = None;
+    let mut discharging = None;
     for line in text.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("level:") {
@@ -297,11 +300,15 @@ pub fn parse_dumpsys_battery(text: &str) -> BatterySample {
             if let Ok(tenths) = rest.trim().parse::<f32>() {
                 temperature_c = Some(tenths / 10.0);
             }
+        } else if let Some(rest) = line.strip_prefix("status:") {
+            // 1 unknown, 2 charging, 3 discharging, 4 not charging, 5 full.
+            discharging = rest.trim().parse::<u8>().ok().filter(|n| (2..=5).contains(n)).map(|n| n == 3 || n == 4);
         }
     }
     BatterySample {
         level,
         temperature_c,
+        discharging,
         ..Default::default()
     }
 }

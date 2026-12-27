@@ -379,6 +379,28 @@ pub struct HostInfo {
     pub local: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen_ms: Option<u64>,
+    /// How the connection to another computer has been doing (absent for this one, and from older controllers).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<HostLink>,
+}
+
+/// An agent's connection as its controller saw it, since the controller started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostLink {
+    /// How often it connected again after the first time.
+    pub reconnects: u32,
+    /// When the present connection began (the last one, for a host that is offline).
+    pub connected_ms: u64,
+    /// When the last connection was lost, if one was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_ms: Option<u64>,
+    /// How often it stopped answering for a while without losing the connection, and when last.
+    pub silences: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silent_ms: Option<u64>,
+    /// It sends its events to this controller.
+    pub events: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -631,6 +653,9 @@ pub struct AgentHello {
     /// Agent HTTP base (`http://host:port`) so the controller can proxy video WS.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_base: Option<String>,
+    /// This agent can send its events; the id of its newest one (absent on older agents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_event: Option<u64>,
 }
 
 /// Agent → controller frames.
@@ -671,6 +696,11 @@ pub enum AgentToController {
         error: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<SessionStatus>,
+    },
+    /// Events of this agent's history, oldest first. Only sent after `SendEvents`.
+    Events {
+        host_id: String,
+        events: Vec<serde_json::Value>,
     },
 }
 
@@ -721,6 +751,10 @@ pub enum ControllerToAgent {
     SessionRestart {
         request_id: String,
         serial: String,
+    },
+    /// Send the events after this id, and each new one from now on. Only sent to an agent that said it can.
+    SendEvents {
+        after: u64,
     },
 }
 
@@ -1099,6 +1133,7 @@ mod tests {
             scrcpy: ScrcpyAvailability::Missing,
             inject: InjectMode::Stub,
             http_base: Some("http://127.0.0.1:3849".into()),
+            latest_event: Some(7),
         });
         let json = serde_json::to_string(&hello).unwrap();
         let back: AgentToController = serde_json::from_str(&json).unwrap();
@@ -1110,6 +1145,22 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn frames_of_older_and_newer_versions_are_told_apart() {
+        // An agent from before events were shared: no field, so it is not asked for any.
+        let old = r#"{"type":"hello","hostId":"a","hostName":"a","os":"linux","adb":"mock","scrcpy":"missing","inject":"stub"}"#;
+        match serde_json::from_str::<AgentToController>(old).unwrap() {
+            AgentToController::Hello(h) => assert_eq!(h.latest_event, None),
+            other => panic!("unexpected: {other:?}"),
+        }
+        // A frame this version does not know is an error to skip, not something else by accident.
+        assert!(serde_json::from_str::<ControllerToAgent>(r#"{"type":"from_the_future","after":1}"#).is_err());
+        assert!(matches!(serde_json::from_str(r#"{"type":"send_events","after":3}"#), Ok(ControllerToAgent::SendEvents { after: 3 })));
+        // A host list from an older controller.
+        let host: HostInfo = serde_json::from_str(r#"{"hostId":"a","name":"a","os":"linux","status":"online","deviceCount":1,"local":false}"#).unwrap();
+        assert_eq!(host.link, None);
     }
 
     #[test]

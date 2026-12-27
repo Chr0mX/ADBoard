@@ -4,27 +4,56 @@ import { sentenceCase } from "@/lib/utils";
 import { useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
 import type { HostInfo } from "@/lib/devices/types";
+import { hostLinkLines } from "@/lib/devices/host-link";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { PanelFrame } from "@/components/adboard/desk/bits";
+
+const LINE_TONE = { ok: "text-[var(--pc-muted)]", warn: "text-[var(--pc-warn)]", muted: "text-[var(--pc-muted)]" } as const;
+
+/** How the connection to an agent is doing: now, and since this controller started. */
+function LinkLines({ host, now }: { host: HostInfo; now: number }) {
+  const lines = hostLinkLines(host, now);
+  if (lines.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-0.5 text-xs" data-host-link={host.status}>
+      {lines.map((line) => (
+        <p key={line.text} className={LINE_TONE[line.tone]}>
+          {line.text}
+        </p>
+      ))}
+    </div>
+  );
+}
 
 /** `desktop`: flat host sections with a device table; without it the cards of the phone layout. */
 export function HostsPanel({ desktop = false }: { desktop?: boolean } = {}) {
   const desk = useDesk();
   const [hosts, setHosts] = useState<HostInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let cancel = false;
-    void devicesClient
-      .listHosts()
-      .then((next) => {
-        if (!cancel) setHosts(next);
-      })
-      .catch((err: unknown) => {
-        if (!cancel) setError(err instanceof Error ? err.message : "Could not list hosts");
-      });
+    const load = () =>
+      devicesClient
+        .listHosts()
+        .then((next) => {
+          if (cancel) return;
+          setHosts(next);
+          setNow(Date.now());
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (!cancel) setError(err instanceof Error ? err.message : "Could not list hosts");
+        });
+    void load();
+    // A computer that stops answering shows up while the page is open.
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, 10_000);
     return () => {
       cancel = true;
+      clearInterval(timer);
     };
   }, []);
 
@@ -49,6 +78,7 @@ export function HostsPanel({ desktop = false }: { desktop?: boolean } = {}) {
                     {online}/{devices.length} online
                   </span>
                 </header>
+                <LinkLines host={host} now={now} />
                 {devices.length === 0 ? (
                   <p className="text-sm text-[var(--pc-muted)]">No devices reported.</p>
                 ) : (
@@ -104,6 +134,7 @@ export function HostsPanel({ desktop = false }: { desktop?: boolean } = {}) {
               <p className="text-xs text-[var(--pc-muted)]">
                 {sentenceCase(host.os)} · {sentenceCase(host.status)} · {host.local ? "this controller" : "remote agent"}
               </p>
+              <LinkLines host={host} now={now} />
               {devices.length === 0 && <p className="text-sm text-[var(--pc-muted)]">No devices reported.</p>}
               {devices.map((device) => (
                 <div key={device.id} className="flex items-center justify-between gap-3 border-b border-[var(--pc-line)] py-2 last:border-b-0">
@@ -130,10 +161,10 @@ export function HostsPanel({ desktop = false }: { desktop?: boolean } = {}) {
 function hostSections(hosts: HostInfo[], devices: import("@/lib/devices/types").Device[]) {
   const used = new Set<string>();
   const sections = hosts.map((host) => {
-    const matched = devices.filter((device) => {
-      const id = device.hostId || device.host;
-      return id === host.hostId || device.host === host.name || device.host === host.hostId;
-    });
+    // The name only counts for a phone without a host id: two computers can have the same name.
+    const matched = devices.filter((device) =>
+      device.hostId ? device.hostId === host.hostId : !used.has(device.id) && (device.host === host.name || device.host === host.hostId),
+    );
     for (const device of matched) used.add(device.id);
     return { host, devices: matched };
   });

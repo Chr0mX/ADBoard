@@ -55,6 +55,18 @@ export interface HostInfo {
   deviceCount: number;
   local: boolean;
   lastSeenMs?: number;
+  /** The connection to an agent, as this controller saw it since it started. */
+  link?: {
+    /** How often it connected again after the first time. */
+    reconnects: number;
+    connectedMs: number;
+    lostMs?: number;
+    /** How often it stopped answering for a while without losing the connection. */
+    silences: number;
+    silentMs?: number;
+    /** It sends its events to this controller. */
+    events: boolean;
+  };
 }
 
 export interface NormalizedPoint {
