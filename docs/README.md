@@ -21,9 +21,11 @@ Every on/off control uses one of four shared looks, defined in `src/app/globals.
 
 | Control | Use for | Class / component |
 |---|---|---|
-| Toggle button | toolbar, floating panel, taskbar and grid bar actions that stay on | `.pc-toggle` + `.pc-toggle-sm` (36px) / `-md` (44px) / `-lg` (48px), `.pc-toggle-icon` for square, `.pc-toggle-warn` for recording; `<Toggle size tone shape>`; `PC_HIT_*` in `src/lib/ui/control-chrome.ts` |
+| Toggle button | toolbar, taskbar and grid bar actions that stay on | `.pc-toggle` + `.pc-toggle-sm` (36px) / `-md` (44px) / `-lg` (48px), `.pc-toggle-icon` for square, `.pc-toggle-warn` for recording; `<Toggle size tone shape>`; `PC_HIT_*` in `src/lib/ui/control-chrome.ts` |
 | Switch | a setting with a text label | `<Switch>` / `<SwitchRow>` (`.pc-switch`, a native checkbox with `role="switch"`) |
 | Checkbox | picking items from a list | `<Checkbox>` / `<CheckRow>` (`.pc-checkbox`); `<CheckboxVisual>` inside a button |
 | Segmented | one of N | `.pc-segmented` track with `.pc-segment` items |
+
+The phone's Tools (bottom panel and side rail) use their own keys, `.pc-key`: no border, accent colour and a dot when on, and in pin mode only a filled pin mark.
 
 "On" looks the same everywhere: accent border, accent-soft background and accent text. Recording uses the warn colours instead. On beats hover. Focus shows a 2px accent outline, disabled controls are at 45% opacity, and pressing a toggle scales it to 97%. Colours and sizes are unlayered CSS, so shadcn utilities can't override them. Display and alignment are in `@layer components`, so layout utilities still apply.

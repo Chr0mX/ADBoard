@@ -85,8 +85,6 @@ The row of switches:
 
 Below the row is **Sync clipboard**: text a phone copies lands on your computer, and Ctrl/Cmd+V pastes your computer's clipboard on the target phones. Under the switches a short note may show the latest result.
 
-**Tools and Stats tab at the edge** chooses how the tab looks when the Tools or Stats panel is hidden at the side of the screen: **Text** (the word only, the default), **Icons**, or **Both**.
-
 ## Control
 
 Three switches and one choice:
@@ -95,7 +93,7 @@ Three switches and one choice:
 |---|---|
 | **Keyboard injection** | Typing on your computer goes to the target phones. On by default. |
 | **Touch diagnostics** | Marks each tap and shows which control received it. Useful for checking taps on an iPhone. Off by default. |
-| **Tools and Stats tab at the edge** | When the floating Tools and Stats panels are hidden, a small tab stays on the screen edge. Choose what it shows: **Text**, **Icons** or **Both**. |
+| **Tools on a phone screen** | **Side rail** (a strip on the right edge) or **Bottom panel** (the default). You can also switch from Tools itself. Remembered for this browser. |
 | **Cursor mode** | Sends clicks and taps as a mouse, so the phone shows a pointer. Off by default. |
 | **Stats on phones** | The stats line under the phone (size, battery, CPU, frame rate and so on) scrolls across on a phone screen. On shows the line (Show); off hides it (Hide). |
 

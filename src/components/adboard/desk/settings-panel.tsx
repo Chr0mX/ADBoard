@@ -3,7 +3,7 @@
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
 import { useTaskbarPins } from "@/hooks/use-taskbar-pins";
 import { useTaskbarHidden } from "@/hooks/use-taskbar-hidden";
-import { useEdgeTabStyle } from "@/hooks/use-edge-tab-style";
+import { useToolsLayout } from "@/hooks/use-tools-layout";
 import {
   MODE_CHOICES,
   parseModeChoice,
@@ -63,12 +63,12 @@ export function StreamBody() {
   );
 }
 
-/** Keyboard, touch diagnostics, edge tab, cursor mode, stats line. */
+/** Keyboard, touch diagnostics, phone Tools layout, cursor mode, stats line. */
 export function ControlBody() {
   const [statsRaw, setStatsRaw] = useStoredString("adboard-mobile-stats-mode");
   const [cursorMode, setCursorMode] = useStoredFlag("adboard-cursor-mode", false);
   const [keyboardOn, setKeyboardOn] = useStoredFlag("adboard-keyboard", true);
-  const [edgeTabStyle, setEdgeTabStyle] = useEdgeTabStyle();
+  const [toolsLayout, setToolsLayout] = useToolsLayout();
   const [touchDiagnostics, setTouchDiagnostics] = useStoredFlag(TOUCH_DIAGNOSTICS_KEY, false);
   return (
     <>
@@ -86,21 +86,21 @@ export function ControlBody() {
         onChange={(event) => setTouchDiagnostics(event.target.checked)}
         data-settings-touch-diagnostics
       />
-      <div className="flex flex-col gap-1.5 py-1" data-settings-edge-tab>
+      <div className="flex flex-col gap-1.5 py-1" data-settings-tools-layout>
         <div>
-          <p className="text-sm text-[var(--pc-ink)]">Tools and Stats tab at the edge</p>
-          <p className="text-xs text-[var(--pc-muted)]">Shown on the screen edge when the panel is hidden</p>
+          <p className="text-sm text-[var(--pc-ink)]">Tools on a phone screen</p>
+          <p className="text-xs text-[var(--pc-muted)]">A rail on the right edge, or a panel along the bottom</p>
         </div>
         <div className="flex gap-2">
-          {(["text", "icons", "both"] as const).map((style) => (
+          {(["rail", "console"] as const).map((layout) => (
             <button
-              key={style}
+              key={layout}
               type="button"
               className="pc-toggle pc-toggle-sm"
-              aria-pressed={edgeTabStyle === style}
-              onClick={() => setEdgeTabStyle(style)}
+              aria-pressed={toolsLayout === layout}
+              onClick={() => setToolsLayout(layout)}
             >
-              {style === "text" ? "Text" : style === "icons" ? "Icons" : "Both"}
+              {layout === "rail" ? "Side rail" : "Bottom panel"}
             </button>
           ))}
         </div>

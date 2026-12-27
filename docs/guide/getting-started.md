@@ -48,7 +48,7 @@ The full details are in [control.md](control.md).
 
 ## On a phone or tablet
 
-Open the same address in the phone's browser (or install ADBoard on the Home Screen). Below about 1024 pixels wide, the layout switches to a phone layout: the tools move into a floating **Tools** panel and a bottom taskbar. See [control.md](control.md).
+Open the same address in the phone's browser (or install ADBoard on the Home Screen). Below about 1024 pixels wide, the layout switches to a phone layout: the tools move into **Tools** (a bottom panel or a side rail) and a bottom taskbar. See [control.md](control.md).
 
 ## Where to go next
 

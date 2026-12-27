@@ -47,6 +47,8 @@ export const BROWSER_KEYS = [
   "adboard-fill-window",
   "adboard-screens-collapsed",
   "adboard-devices-collapsed",
+  // Phone Tools as a rail or a bottom panel: depends on this screen.
+  "adboard-tools-layout",
   "adboard-grid-view",
   "adboard-macro-dock",
   "adboard-files-path",

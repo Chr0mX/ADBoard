@@ -14,7 +14,7 @@ import { AccessBody } from "@/components/adboard/desk/access-settings";
 import { McpBody } from "@/components/adboard/desk/mcp-settings";
 import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-panel";
 import { ControllersBody, NodeModeBody } from "@/components/adboard/desk/node-settings";
-import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
+import { SETTINGS_CATEGORY_KEY, pickCategory, type SettingsCategory } from "@/lib/ui/settings-categories";
 
 /*
  * Desktop Settings: a category list on the left, one category on the right.
@@ -23,7 +23,6 @@ import { pickCategory, type SettingsCategory } from "@/lib/ui/settings-categorie
  * and the frame differ.
  */
 
-const SELECTED_KEY = "adboard-settings-category";
 
 interface Entry {
   id: string;
@@ -37,14 +36,14 @@ interface Entry {
 
 export function SettingsDesktop() {
   const session = useAgentSessionInfo();
-  const [stored, setStored] = useStoredString(SELECTED_KEY);
+  const [stored, setStored] = useStoredString(SETTINGS_CATEGORY_KEY);
   const hasAccount = session.authRequired || session.canSetPassword;
 
   const entries: Entry[] = [
     { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "Quality, audio and screen-off for the target phones. Screen size and Quiet Mode change every online phone.", body: <StreamBody /> },
     { id: "virtual", label: "Virtual displays", group: "Phones", title: "Virtual displays", blurb: "Extra Android screens that run their own apps.", body: <VirtualDisplayCard bare /> },
     { id: "ios", label: "iPhone tools", group: "Phones", title: "iPhone tools", blurb: "What iPhones need on this computer, with a download for the parts ADBoard can fetch.", body: <IosToolsCard bare /> },
-    { id: "control", label: "Control", group: "Controls", title: "Control", blurb: "Keyboard, touch diagnostics, cursor, stats and the edge tab.", body: <ControlBody /> },
+    { id: "control", label: "Control", group: "Controls", title: "Control", blurb: "Keyboard, touch diagnostics, cursor, stats and the phone Tools layout.", body: <ControlBody /> },
     { id: "grid", label: "Grid view", group: "Controls", title: "Grid view", blurb: "How the phone tiles are arranged.", body: <GridBody /> },
     { id: "taskbar", label: "Phone taskbar", group: "Controls", title: "Phone taskbar", blurb: "Which tools sit beside Back, Home and Recent.", action: <TaskbarReset />, body: <TaskbarBody /> },
     { id: "appearance", label: "Appearance", group: "Look", title: "Appearance", blurb: "Dark or light, the colour theme, and the font used for technical values.", body: <AppearanceBody /> },

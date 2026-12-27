@@ -5,9 +5,6 @@
  * button and a <Toggle> look the same wherever they appear.
  */
 
-/** 48×48 icon hit used by the floating Tools panel. */
-export const PC_HIT_LG = "pc-toggle pc-toggle-lg pc-toggle-icon";
-
 /** Labeled desktop Control tool / rail button (44px). */
 export const PC_HIT_LABELED = "pc-toggle pc-toggle-md";
 

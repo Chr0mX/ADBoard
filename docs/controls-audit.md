@@ -9,7 +9,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | Control | Status | Where / how |
 | --- | --- | --- |
 | Back, Home, Recent Apps | Existing | Android keys via `adb shell input keyevent` (`device-nav-bar.tsx`) |
-| Minimize | Existing | Folds the floating Tools panel into a chip. Android has no minimize key. |
+| Minimize | Existing | Folds the phone Tools to the side key. Android has no minimize key. |
 | Volume Down, Volume Up, Power | Existing | Android keys |
 | Pinned tools | Existing + 4 added | Rotate, Fullscreen, Pop out and Quiet mode can now be pinned. The limit is 19, so every tool fits. The bar stays centred and scrolls when full. |
 
@@ -34,7 +34,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | Control | Status | Where / how |
 | --- | --- | --- |
 | Keyboard, Mouse / Cursor, Touch | Existing | Tools, toolbar, taskbar pins |
-| Screen Rotation | **Added** | scrcpy `ROTATE_DEVICE` control message, op `rotate`. In More tools, the floating Tools "Screen" menu, and as a pin. Needs the live screen to be running. (**device**) |
+| Screen Rotation | **Added** | scrcpy `ROTATE_DEVICE` control message, op `rotate`. In More tools, the phone Tools, and as a pin. Needs the live screen to be running. (**device**) |
 | Fullscreen | **Added** | Browser fullscreen; Esc leaves. Separate from Fill window, which is unchanged. Hidden where the browser has no element fullscreen (iPhone Safari). |
 | Stay Awake | **Added** | `svc power stayon true/false`. The state is read back from `stay_on_while_plugged_in`. It does not change Screen off. (**device**) |
 | Screen Off | Existing | scrcpy `SET_DISPLAY_POWER`. Different from Power off (`reboot -p`). |
@@ -77,7 +77,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 
 Tools, taskbar customization, Stats, the Macro panel, Settings, Pin / Unpin, Collapse / Expand, Device Grid, Device Information, Device actions (⋮: Reconnect video, Restart ADB link, Power off; formerly "Quick actions"), and the Fill / Minimize layout controls already existed and are unchanged.
 
-The new Rotate, Fullscreen and Pop out tools sit in a folding "Screen" menu in floating Tools, so the panel stays the same height until it is opened. Stay awake sits next to Screen off.
+In the phone Tools, Rotate, Fullscreen and Pop out sit with the other view tools, and Stay awake with the stream switches.
 
 ## Not verifiable here
 

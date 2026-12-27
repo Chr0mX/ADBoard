@@ -1,6 +1,6 @@
 # Control
 
-**Control** is the first tab in ADBoard and the one you will use most. It shows a live picture of an Android phone and lets you tap, swipe and type on it from your computer or from another phone. You can drive one phone, a few ticked phones, or every online phone at once. Around the picture you get buttons for Back, Home and Recent, volume and power, screenshots, stream quality, your saved apps, and a Grid view that shows all your phones as tiles. On a phone-sized screen the same tools move into a floating **Tools** panel and a bottom taskbar.
+**Control** is the first tab in ADBoard and the one you will use most. It shows a live picture of an Android phone and lets you tap, swipe and type on it from your computer or from another phone. You can drive one phone, a few ticked phones, or every online phone at once. Around the picture you get buttons for Back, Home and Recent, volume and power, screenshots, stream quality, your saved apps, and a Grid view that shows all your phones as tiles. On a phone-sized screen the same tools move into **Tools** (a bottom panel or a side rail) and a bottom taskbar.
 
 
 ## Contents
@@ -294,7 +294,7 @@ While the Devices column is folded you cannot reach the Selected / Multi / All s
 
 **Macro** opens a panel for the phone you are controlling, next to the picture on a desktop window and as a full-screen sheet with a **Close** button on a phone-sized screen. It shows that phone's own macro, a live view, and **Start**, **Pause** and **Stop** for it. Other phones and the Macros page are not affected. Editing macros is done in the Macros tab. See [macros.md](macros.md) for everything about macros.
 
-The Macro button is available in the tool row, the Grid view bar and the phone-sized Tools panel.
+The Macro button is available in the tool row, the Grid view bar and the phone-sized Tools.
 
 ## Keyboard shortcuts
 
@@ -315,11 +315,11 @@ Back, Home and Recent do nothing when the phone is offline. The fold shortcuts w
 
 ## The phone-sized layout
 
-When the window is under 1024 pixels wide, as on a phone, the picture fills the screen and the tab bar is hidden. A floating **Tools** panel and a bottom taskbar replace the buttons around the picture. There is no row of app shortcut buttons in this layout.
+When the window is under 1024 pixels wide, as on a phone, the picture fills the screen and the tab bar is hidden. **Tools** and a bottom taskbar replace the buttons around the picture. There is no row of app shortcut buttons in this layout.
 
-![The phone-sized layout with the Tools panel open over the picture, the bottom taskbar and the stats line.](images/control-phone.jpg)
+![The phone-sized layout with Tools open as a panel along the bottom: quality, stream switches and named tool keys.](images/control-phone.jpg)
 
-*The phone-sized layout with the Tools panel open.*
+*Tools as a bottom panel.*
 
 ### Bottom taskbar
 
@@ -328,51 +328,58 @@ Always shown at the bottom:
 | Button | What it does |
 |---|---|
 | **Back**, **Home**, **Recent** | Android's buttons. |
-| **Minimize** (arrows pointing in) | Folds the Tools panel to a small chip. |
+| **Minimize** (arrows pointing in) | Folds Tools to the side key. |
 | **Volume down** (minus), **Volume up** (plus) | Volume. |
 | **Power** | The phone's power button. |
 
 After a thin divider come any tools you have pinned (below). The bar scrolls sideways if you pin many. Back, Home, Recent and Minimize are always shown. Volume down, Volume up and Power can be hidden in **Settings → Phone taskbar**, under **Show on the bar**. The phone's own buttons (Back, Home, Recent) can't be moved or removed.
 
-### Tools panel
+### Tools
 
-The panel floats over the picture. Drag its grip bar to move it. The arrow button folds it to a small tab at the edge of the screen (tap the tab to open it again). The tab shows the word **Tools**, an icon, or both, as chosen under Settings → Control, and the pin button keeps it from being dragged. Drag the chip to a screen edge to tuck it away; tap or swipe the edge tab to bring it back. On a very short screen it starts folded.
+Folded, Tools is a small key marked **Tools** on the right edge of the screen. Tap it, or pull it toward the middle, to open it. There are two layouts:
 
-![The Tools panel folded to a chip, with the Stats button pinned to the taskbar.](images/control-phone-tools.jpg)
+- **Bottom panel** (the default): everything at once, along the bottom of the screen. While it is open it covers the taskbar and the lower part of the picture. It starts folded. Press **Hide**, or tap or drag down the handle at the top, to fold it.
+- **Side rail**: a narrow strip on the right edge with **Stream**, **View**, **Capture** and **Device**. Press one to open its list; press anywhere else to close the list. The arrow at the bottom folds the rail. On a tall screen it starts open.
 
-*Tools folded to a chip. The taskbar shows one pinned tool, Stats.*
+![Tools as a side rail on the right edge, with the View list open beside it.](images/control-phone-tools.jpg)
 
-At the top of the panel:
+*Tools as a side rail, with the View list open.*
+
+To switch, press **Side rail** in the bottom panel or **Bottom** on the rail, or choose under **Settings → Control**. The choice is remembered for this browser.
+
+Stream settings are at the top of the bottom panel, or under **Stream** on the rail:
 
 | Control | What it does |
 |---|---|
-| **Quality** | Same as on desktop: Low, Balanced, High, Original or Custom. For Custom the panel shows the current values; edit them in Settings. |
-| Speaker icon (Audio forwarding) | Sound from the phone on or off. |
-| Monitor-off icon (Screen off) | Turns the phone's screen off while you keep control. |
-| Coffee cup (Stay awake) | Keeps the phone awake. |
-| Moon (Quiet mode) | Every online phone: screen off and muted. |
+| **Quality** | Same as on desktop: Low, Balanced, High, Original or Custom. For Custom the current values are shown; **Edit** opens Settings. |
+| **Audio** | Sound from the phone on or off. |
+| **Screen off** | Turns the phone's screen off while you keep control. |
+| **Stay awake** | Keeps the phone awake. |
 
-Then a grid of tool buttons (icons only):
+The tools are keys in the bottom panel and lists on the rail. A tool that is on has the accent colour and a dot.
 
-| Button | What it does |
-|---|---|
-| Keyboard | Typing goes to the phone (on or off). |
-| Touch | Touch on or off. |
-| Record, Replay | Record touches and play them back. |
-| Refresh | Restarts the video. |
-| **APK** | Install an APK file. |
-| Grid | Grid view on or off. |
-| Stats (bars icon) | Shows or hides the stats line. |
-| Devices (phone icon) | Opens the full-screen Devices list with cards, mode switch, Select all, Clear, Reconnect and groups. Choosing a phone closes it again; **Close** leaves it. |
-| Cursor | Cursor mode. |
-| Restart device | Reboots the target phones, after confirmation. |
-| Device information | Opens the info page for the phone. |
-| Device actions (three dots) | Menu with **Reconnect video**, **Restart ADB link** and **Power off**. |
-| Screen tools | Opens a small group with **Rotate**, **Fullscreen** and **Pop out**. |
-| **Macro** | Opens the Macro sheet. On a phone it is an icon only; a computer also shows the word. |
-| **Manage** | Opens the Manage tab. In the Tools panel the same button lists the other tabs (Manage, Apps, Files, Macros, Shell Automation, Developer, Hosts, Settings) so you can switch. |
+| Tool | Rail list | What it does |
+|---|---|---|
+| **Keys** | View | Typing goes to the phone (on or off). |
+| **Touch** | View | Touch on or off. |
+| **Rotate** | View | Rotates the phone. |
+| **Full** | View | Fullscreen. |
+| **Pop out** | View | Keeps the picture on top of other windows. |
+| **Grid** | View | Grid view on or off. |
+| **Refresh** | View | Restarts the video. |
+| **Quiet** | View (a switch beside the keys in the bottom panel) | Every online phone: screen off and muted. |
+| **Macros** | View | Opens the Macro sheet. |
+| **Manage** | View | Lists the other tabs (Manage, Apps, Files, Macros, Shell Automation, Developer, Hosts, Settings and the rest) so you can switch. |
+| **Record**, **Replay** | Capture | Record touches and play them back. |
+| **Install** (APK) | Capture | Install an APK file. |
+| **Stats** | Device | Shows or hides the stats line. |
+| **Devices** | Device | Opens the full-screen Devices list with cards, mode switch, Select all, Clear, Reconnect and groups. Choosing a phone closes it again; **Close** leaves it. |
+| **Cursor** | Device | Cursor mode. |
+| **Restart** | Device | Reboots the target phones, after confirmation. |
+| **Info** | Device | Opens the info page for the phone. |
+| **Actions** | Device | Menu with **Reconnect video**, **Restart ADB link** and **Power off**. |
 
-If the Pop out or Fullscreen features are not supported by your browser, those buttons do not appear.
+If the Pop out or Fullscreen features are not supported by your browser, those tools do not appear.
 
 ### Customising the taskbar
 
@@ -380,11 +387,11 @@ You can change which tools are on the taskbar, and their order, in two places. B
 
 On a touch screen, press and hold any taskbar button for half a second to open **Settings → Phone taskbar** directly. A quick tap shows the button's name above the bar.
 
-**From the Tools panel**
+**From Tools**
 
-1. Open **Tools** and press **Taskbar** at the bottom of the panel (it shows how many are pinned, for example "Taskbar (3)"). This is edit mode.
-2. Tap a tool icon to add it to the taskbar or remove it. A small pin badge shows on the pinned ones. While you are in edit mode, tapping an icon pins it instead of using it.
-3. Press **Taskbar** again to leave edit mode. **Reset** (shown while editing) removes all pins.
+1. Open **Tools**. In the bottom panel press the pin key (it shows how many are pinned, for example "3 pinned"); on the rail press **Pin**. This is pin mode.
+2. Tap a tool to add it to the taskbar or remove it. A filled pin marks the pinned ones. In pin mode on and off are not shown, and tapping a tool pins it instead of using it.
+3. Press **Done** to leave pin mode. **Reset** (shown while pinning) removes all pins.
 
 **From Settings**
 
@@ -393,7 +400,7 @@ On a touch screen, press and hold any taskbar button for half a second to open *
 
 Each tool can be pinned once. When you reach the limit of 19 tools, the other switches are greyed out until you turn one off. Pins and the Show on the bar choices are saved on the ADBoard computer, so every browser that opens this ADBoard shows the same taskbar, and it is kept after you restart ADBoard or refresh the page.
 
-These tools can be pinned: Keyboard, Touch, Record, Replay, Refresh, APK, Grid, Stats, Devices, Manage, Cursor, Restart device, Device info, Device actions, Rotate, Fullscreen, Pop out, Quiet mode and **Macros** (opens the Macro dock). Fullscreen and Pop out only appear in browsers that support them. Stream quality and the other settings stay in the Tools panel. A dot on the Macros button means a macro is running.
+These tools can be pinned: Keyboard, Touch, Record, Replay, Refresh, APK, Grid, Stats, Devices, Manage, Cursor, Restart device, Device info, Device actions, Rotate, Fullscreen, Pop out, Quiet mode and **Macros** (opens the Macro dock). Fullscreen and Pop out only appear in browsers that support them. Stream quality and the other settings stay in Tools. A dot on the Macros button means a macro is running.
 
 ### Stats on a phone
 

@@ -4,7 +4,6 @@ import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { ControlPanelFloat } from "@/components/adboard/floating/control-panel-float";
 import type { MobileStatsMode } from "@/lib/ui/mobile-stats-mode";
-import { repairEdgeDockedFloatPrefs } from "@/lib/ui/floating-prefs-repair";
 import type { DeskSection } from "@/components/adboard/desk/desk-context";
 import type { Device, SessionStatus } from "@/lib/devices/types";
 
@@ -49,7 +48,6 @@ export interface FloatingLayerProps {
 export function FloatingLayer(props: FloatingLayerProps) {
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
-    repairEdgeDockedFloatPrefs();
     setMounted(true);
   }, []);
   if (!mounted) return null;

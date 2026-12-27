@@ -83,14 +83,14 @@ stay where they were; nothing is copied.
   by name, so renaming breaks nothing.
 - **Preferences** (keyboard, stream quality, taskbar pins, grid…) are saved in
   `config\user_config.json` and shared by every browser. **Layout** (section,
-  last phone, folded panels, grid view, Files paths) and **editor state** (open
+  last phone, folded panels, grid view, Files paths, the phone Tools layout) and **editor state** (open
   script, preview phone, selected step) are saved per browser in
   `browser_state.json` / `builder_state.json`. A browser opened for the first
   time starts from the most recent layout. Browsers keep a working copy in
   their own storage, so ADBoard still works for a moment if the agent restarts.
 - **Not saved:** passwords, session cookies and API tokens never go into these
   files. The sign-in account is stored only as a salted hash in `config\auth.json`; passkeys and the saved proxy settings are next to it.
-- **Temporary:** `temp`, live runs, and floating panel positions (per tab).
+- **Temporary:** `temp`, live runs, and whether the phone Tools are folded (per tab).
 
 Every write goes to a temporary file first and then replaces the old one, so a
 crash can't leave half a file.

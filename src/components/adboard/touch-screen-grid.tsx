@@ -25,7 +25,7 @@ import {
 } from "@/lib/ui/grid-layout";
 import { cn } from "@/lib/utils";
 import { CheckboxVisual } from "@/components/ui/checkbox";
-import { FLOAT_RECLAMP_EVENT } from "@/components/adboard/floating/floating-panel";
+import { FLOAT_RECLAMP_EVENT } from "@/lib/ui/tools-layout";
 import { OPEN_ARRANGEMENT_EVENT, takeArrangementRequest } from "@/components/adboard/device-actions";
 
 interface TouchScreenGridProps {
