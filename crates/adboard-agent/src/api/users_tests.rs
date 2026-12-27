@@ -1274,3 +1274,53 @@ async fn revoking_access_ends_the_audio_and_log_streams_too() {
         assert!(ended.is_ok(), "the {name} socket was still open three seconds after access was revoked");
     }
 }
+
+#[tokio::test]
+async fn access_to_a_virtual_display_is_not_access_to_the_phone_behind_it() {
+    let w = world();
+    let (display, _) = w.state.create_virtual_display("s24", Default::default()).await.expect("a display on the mock phone");
+    let id = display.id.clone();
+    assert_eq!(id, "s24#vd1");
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    w.auth.access.set_grant(&alice_id, Target::Phone(id.clone()), Some(Level::Admin)).unwrap();
+    assert_eq!(phone_ids(&json(w.send("GET", "/api/devices", &alice, &[], None).await).await), [id.as_str()], "only the display");
+
+    // Her display: opening apps, typing and touching it.
+    let command = |op: &str, arg: &str| serde_json::json!({ "targetIds": [id], "op": op, "arg": arg });
+    for (op, arg) in [("launch", "com.app"), ("text", "hi"), ("tap", "0.5,0.5"), ("intent", "start")] {
+        let r = w.send("POST", "/api/device/command", &alice, &[], Some(command(op, arg))).await;
+        assert!(allowed(r.status()), "{op}: {}", r.status());
+    }
+    let run = |restart: bool| serde_json::json!({ "tab": { "steps": [{ "kind": "app", "app": { "packageName": "com.app", "restart": restart } }] }, "deviceIds": [id] });
+    assert!(allowed(w.send("POST", "/api/macro/runs", &alice, &[], Some(run(false))).await.status()));
+
+    // Everything the phone itself would do for it, a shell line that starts on the display included.
+    for (op, arg) in [
+        ("reboot", ""), ("files", "/sdcard"), ("packages", "all"), ("info", ""), ("forceStop", "com.app"), ("mute", "on"), ("clearData", "com.app"),
+        ("shell", "ls"), ("shell", "input tap 1 1; pm clear com.app"), ("anythingNew", ""),
+    ] {
+        let r = w.send("POST", "/api/device/command", &alice, &[], Some(command(op, arg))).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "{op} {arg}");
+        let body = json(r).await;
+        assert!(body["error"].as_str().unwrap().contains("whole phone"), "{op}: {body}");
+        assert_eq!(body["have"], "none", "{op}");
+    }
+    assert_eq!(w.send("POST", "/api/macro/runs", &alice, &[], Some(run(true))).await.status(), StatusCode::FORBIDDEN, "restarting an app closes it on the phone too");
+    for path in ["/api/device/pull?deviceId=s24%23vd1&path=/sdcard/a", "/ws/devices/s24%23vd1/logcat", "/api/apps/meta?serial=s24%23vd1&package=a.b"] {
+        assert_eq!(w.send("GET", path, &alice, &[], None).await.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    for path in ["/api/input/install", "/api/device/push"] {
+        let r = w.send("POST", path, &alice, &[("x-adboard-targets", id.as_str()), ("x-adboard-filename", "a.apk")], None).await;
+        assert_eq!(r.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+    assert_eq!(w.send("GET", "/api/devices/s24%23vd1/info", &alice, &[], None).await.status(), StatusCode::NOT_FOUND, "the phone's own details");
+
+    // With the phone as well, the phone's level decides.
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
+    assert!(allowed(w.send("POST", "/api/device/command", &alice, &[], Some(command("forceStop", "com.app"))).await.status()));
+    assert_eq!(w.send("POST", "/api/device/command", &alice, &[], Some(command("reboot", ""))).await.status(), StatusCode::FORBIDDEN);
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    assert!(allowed(w.send("POST", "/api/device/command", &alice, &[], Some(command("reboot", ""))).await.status()));
+    assert_eq!(json(w.send("GET", "/api/devices/s24%23vd1/info", &alice, &[], None).await).await["deviceId"], "s24#vd1");
+    assert!(w.state.info_store().list().iter().all(|s| s.device_id != "s24#vd1"), "nothing is saved for a display that will be gone");
+}

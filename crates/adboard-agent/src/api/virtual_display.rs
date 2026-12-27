@@ -1,4 +1,5 @@
-//! Virtual display endpoints: create, list, close, launch an app, and the per-phone limit.
+//! Virtual display endpoints: create, list, close, launch an app, and the per-phone limit. A phone on another agent is
+//! handled by that agent (`device_manager/virtual_displays.rs`); the limit is always this computer's own.
 
 use super::*;
 
@@ -31,7 +32,7 @@ pub(super) struct VirtualDisplayLimitBody {
 }
 
 async fn virtual_display_overview_json(state: &AppState) -> serde_json::Value {
-    let displays: Vec<serde_json::Value> = state
+    let mut displays: Vec<serde_json::Value> = state
         .all_virtual_displays()
         .await
         .into_iter()
@@ -49,16 +50,28 @@ async fn virtual_display_overview_json(state: &AppState) -> serde_json::Value {
             })
         })
         .collect();
+    let mut hosts: Vec<serde_json::Value> = Vec::new();
+    for remote in state.remote_virtual_displays().await {
+        displays.extend(remote.displays.into_iter().map(|mut display| {
+            if let Some(map) = display.as_object_mut() {
+                map.insert("hostName".into(), serde_json::json!(remote.host_name));
+            }
+            display
+        }));
+        hosts.push(serde_json::json!({ "id": remote.host_id, "name": remote.host_name, "limit": remote.limit, "error": remote.error }));
+    }
     serde_json::json!({
         "limit": crate::virtual_display::max_per_phone(),
         "saved": crate::virtual_display::limit_override(),
         "envLimit": crate::virtual_display::env_limit(),
         "ceiling": crate::virtual_display::CEILING_PER_PHONE,
         "displays": displays,
+        // Other computers with phones: their own limit, or why they could not be asked.
+        "hosts": hosts,
     })
 }
 
-/// GET /api/virtual-display — the limit and every virtual display on this computer.
+/// GET /api/virtual-display — this computer's limit, and every virtual display here and on the agents it controls.
 pub(super) async fn virtual_display_overview(State(state): State<AppState>) -> Json<serde_json::Value> {
     Json(virtual_display_overview_json(&state).await)
 }
@@ -89,6 +102,9 @@ pub(super) async fn list_virtual_displays(
     State(state): State<AppState>,
     Path(serial): Path<String>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    if let Some(remote) = state.remote_phone_displays(&serial).await {
+        return remote.map(Json).map_err(|e| (StatusCode::BAD_GATEWAY, e));
+    }
     let displays = state
         .virtual_displays(&serial)
         .await

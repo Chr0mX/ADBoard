@@ -18,6 +18,7 @@ use crate::mesh::MeshRegistry;
 use crate::mock::{self, MockProfile};
 use crate::session::{scrcpy_binary, ScrcpyPrefs, SessionManager};
 use crate::video::VideoHub;
+use crate::virtual_display::{self, Route};
 use adboard_protocol::{
     map_to_devices, AdbAvailability, ClipboardPullRequest, ClipboardResponse, ClipboardSetRequest,
     ControlMode, Device, DeviceCommandRequest, GestureRequest, GestureResult, GestureStroke, DeviceCommandResponse, DeviceOpResult, DeviceStatus,
@@ -747,6 +748,14 @@ fn temp_same(left: Option<f32>, right: Option<f32>) -> bool {
     }
 }
 
+/// For work a phone does once however many of its screens were chosen: the devices that do it, and for every one of
+/// `devices` which of those stands for it.
+fn once_per_phone(devices: &[Device]) -> (Vec<Device>, Vec<usize>) {
+    let serials: Vec<&str> = devices.iter().map(|d| d.serial.as_str()).collect();
+    let (run, stands_for) = virtual_display::once_per_phone(&serials);
+    (run.into_iter().map(|i| devices[i].clone()).collect(), stands_for)
+}
+
 /// A phone's operation succeeded and has nothing to report.
 fn op_done(device: &Device) -> DeviceOpResult {
     DeviceOpResult {
@@ -821,9 +830,21 @@ pub(crate) async fn http_post_bytes(
     http_post_limited(url, headers, body, Duration::from_secs(5), send_wait, reply_wait).await
 }
 
-/// POST over plain HTTP with a limit on connecting, sending and waiting for
-/// the reply, so an agent that is gone or stuck cannot hold a request.
 async fn http_post_limited(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    connect_wait: Duration,
+    send_wait: Duration,
+    reply_wait: Duration,
+) -> Result<(u16, String), String> {
+    http_limited("POST", url, headers, body, connect_wait, send_wait, reply_wait).await
+}
+
+/// A request over plain HTTP with a limit on connecting, sending and waiting for the reply, so an agent that is gone or
+/// stuck cannot hold a request.
+async fn http_limited(
+    method: &str,
     url: &str,
     headers: &[(&str, &str)],
     body: &[u8],
@@ -833,21 +854,21 @@ async fn http_post_limited(
 ) -> Result<(u16, String), String> {
     let rest = url
         .strip_prefix("http://")
-        .ok_or_else(|| format!("install proxy only supports http:// bases, got {url}"))?;
+        .ok_or_else(|| format!("agents are reached over http:// only, and this one gave the address {url}"))?;
     let (hostport, path) = match rest.split_once('/') {
         Some((host, path)) => (host, format!("/{path}")),
         None => (rest, "/".to_string()),
     };
     if hostport.is_empty() {
-        return Err("install proxy URL is missing a host".into());
+        return Err(format!("the agent's address has no host: {url}"));
     }
     let mut header = format!(
-        "POST {path} HTTP/1.1\r\nHost: {hostport}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: {hostport}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
     );
     for (name, value) in headers {
         if value.contains('\r') || value.contains('\n') {
-            return Err("invalid install proxy header".into());
+            return Err(format!("the header {name} cannot be sent"));
         }
         header.push_str(name);
         header.push_str(": ");
@@ -859,7 +880,7 @@ async fn http_post_limited(
     let mut stream = tokio::time::timeout(connect_wait, TcpStream::connect(hostport))
         .await
         .map_err(|_| format!("agent at {hostport} did not answer within {} s", connect_wait.as_secs().max(1)))?
-        .map_err(|e| format!("install proxy connect failed: {e}"))?;
+        .map_err(|e| format!("agent at {hostport}: connect failed: {e}"))?;
     let send = async {
         stream.write_all(header.as_bytes()).await?;
         stream.write_all(body).await
@@ -867,20 +888,20 @@ async fn http_post_limited(
     tokio::time::timeout(send_wait, send)
         .await
         .map_err(|_| format!("sending to {hostport} timed out"))?
-        .map_err(|e| format!("install proxy write failed: {e}"))?;
+        .map_err(|e| format!("agent at {hostport}: sending failed: {e}"))?;
     let mut buf = Vec::new();
     let mut limited = (&mut stream).take(MAX_PROXY_REPLY as u64 + 1);
     tokio::time::timeout(reply_wait, limited.read_to_end(&mut buf))
         .await
         .map_err(|_| format!("agent at {hostport} sent no reply within {} s", reply_wait.as_secs().max(1)))?
-        .map_err(|e| format!("install proxy read failed: {e}"))?;
+        .map_err(|e| format!("agent at {hostport}: reading its reply failed: {e}"))?;
     if buf.len() > MAX_PROXY_REPLY {
         return Err(format!("agent at {hostport} sent a reply larger than {} MiB", MAX_PROXY_REPLY / (1024 * 1024)));
     }
     let text = String::from_utf8_lossy(&buf);
     let (head, resp_body) = text
         .split_once("\r\n\r\n")
-        .ok_or_else(|| "install proxy returned a short HTTP response".to_string())?;
+        .ok_or_else(|| format!("agent at {hostport} sent an incomplete reply"))?;
     let status_line = head.lines().next().unwrap_or("");
     let code = status_line
         .split_whitespace()

@@ -260,6 +260,28 @@ impl Ctx {
     pub async fn phone(&self, state: &AppState, key: &str, need: Level, action: &str) -> Result<(), Response> {
         self.phones(state, std::slice::from_ref(&key.to_string()), need, action).await
     }
+
+    /// [`Ctx::phones`], for something that reaches the whole phone (its files, apps, settings or power) even when a
+    /// virtual display was named. Access to the display alone is not access to the phone behind it.
+    pub async fn whole_phones(&self, state: &AppState, keys: &[String], need: Level, action: &str) -> Result<(), Response> {
+        self.phones(state, keys, need, action).await?;
+        if self.is_admin() {
+            return Ok(());
+        }
+        let snap = self.snapshot();
+        for (phone, _) in keys.iter().filter_map(|key| crate::virtual_display::parse_display_key(key)) {
+            let id = state.phone_id(phone).await.unwrap_or_default();
+            let have = snap.level(&self.principal, &id);
+            if have < need {
+                self.log_denied(&id, action, &format!("has {} on the phone behind the display, needs {}", have.label(), need.label()));
+                return Err(forbidden_json(
+                    &format!("This acts on the whole phone, not only on its virtual display, and needs {} on the phone.", need.label()),
+                    serde_json::json!({ "have": level_word(have), "need": level_word(need) }),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The phone a capture file belongs to: `Screenshots/<serial>/<file>` or `Recordings/<serial>/<file>`, exactly, with no
@@ -311,12 +333,21 @@ pub(super) async fn authorize(State(state): State<AppState>, request: Request, n
             ctx.log_denied("", &action, "server token only");
             Err(forbidden_json("This is for ADBoard's own agents.", serde_json::Value::Null))
         }
+        // The Full Admin routes (the phone's log, adding a display) and the ones that read a phone's files and apps are
+        // about the whole phone; the others are about one screen.
         Class::PhonePath(index, need) => match path.split('/').nth(index) {
-            Some(key) if !key.is_empty() => ctx.phone(&state, &percent_decode(key), need, &action).await,
+            Some(key) if !key.is_empty() => {
+                let key = percent_decode(key);
+                if need == Level::Admin {
+                    ctx.whole_phones(&state, &[key], need, &action).await
+                } else {
+                    ctx.phone(&state, &key, need, &action).await
+                }
+            }
             _ => Err(ctx.hidden("", &action)),
         },
         Class::PhoneQuery(name, need) => match query_param(request.uri(), name) {
-            Some(key) if !key.is_empty() => ctx.phone(&state, &key, need, &action).await,
+            Some(key) if !key.is_empty() => ctx.whole_phones(&state, &[key], need, &action).await,
             _ => Err(ctx.hidden("", &action)),
         },
         Class::CaptureFile => match capture_serial(&query_param(request.uri(), "path").unwrap_or_default()) {
@@ -364,6 +395,15 @@ fn body_rule(path: &str) -> BodyRule {
 /// Largest JSON body read to find the phones in it (a long macro is a few hundred KiB).
 const MAX_GUARDED_BODY: usize = 8 * 1024 * 1024;
 
+/// Does a macro force-stop an app before opening it (`restart` in an app step)? That closes it on every screen of the phone.
+pub(crate) fn stops_an_app(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(map) => map.iter().any(|(key, inner)| (key == "restart" && *inner == true) || stops_an_app(inner)),
+        serde_json::Value::Array(items) => items.iter().any(stops_an_app),
+        _ => false,
+    }
+}
+
 fn string_list(value: Option<&serde_json::Value>) -> Option<Vec<String>> {
     value?.as_array()?.iter().map(|v| v.as_str().map(str::to_string)).collect()
 }
@@ -385,7 +425,8 @@ async fn body_guarded(state: &AppState, ctx: Ctx, path: &str, action: &str, requ
             if ids.is_empty() {
                 return need_target();
             }
-            if let Err(denied) = ctx.phones(state, &ids, need, action).await {
+            // Installing an app and sending a file.
+            if let Err(denied) = ctx.whole_phones(state, &ids, need, action).await {
                 return denied;
             }
             next.run(request).await
@@ -398,6 +439,13 @@ async fn body_guarded(state: &AppState, ctx: Ctx, path: &str, action: &str, requ
             let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
                 return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "The request is not valid JSON." }))).into_response();
             };
+            // What the phone does for its virtual display (restart, files, apps, any shell line) needs access to the phone.
+            let text = |name: &str| json.get(name).and_then(|v| v.as_str());
+            let whole_phone = match rule {
+                BodyRule::Command => crate::virtual_display::needs_the_phone(text("op").unwrap_or("").trim(), text("arg")),
+                BodyRule::MacroRun => stops_an_app(&json),
+                _ => false,
+            };
             let (ids, need) = match rule {
                 BodyRule::Targets(need) => (string_list(json.get("targetIds")), need),
                 BodyRule::Command => (string_list(json.get("targetIds")), op_level(json.get("op").and_then(|v| v.as_str()).unwrap_or(""))),
@@ -408,7 +456,12 @@ async fn body_guarded(state: &AppState, ctx: Ctx, path: &str, action: &str, requ
             let Some(ids) = ids.filter(|ids| !ids.is_empty()) else {
                 return need_target();
             };
-            if let Err(denied) = ctx.phones(state, &ids, need, action).await {
+            let verdict = if whole_phone {
+                ctx.whole_phones(state, &ids, need, action).await
+            } else {
+                ctx.phones(state, &ids, need, action).await
+            };
+            if let Err(denied) = verdict {
                 return denied;
             }
             next.run(Request::from_parts(parts, axum::body::Body::from(bytes))).await

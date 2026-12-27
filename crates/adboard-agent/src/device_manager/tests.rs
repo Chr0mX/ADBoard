@@ -1239,3 +1239,145 @@ async fn android_only_commands_are_refused_for_an_iphone() {
         .unwrap();
     assert!(info.results[0].output.as_deref().unwrap_or("").contains("ios: 17.5"), "{:?}", info.results[0]);
 }
+
+/* ---- virtual displays: adb only ever gets the phone's own serial ---- */
+
+/// One phone `PHONE` with virtual display 1 (Android display 7 when `id` is given), and an adb that writes down its calls.
+#[cfg(unix)]
+async fn phone_with_a_display(id: Option<u32>) -> (AppState, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("adboard-vd-adb-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (adb, log) = (dir.join("adb"), dir.join("calls.txt"));
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> {log}\ncase \"$*\" in\n*resolve-activity*com.app*) echo priority=0; echo com.app/.Main;;\n*com.broken*) echo 'Error: Activity class does not exist.';;\nesac\nexit 0\n",
+        log = log.display()
+    );
+    std::fs::write(&adb, script).unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (state, _) = state_with_fake_phones(adb, &["PHONE"]).await;
+    state.inner.sessions.add_virtual_display_for_tests("PHONE", 1, id).await;
+    (state, log)
+}
+
+#[cfg(unix)]
+async fn ask(state: &AppState, ids: &[&str], op: &str, arg: Option<&str>, arg2: Option<&str>) -> Vec<DeviceOpResult> {
+    state
+        .handle_command(DeviceCommandRequest {
+            target_ids: ids.iter().map(|id| id.to_string()).collect(),
+            op: op.into(),
+            arg: arg.map(str::to_string),
+            arg2: arg2.map(str::to_string),
+        })
+        .await
+        .expect("the request itself is fine")
+        .results
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_a_phone_does_for_its_display_reaches_the_phone() {
+    let (state, log) = phone_with_a_display(Some(7)).await;
+    for (op, arg, want) in [
+        ("reboot", None, "-s PHONE reboot"),
+        ("restartAdb", None, "-s PHONE reconnect"),
+        ("forceStop", Some("com.app"), "-s PHONE shell am force-stop com.app"),
+        ("clearData", Some("com.app"), "-s PHONE shell pm clear com.app"),
+        ("uninstall", Some("com.app"), "-s PHONE shell pm uninstall --user 0 com.app"),
+        ("shell", Some("settings get system volume"), "-s PHONE shell settings get system volume"),
+        ("mkdir", Some("/sdcard/x"), "-s PHONE shell mkdir -p '/sdcard/x'"),
+    ] {
+        let _ = std::fs::remove_file(&log);
+        let results = ask(&state, &["fake-0#vd1"], op, arg, None).await;
+        assert!(results[0].ok, "{op}: {:?}", results[0].error);
+        assert_eq!(results[0].device_id, "fake-0#vd1", "{op}: answered for the display that was asked");
+        assert_eq!(calls(&log).trim(), want, "{op}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_happens_on_the_display_names_it() {
+    let (state, log) = phone_with_a_display(Some(7)).await;
+    for (op, arg, arg2, want) in [
+        ("text", Some("hi you"), None, "-s PHONE shell input -d 7 text 'hi%syou'"),
+        ("shell", Some("input keyevent 4"), None, "-s PHONE shell input -d 7 keyevent 4"),
+        ("launch", Some("com.app"), Some(".Other --es k v"), "-s PHONE shell am start --display 7 -n com.app/.Other '--es' 'k' 'v'"),
+        ("launch", Some("com.app"), None, "-s PHONE shell cmd package resolve-activity --brief com.app\n-s PHONE shell am start --display 7 -n com.app/.Main"),
+        ("intent", Some("start"), Some("-a com.app.GO"), "-s PHONE shell am start --display 7 -a 'com.app.GO'"),
+        ("intent", Some("broadcast"), Some("-a com.app.GO"), "-s PHONE shell am broadcast -a 'com.app.GO'"),
+    ] {
+        let _ = std::fs::remove_file(&log);
+        let results = ask(&state, &["fake-0#vd1"], op, arg, arg2).await;
+        assert!(results[0].ok, "{op}: {:?}", results[0].error);
+        assert_eq!(calls(&log).trim(), want, "{op} {arg:?} {arg2:?}");
+    }
+    // The same operations on the phone are as they always were.
+    let _ = std::fs::remove_file(&log);
+    ask(&state, &["fake-0"], "launch", Some("com.app"), None).await;
+    ask(&state, &["fake-0"], "text", Some("hi"), None).await;
+    assert_eq!(calls(&log), "-s PHONE shell monkey -p com.app -c android.intent.category.LAUNCHER 1\n-s PHONE shell input text 'hi'\n");
+    // Android can print a refusal and still end with success.
+    let refused = ask(&state, &["fake-0#vd1"], "launch", Some("com.broken"), Some(".Main")).await;
+    assert!(!refused[0].ok && refused[0].error.as_deref().unwrap().contains("does not exist"), "{refused:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn what_makes_no_sense_on_a_display_is_refused_and_nothing_is_sent() {
+    let (state, log) = phone_with_a_display(Some(7)).await;
+    for (op, arg) in [("screenshot", None), ("recordStart", None), ("recordStop", None), ("displaySize", Some("1080x1920")), ("assistLaunch", Some("com.app"))] {
+        let results = ask(&state, &["fake-0#vd1"], op, arg, None).await;
+        assert!(!results[0].ok, "{op}");
+        assert!(results[0].error.as_deref().unwrap().contains("virtual display"), "{op}: {:?}", results[0].error);
+    }
+    let read = crate::ocr::read_screen(&state, "fake-0#vd1", None).await.expect_err("adb would picture the phone's own screen");
+    assert!(read.message.contains("virtual display"), "{}", read.message);
+    assert_eq!(calls(&log), "", "nothing reached the phone");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_display_whose_number_is_unknown_never_falls_back_to_the_phones_screen() {
+    let (state, log) = phone_with_a_display(None).await;
+    for (op, arg) in [("text", "hi"), ("launch", "com.app"), ("shell", "input tap 1 2"), ("intent", "start")] {
+        let results = ask(&state, &["fake-0#vd1"], op, Some(arg), Some("-a x.Y")).await;
+        assert!(!results[0].ok && results[0].error.as_deref().unwrap().contains("not known yet"), "{op}: {results:?}");
+    }
+    assert_eq!(calls(&log), "");
+    // What the phone does itself does not need the number.
+    assert!(ask(&state, &["fake-0#vd1"], "forceStop", Some("com.app"), None).await[0].ok);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_phone_and_its_displays_do_phone_wide_work_once() {
+    let (state, log) = phone_with_a_display(Some(7)).await;
+    state.inner.sessions.add_virtual_display_for_tests("PHONE", 2, Some(8)).await;
+    let ids = ["fake-0#vd1", "fake-0", "fake-0#vd2"];
+    let results = ask(&state, &ids, "uninstall", Some("com.app"), None).await;
+    assert_eq!(results.iter().map(|r| r.device_id.as_str()).collect::<Vec<_>>(), ids, "one answer each, in request order");
+    assert!(results.iter().all(|r| r.ok));
+    assert_eq!(calls(&log), "-s PHONE shell pm uninstall --user 0 com.app\n");
+    // Something each screen does for itself runs on every one.
+    let _ = std::fs::remove_file(&log);
+    ask(&state, &ids, "text", Some("hi"), None).await;
+    let mut lines: Vec<String> = calls(&log).lines().map(str::to_string).collect();
+    lines.sort();
+    assert_eq!(lines, ["-s PHONE shell input -d 7 text 'hi'", "-s PHONE shell input -d 8 text 'hi'", "-s PHONE shell input text 'hi'"]);
+    // An app goes on the phone once, and so does a file.
+    let _ = std::fs::remove_file(&log);
+    let targets: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+    let installed = state.handle_install(ControlMode::Multi, &targets, "a.apk", b"PK").await.unwrap();
+    assert_eq!(installed.targets.len(), 3);
+    assert_eq!(calls(&log).lines().filter(|l| l.contains("install")).count(), 1, "{}", calls(&log));
+    let _ = std::fs::remove_file(&log);
+    let pushed = state.push_file(&targets, "a.txt", "/sdcard/Download/", b"x", crate::device_ops::Conflict::Overwrite).await.unwrap();
+    assert_eq!(pushed.results.len(), 3);
+    let sent = calls(&log);
+    assert_eq!(sent.lines().filter(|l| l.contains(" push ")).count(), 1, "{sent}");
+    assert!(sent.lines().all(|l| l.starts_with("-s PHONE ")), "{sent}");
+    let _ = std::fs::remove_file(&log);
+    let _ = state.pull_file("fake-0#vd1", "/sdcard/a.txt").await;
+    assert!(calls(&log).starts_with("-s PHONE pull /sdcard/a.txt"), "{}", calls(&log));
+}

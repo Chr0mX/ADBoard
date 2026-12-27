@@ -869,3 +869,29 @@ async fn the_switch_works_without_a_restart() {
         StatusCode::NOT_FOUND
     );
 }
+
+#[tokio::test]
+async fn a_display_only_account_cannot_restart_apps_on_the_phone_or_picture_its_screen() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    let (display, _) = world
+        .cx
+        .state
+        .create_virtual_display("s24", Default::default())
+        .await
+        .unwrap();
+    world.grant(&display.id, Level::Control);
+    let app = |restart: bool| json!({ "deviceId": display.id, "packageName": "com.app", "restart": restart });
+    world.ok("open_app", app(false)).await;
+    assert_eq!(world.error_of("open_app", app(true)).await, "forbidden");
+    let step = json!({ "id": "a", "kind": "action", "action": { "type": "openApp", "packageName": "com.app", "activity": "", "restart": true } });
+    world.save_macros(json!([flow_tab("m", json!([step]))]));
+    let start = json!({ "deviceId": display.id, "macroId": "m" });
+    assert_eq!(world.error_of("start_macro", start).await, "forbidden");
+    // adb could only picture the phone's own screen, so neither tool answers with that.
+    for tool in ["screenshot", "read_screen"] {
+        let (value, code) = world.tool(tool, json!({ "deviceId": display.id })).await;
+        assert!(code.is_some() && value.to_string().contains("virtual display"), "{tool}: {value}");
+    }
+    world.grant("s24", Level::Control);
+    world.ok("open_app", app(true)).await;
+}

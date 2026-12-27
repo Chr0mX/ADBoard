@@ -84,7 +84,9 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
   };
 
   const displays = overview?.displays ?? [];
-  const nameOf = (display: VirtualDisplayOverview["displays"][number]) => `${display.phoneName} (virtual ${display.index})`;
+  const nameOf = (display: VirtualDisplayOverview["displays"][number]) =>
+    `${display.phoneName} (virtual ${display.index})${display.hostName ? ` on ${display.hostName}` : ""}`;
+  const hosts = overview?.hosts ?? [];
   const limitValue = overview ? (overview.saved === null ? "default" : String(overview.saved)) : "default";
 
   return (
@@ -103,7 +105,9 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
         <label className="flex flex-col gap-2 py-1 @md:flex-row @md:items-center @md:justify-between">
           <span className="flex min-w-0 flex-col">
             <span className="text-sm text-[var(--pc-ink)]">Displays per phone</span>
-            <span className="text-meta text-[var(--pc-muted)]">Each one is another video stream and encode on the phone. Lowering this keeps the ones that exist.</span>
+            <span className="text-meta text-[var(--pc-muted)]">
+              {hosts.length > 0 ? "For phones on this computer. " : ""}Each one is another video stream and encode on the phone. Lowering this keeps the ones that exist.
+            </span>
           </span>
           <select
             className={cn(FIELD, "w-full @md:w-48 @md:shrink-0")}
@@ -121,6 +125,12 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
           </select>
         </label>
       )}
+
+      {hosts.map((host) => (
+        <p key={host.id} className={cn("text-meta", host.error ? "text-[var(--pc-warn)]" : "text-[var(--pc-muted)]")} data-virtual-host={host.id}>
+          {host.error ?? `Phones on ${host.name}: ${host.limit ?? 1} per phone, set in ADBoard on that computer.`}
+        </p>
+      ))}
 
       <div className="flex flex-col gap-2" data-virtual-defaults>
         <h4 className="t-label text-[var(--pc-ink)]">New displays start as</h4>

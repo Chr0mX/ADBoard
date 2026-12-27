@@ -197,6 +197,30 @@ impl Context {
         Ok(device)
     }
 
+    /// Force-stopping an app closes it on every screen of the phone, so for a virtual display this needs control of the
+    /// phone behind it too (the REST API's rule).
+    pub async fn may_stop_apps(
+        &self,
+        caller: &Caller,
+        device: &Device,
+        action: &str,
+    ) -> Result<(), ToolError> {
+        caller
+            .ctx(&self.auth)
+            .whole_phones(
+                &self.state,
+                std::slice::from_ref(&device.id),
+                Level::Control,
+                action,
+            )
+            .await
+            .map_err(|_| {
+                ToolError::forbidden(
+                    "Restarting an app closes it on the whole phone, and this account only has access to the phone's virtual display.",
+                )
+            })
+    }
+
     /// Server-wide things (files, other people's macro history): a Global Admin, as in the REST API.
     pub fn admin(&self, caller: &Caller, action: &str) -> Result<(), ToolError> {
         caller

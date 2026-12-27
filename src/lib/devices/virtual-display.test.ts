@@ -7,6 +7,8 @@ import {
   serializeDefaults,
   SIZE_PRESETS,
   displayKey,
+  displayWarning,
+  phoneCount,
   isVirtualKey,
   parseDisplayKey,
   specError,
@@ -48,6 +50,28 @@ describe("virtual display settings", () => {
     assert.equal(validComponent("com.android.settings/.Settings"), true);
     assert.equal(validComponent("a.b/a.b.Main$Inner"), true);
     for (const bad of ["a.b", "/x", "a.b/", "a b/.X", "a.b/.X;id"]) assert.equal(validComponent(bad), false, bad);
+  });
+});
+
+describe("what a phone does for its display", () => {
+  const phone = { name: "S24", serial: "R5" };
+  const first = { name: "S24 (virtual 1)", serial: "R5#vd1" };
+  const other = { name: "Pixel (virtual 1)", serial: "P8#vd1" };
+
+  it("counts phones, not screens", () => {
+    assert.equal(phoneCount([phone, first]), 1);
+    assert.equal(phoneCount([first, other]), 2);
+    assert.equal(phoneCount([]), 0);
+  });
+
+  it("says nothing when only phones are chosen", () => {
+    for (const op of ["reconnect", "restartAdb", "reboot", "shutdown"] as const) assert.equal(displayWarning(op, [phone]), null);
+  });
+
+  it("says the whole phone is affected, and what a reconnect does to the apps", () => {
+    assert.equal(displayWarning("reboot", [phone, first]), "S24 (virtual 1) is a virtual display: this restarts the whole phone, and the display closes.");
+    assert.match(displayWarning("shutdown", [first, other]) ?? "", /^S24 \(virtual 1\), Pixel \(virtual 1\) are virtual displays: this turns the whole phone off for each/);
+    assert.match(displayWarning("reconnect", [first]) ?? "", /closes and opens again, so the apps on it close/);
   });
 });
 

@@ -47,6 +47,9 @@ impl FrameProvider for AgentFrames {
     fn grab(&self) -> BoxFuture<'_, Result<Frame, FrameError>> {
         Box::pin(async move {
             let device = find(&self.state, &self.device_id).await.filter(|d| d.status == DeviceStatus::Online).ok_or(FrameError::Offline)?;
+            if crate::virtual_display::parse_display_key(&device.serial).is_some() {
+                return Err(FrameError::Failed(crate::virtual_display::NO_SCREEN_TEXT.into()));
+            }
             let captured_at = Instant::now();
             // Without pixels, the reader asks the phone's own host (or the mock fleet).
             let unpictured = Frame { pixels: None, width: device.resolution.width, height: device.resolution.height, captured_at };

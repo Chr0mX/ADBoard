@@ -166,7 +166,8 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
     let (tx, mut rx) = tokio::sync::mpsc::channel::<String>(64);
     let producer = tokio::spawn(crate::logcat::stream(
         state.inner.adb_path.clone(),
-        serial.clone(),
+        // The log is the phone's, also when a virtual display of it was asked.
+        crate::virtual_display::phone_serial(&serial).to_string(),
         filter,
         tx,
     ));
@@ -1197,7 +1198,8 @@ pub(super) fn http_to_ws_device_url(http_base: &str, serial: &str, channel: &str
     } else {
         format!("ws://{base}")
     };
-    format!("{ws}/ws/devices/{serial}/{channel}")
+    // Escaped: a virtual display's key has a `#`, which would end the address there.
+    format!("{ws}/ws/devices/{}/{channel}", percent_encode(serial))
 }
 
 pub(super) async fn send_json<T: serde::Serialize>(

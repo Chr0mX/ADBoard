@@ -45,6 +45,36 @@ export function displayKey(serial: string, index: number): string {
   return `${serial}#vd${index}`;
 }
 
+type Screen = { name: string; serial: string };
+
+/** How many phones these are: a phone and its virtual displays are one. */
+export function phoneCount(devices: readonly Screen[]): number {
+  return new Set(devices.map((device) => parseDisplayKey(device.serial)?.serial ?? device.serial)).size;
+}
+
+const WHOLE_PHONE = {
+  restartAdb: "drops the whole phone's ADB link",
+  reboot: "restarts the whole phone",
+  shutdown: "turns the whole phone off",
+} as const;
+
+/**
+ * What a confirmation has to add when virtual displays are among the devices: a display has no power button or ADB link
+ * of its own, so its phone does it, and a display does not survive that. Null when there are none.
+ */
+export function displayWarning(op: "reconnect" | keyof typeof WHOLE_PHONE, devices: readonly Screen[]): string | null {
+  const displays = devices.filter((device) => isVirtualKey(device.serial));
+  if (displays.length === 0) return null;
+  const names = displays.map((display) => display.name).join(", ");
+  const one = displays.length === 1;
+  if (op === "reconnect") {
+    return one ? `${names} closes and opens again, so the apps on it close.` : `${names} close and open again, so the apps on them close.`;
+  }
+  return one
+    ? `${names} is a virtual display: this ${WHOLE_PHONE[op]}, and the display closes.`
+    : `${names} are virtual displays: this ${WHOLE_PHONE[op]} for each, and the displays close.`;
+}
+
 /** `pkg`, `+pkg` or `?name`: package characters only (the agent puts it in a shell string). */
 export function validStartApp(value: string): boolean {
   const body = /^[+?]/.test(value) ? value.slice(1) : value;

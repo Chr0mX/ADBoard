@@ -97,6 +97,20 @@ impl SessionManager {
         Ok((key, status))
     }
 
+    /// Tests with a stand-in adb: display `index` of `serial`, with the number its server would have printed.
+    #[cfg(test)]
+    pub async fn add_virtual_display_for_tests(&self, serial: &str, index: u32, id: Option<u32>) -> String {
+        let key = virtual_display::display_key(serial, index);
+        self.virtual_specs.write().await.insert(key.clone(), VirtualDisplaySpec::default());
+        self.ensure_session(&key).await;
+        if let (Some(live), Some(id)) = (self.sessions.write().await.get_mut(&key), id) {
+            let log = ServerLog::default();
+            log.push_line(&format!("New display: 1080x1920/320 (id={id})"));
+            live.server_log = Some(log);
+        }
+        key
+    }
+
     /// Close the virtual displays whose phone is no longer in `present` (it was
     /// unplugged), and return their keys.
     pub async fn prune_virtual_displays(

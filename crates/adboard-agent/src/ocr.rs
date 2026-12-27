@@ -413,6 +413,10 @@ pub async fn read_png(engine: Arc<dyn TextEngine>, png: Vec<u8>, area: Area, cac
 /* ------------------------------ phones ------------------------------ */
 
 pub(crate) async fn capture(adb: &Path, serial: &str) -> Result<Vec<u8>, String> {
+    // Never the phone's own screen in place of the display that was asked for.
+    if crate::virtual_display::parse_display_key(serial).is_some() {
+        return Err(crate::virtual_display::NO_SCREEN_TEXT.into());
+    }
     let child = tokio::process::Command::new(adb)
         .args(["-s", serial, "exec-out", "screencap", "-p"])
         .stdin(std::process::Stdio::null())
@@ -473,6 +477,9 @@ pub async fn read_screen(state: &AppState, device_id: &str, area: Option<Area>) 
     let device = device_of(state.list_devices().await, device_id)?;
     if device.status != DeviceStatus::Online {
         return Err(ReadError::failed(format!("{} is offline", device.name)));
+    }
+    if crate::virtual_display::parse_display_key(&device.serial).is_some() {
+        return Err(ReadError::failed(crate::virtual_display::NO_SCREEN_TEXT));
     }
     let area = match area {
         Some(a) => a.clamped().ok_or_else(|| ReadError::failed("the area to read is empty"))?,

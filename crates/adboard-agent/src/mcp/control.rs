@@ -173,6 +173,10 @@ async fn act(
     let device = cx
         .online_phone(caller, device_id, Level::Control, &format!("mcp {tool}"))
         .await?;
+    if matches!(&action, DeviceAction::OpenApp { restart: true, .. }) {
+        cx.may_stop_apps(caller, &device, &format!("mcp {tool}"))
+            .await?;
+    }
     if cx.runs.device_busy(&device.id) {
         return Err(busy(&device));
     }
@@ -210,6 +214,14 @@ async fn start(cx: &Context, caller: &Caller, args: StartArgs) -> ToolResult {
         ));
     }
     let (_, tab) = find_tab(cx, caller, &args.macro_id).await?;
+    let stops_an_app = tab
+        .steps
+        .iter()
+        .any(|step| step.app.as_ref().is_some_and(|app| app.restart))
+        || tab.flow.as_ref().is_some_and(crate::api::stops_an_app);
+    if stops_an_app {
+        cx.may_stop_apps(caller, &device, "mcp start_macro").await?;
+    }
     let how = StartOptions {
         only_step_id: None,
         from_step_id: args.from_step_id,

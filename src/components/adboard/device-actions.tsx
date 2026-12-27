@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { createPortal } from "react-dom";
 import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
+import { displayWarning, phoneCount } from "@/lib/devices/virtual-display";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
 import { useDeskOptional } from "@/components/adboard/desk/desk-context";
 import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
@@ -153,6 +154,8 @@ export function useDeviceActions({
   }, [gridView, onShowGrid]);
 
   const names = online.map((d) => d.name).join(", ");
+  const phones = phoneCount(online);
+  const displayNote = confirm === "reboot" || confirm === "shutdown" ? displayWarning(confirm, online) : null;
   const dialog = confirm === "reconnect" || confirm === "restartAdb" ? (
     <RecoveryDialog
       reconnect={confirm === "reconnect" ? online : undefined}
@@ -163,11 +166,16 @@ export function useDeviceActions({
     />
   ) : confirm ? (
     <ConfirmDialog
-      title={confirm === "reboot" ? (online.length > 1 ? `Restart ${online.length} phones?` : "Restart device?") : online.length > 1 ? `Power off ${online.length} phones?` : "Power off device?"}
-      body={<p className="[overflow-wrap:anywhere]">{names}</p>}
+      title={confirm === "reboot" ? (phones > 1 ? `Restart ${phones} phones?` : "Restart device?") : phones > 1 ? `Power off ${phones} phones?` : "Power off device?"}
+      body={
+        <>
+          <p className="[overflow-wrap:anywhere]">{names}</p>
+          {displayNote && <p className="mt-2 [overflow-wrap:anywhere]">{displayNote}</p>}
+        </>
+      }
       confirmLabel={confirm === "reboot" ? "Restart" : "Power off"}
       busy={busy}
-      requirePhrase={online.length > 1 ? (confirm === "reboot" ? "restart" : "power off") : undefined}
+      requirePhrase={phones > 1 ? (confirm === "reboot" ? "restart" : "power off") : undefined}
       onCancel={() => setConfirm(null)}
       onConfirm={() => void run(confirm)}
     />

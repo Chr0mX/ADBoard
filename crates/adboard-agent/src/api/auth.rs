@@ -243,7 +243,7 @@ fn login_redirect(ra: &RequestAuth, uri: &axum::http::Uri) -> Response {
         .expect("redirect")
 }
 
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len() * 2);
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {

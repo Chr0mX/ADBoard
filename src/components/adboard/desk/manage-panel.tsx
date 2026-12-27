@@ -7,6 +7,7 @@ import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import { PhoneTweaksPanel } from "@/components/adboard/desk/phone-tweaks";
 import { IosPhonesCard } from "@/components/adboard/desk/ios-phones-card";
 import type { Device } from "@/lib/devices/types";
+import { displayWarning, phoneCount } from "@/lib/devices/virtual-display";
 import { DeviceInformation } from "@/components/adboard/desk/device-information";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
@@ -60,6 +61,8 @@ export function ManagePanel() {
   }
 
   const targets = picked(desk.devices, checked);
+  const phones = phoneCount(targets);
+  const displayNote = confirm === "reboot" || confirm === "shutdown" ? displayWarning(confirm, targets) : null;
 
   function ask(op: NonNullable<typeof confirm>) {
     if (targets.length > 0) setConfirm(op);
@@ -146,11 +149,11 @@ export function ManagePanel() {
         <ConfirmDialog
           title={
             confirm === "reboot"
-              ? targets.length > 1
-                ? `Reboot ${targets.length} devices?`
+              ? phones > 1
+                ? `Reboot ${phones} devices?`
                 : "Reboot Device?"
-              : targets.length > 1
-                ? `Shut down ${targets.length} devices?`
+              : phones > 1
+                ? `Shut down ${phones} devices?`
                 : "Shut down device?"
           }
           body={
@@ -158,7 +161,8 @@ export function ManagePanel() {
               <p>
                 {targets.map((device) => device.name).join(", ") || "No devices selected"}
               </p>
-              {targets.length > 1 && (
+              {displayNote && <p>{displayNote}</p>}
+              {phones > 1 && (
                 <p className="text-[var(--pc-warn)]">
                   This affects every checked phone. It cannot be undone from here.
                 </p>
@@ -166,7 +170,7 @@ export function ManagePanel() {
             </div>
           }
           confirmLabel={confirm === "reboot" ? "Reboot" : "Shutdown"}
-          requirePhrase={targets.length > 1 ? confirm : undefined}
+          requirePhrase={phones > 1 ? confirm : undefined}
           busy={busy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void run(confirm)}

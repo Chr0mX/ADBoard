@@ -1494,3 +1494,149 @@ async fn device_information_is_read_saved_and_tagged() {
     let (_, devices) = send("GET", "/api/devices".into(), serde_json::json!({})).await;
     assert!(devices.contains(r#""tags":["rack 1","test"]"#));
 }
+
+/* ---- virtual displays on a phone another agent has ---- */
+
+/// A controller that knows one agent: the agent's own full router on a real port, reached with the mesh token. Returns
+/// the controller, the agent, one of the agent's phones, and every request the agent got (`METHOD path`).
+async fn controller_and_agent() -> (AppState, AppState, adboard_protocol::Device, Arc<std::sync::Mutex<Vec<String>>>) {
+    let controller = auth_state();
+    let agent = AppState::new(Role::Agent, "lxc".into(), "lxc box".into(), 0, None);
+    let seen: Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+    let (theirs, ours, log) = (agent.api_token().to_string(), controller.api_token().to_string(), Arc::clone(&seen));
+    // Each test process makes its own random token; a real mesh shares one. So the controller's is checked, then swapped.
+    let gate = axum::middleware::from_fn(move |mut request: Request<Body>, next: axum::middleware::Next| {
+        let (theirs, ours, log) = (theirs.clone(), ours.clone(), Arc::clone(&log));
+        async move {
+            assert_eq!(request.headers().get("x-adboard-token").and_then(|v| v.to_str().ok()), Some(ours.as_str()), "the mesh token goes along");
+            log.lock().unwrap().push(format!("{} {}", request.method(), request.uri()));
+            request.headers_mut().insert("x-adboard-token", theirs.parse().unwrap());
+            next.run(request).await
+        }
+    });
+    let app = router_with_auth(agent.clone(), WebAuth::new(None, false)).layer(gate);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    // Both mock fleets have the same serials; give the agent's phones their own, with characters a path must escape.
+    for device in agent.inner.devices.write().await.iter_mut() {
+        device.id = format!("lxc-{}", device.id);
+        device.serial = format!("192.168.7.9:{}", device.serial);
+    }
+    let phones = agent.list_local_devices().await;
+    let phone = phones.iter().find(|d| d.status == adboard_protocol::DeviceStatus::Online).expect("an online phone on the agent").clone();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    std::mem::forget(_rx);
+    let mesh = controller.mesh();
+    mesh.register("lxc".into(), "lxc box".into(), "linux".into(), tx, Some(format!("http://{addr}")), Arc::new(tokio::sync::Notify::new())).await.unwrap();
+    mesh.set_devices("lxc", phones).await;
+    (controller, agent, phone, seen)
+}
+
+async fn call(state: &AppState, method: &str, uri: &str, body: Option<serde_json::Value>) -> (StatusCode, String) {
+    let app = router_with_auth(state.clone(), WebAuth::new(None, false));
+    let mut builder = Request::builder().method(method).uri(uri).header("x-adboard-token", state.api_token());
+    if body.is_some() {
+        builder = builder.header("content-type", "application/json");
+    }
+    let response = app.oneshot(builder.body(Body::from(body.map(|b| b.to_string()).unwrap_or_default())).unwrap()).await.unwrap();
+    let status = response.status();
+    (status, String::from_utf8_lossy(&axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap()).into_owned())
+}
+
+#[tokio::test]
+async fn a_controller_adds_lists_and_closes_a_display_on_another_agents_phone() {
+    let _limit = crate::virtual_display::LIMIT_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (controller, agent, phone, seen) = controller_and_agent().await;
+    let path = format!("/api/devices/{}/virtual-display", percent_encode(&phone.serial));
+    let asked = || std::mem::take(&mut *seen.lock().unwrap());
+
+    let (status, body) = call(&controller, "POST", &path, Some(serde_json::json!({ "width": 720, "height": 1280, "dpi": 240 }))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let made: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let key = format!("{}#vd1", phone.serial);
+    assert_eq!(made["device"]["serial"], key);
+    assert_eq!(asked(), [format!("POST {path}")]);
+    assert!(agent.list_local_devices().await.iter().any(|d| d.serial == key && d.resolution.width == 720), "the agent made it");
+    assert!(controller.list_devices().await.iter().any(|d| d.serial == key), "and the controller shows it at once");
+    assert!(!controller.list_local_devices().await.iter().any(|d| d.serial == key));
+
+    // Its picture comes through the controller. The key has a `#`, which must not cut the agent's address short.
+    let (addr, token) = serve(controller.clone()).await;
+    let mut screen = open_video(addr, &percent_encode(&key), &token).await;
+    let picture = until_pictures(&mut screen, 3).await;
+    assert!(picture.pictures >= 3 && picture.closed.is_none(), "{picture:?}");
+    drop(screen);
+    assert_eq!(asked(), [format!("GET /ws/devices/{}/video", percent_encode(&key))]);
+
+    // The agent's own limit applies, and its reason comes back.
+    let (status, body) = call(&controller, "POST", &path, Some(serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("already has"), "{body}");
+    // Refused before anything is sent: bad settings, and a display on a display.
+    asked();
+    let (status, _) = call(&controller, "POST", &path, Some(serde_json::json!({ "width": 5 }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let on_display = format!("/api/devices/{}/virtual-display", percent_encode(&key));
+    assert_eq!(call(&controller, "POST", &on_display, Some(serde_json::json!({}))).await.0, StatusCode::BAD_REQUEST);
+    let launch = format!("/api/virtual-display/{}/launch", percent_encode(&key));
+    assert_eq!(call(&controller, "POST", &launch, Some(serde_json::json!({ "component": "a.b/.X;id" }))).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(asked(), Vec::<String>::new());
+
+    // Listing: this phone's displays, and the overview with the agent's limit.
+    let (status, body) = call(&controller, "GET", &path, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["displays"][0]["key"], key);
+    let (_, body) = call(&controller, "GET", "/api/virtual-display", None).await;
+    let overview: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!((&overview["displays"][0]["key"], &overview["displays"][0]["hostName"]), (&key.as_str().into(), &"lxc box".into()), "{overview}");
+    assert_eq!((&overview["hosts"][0]["name"], &overview["hosts"][0]["error"]), (&"lxc box".into(), &serde_json::Value::Null));
+    assert_eq!(overview["hosts"][0]["limit"], 1);
+
+    // Starting an app reaches the agent, whose answer (the mock phone has no Android display) comes back as it is.
+    asked();
+    let (status, body) = call(&controller, "POST", &launch, Some(serde_json::json!({ "component": "a.b/.X" }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("not known yet"), "{body}");
+    assert_eq!(asked(), [format!("POST {launch}")]);
+
+    // Something else on the display goes the same way as for any phone of that agent.
+    let command = serde_json::json!({ "targetIds": [format!("{}#vd1", phone.id)], "op": "displaySize", "arg": "1080x1920" });
+    let (_, body) = call(&controller, "POST", "/api/device/command", Some(command)).await;
+    assert!(body.contains("keeps the size it was added with"), "{body}");
+
+    // A phone's own id is never taken for a display's.
+    let not_a_display = format!("/api/virtual-display/{}", percent_encode(&phone.serial));
+    assert_eq!(call(&controller, "DELETE", &not_a_display, None).await.0, StatusCode::NOT_FOUND);
+    let close = format!("/api/virtual-display/{}", percent_encode(&key));
+    assert_eq!(call(&controller, "DELETE", &close, None).await.0, StatusCode::NO_CONTENT);
+    assert!(!agent.list_local_devices().await.iter().any(|d| d.serial == key), "closed on the agent");
+    assert!(!controller.list_devices().await.iter().any(|d| d.serial == key), "and gone here");
+}
+
+#[tokio::test]
+async fn an_agent_without_virtual_displays_is_named_as_too_old() {
+    let controller = auth_state();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    // What an old agent has: other routes, and no answer for these.
+    let old = Router::new().route("/api/devices", axum::routing::get(|| async { "[]" }));
+    tokio::spawn(async move { axum::serve(listener, old).await.unwrap() });
+    let mut phone = controller.list_devices().await.remove(0);
+    phone.serial = "OLD-PHONE".into();
+    phone.id = "old-phone".into();
+    phone.host_id = Some("attic".into());
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mesh = controller.mesh();
+    mesh.register("attic".into(), "attic".into(), "linux".into(), tx, Some(format!("http://{addr}")), Arc::new(tokio::sync::Notify::new())).await.unwrap();
+    mesh.set_devices("attic", vec![phone]).await;
+    let (status, body) = call(&controller, "POST", "/api/devices/old-phone/virtual-display", Some(serde_json::json!({}))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("attic") && body.contains("agent upgrade required"), "{body}");
+    // The overview still answers, and says so for that agent only.
+    let (status, body) = call(&controller, "GET", "/api/virtual-display", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let overview: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(overview["hosts"][0]["error"].as_str().unwrap().contains("agent upgrade required"), "{overview}");
+    assert_eq!(overview["displays"], serde_json::json!([]));
+}

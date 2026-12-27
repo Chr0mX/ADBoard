@@ -78,9 +78,11 @@ impl AppState {
         }
         let sessions = &self.inner.sessions;
         let apk = &path;
-        // Installs move a whole file over USB, so only a few run at once.
-        let results = fanout::fan_out(
-            devices.to_vec(),
+        // An app is installed on the phone, so once even when its virtual displays are targets too. Installs move a
+        // whole file over USB, so only a few run at once.
+        let (run, stands_for) = once_per_phone(devices);
+        let done = fanout::fan_out(
+            run,
             fanout::TRANSFER_LIMIT,
             |device| async move {
                 let result = sessions.install_apk(&device.serial, apk).await;
@@ -94,7 +96,15 @@ impl AppState {
         )
         .await;
         drop(staged);
-        results
+        devices
+            .iter()
+            .zip(stands_for)
+            .map(|(device, i)| NavTargetResult {
+                device_id: device.id.clone(),
+                device_name: device.name.clone(),
+                ..done[i].clone()
+            })
+            .collect()
     }
 
     pub(super) async fn proxy_install_http(
@@ -182,11 +192,14 @@ impl AppState {
             });
         };
         let (adb_ref, local_ref, dest_ref) = (&adb, &local, &dest);
-        let results = fanout::fan_out(
-            devices.clone(),
+        // Files are the phone's: one copy, even when its virtual displays are targets too.
+        let (run, stands_for) = once_per_phone(&devices);
+        let done = fanout::fan_out(
+            run,
             fanout::TRANSFER_LIMIT,
             |device| async move {
-                match crate::device_ops::adb_push(adb_ref, &device.serial, local_ref, dest_ref, conflict)
+                let phone = virtual_display::phone_serial(&device.serial);
+                match crate::device_ops::adb_push(adb_ref, phone, local_ref, dest_ref, conflict)
                     .await
                 {
                     Ok(output) => op_ok(&device, output),
@@ -196,6 +209,15 @@ impl AppState {
         )
         .await;
         drop(staged);
+        let results = devices
+            .iter()
+            .zip(stands_for)
+            .map(|(device, i)| DeviceOpResult {
+                device_id: device.id.clone(),
+                device_name: device.name.clone(),
+                ..done[i].clone()
+            })
+            .collect();
         Ok(DeviceCommandResponse {
             id: format!("push-{}", uuid::Uuid::new_v4()),
             op: "push".into(),
@@ -221,7 +243,7 @@ impl AppState {
         };
         let staged = crate::paths::TempFile::new("adboard-pull", "");
         let local = staged.path().to_path_buf();
-        crate::device_ops::adb_pull(&adb, &device.serial, remote, &local).await?;
+        crate::device_ops::adb_pull(&adb, virtual_display::phone_serial(&device.serial), remote, &local).await?;
         let name = remote
             .rsplit('/')
             .next()

@@ -5,6 +5,7 @@
 
 use crate::adb::output_with_limit;
 use crate::device_manager::AppState;
+use crate::virtual_display::parse_display_key;
 use adboard_protocol::{DeviceCommandRequest, DeviceInfo, DeviceInfoSnapshot, DeviceNetwork, DeviceStatus, InterfaceAddress, ServerEvent};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -637,11 +638,13 @@ pub struct Store(Mutex<Saved>);
 
 impl Store {
     pub fn new(file: Option<PathBuf>) -> Self {
-        let by_id = file
+        let mut by_id: BTreeMap<String, DeviceInfoSnapshot> = file
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        // Earlier versions saved closed virtual displays here, and listed them as unplugged phones.
+        by_id.retain(|id, _| parse_display_key(id).is_none());
         Store(Mutex::new(Saved { file, by_id, read_at: HashMap::new() }))
     }
 
@@ -690,22 +693,37 @@ impl Saved {
     }
 }
 
-/// The newest snapshot of a phone in the fleet: read it (through its agent when remote), else what was saved.
-pub async fn snapshot(state: &AppState, device: &adboard_protocol::Device, refresh: bool) -> DeviceInfoSnapshot {
-    let store = state.info_store();
-    let saved = store.get(&device.id);
-    let online = device.status == DeviceStatus::Online;
-    let mut out = DeviceInfoSnapshot {
+/// What the device list and the last saved snapshot say, before the phone is asked.
+fn known(device: &adboard_protocol::Device, saved: Option<&DeviceInfoSnapshot>) -> DeviceInfoSnapshot {
+    DeviceInfoSnapshot {
         device_id: device.id.clone(),
         name: device.name.clone(),
         model: device.model.clone(),
         serial: device.serial.clone(),
         host: device.host.clone(),
-        online,
-        last_seen_ms: saved.as_ref().and_then(|s| s.last_seen_ms),
-        info: saved.as_ref().map(|s| s.info.clone()).unwrap_or_default(),
+        online: device.status == DeviceStatus::Online,
+        last_seen_ms: saved.and_then(|s| s.last_seen_ms),
+        info: saved.map(|s| s.info.clone()).unwrap_or_default(),
         error: None,
-    };
+    }
+}
+
+/// The newest snapshot of a phone in the fleet: read it (through its agent when remote), else what was saved.
+pub async fn snapshot(state: &AppState, device: &adboard_protocol::Device, refresh: bool) -> DeviceInfoSnapshot {
+    // A virtual display has no hardware or network of its own: this is its phone's page, under the display's name, and
+    // nothing is saved for the display (it is gone when it closes).
+    if let Some((phone, _)) = parse_display_key(&device.id) {
+        let phone = state.list_devices().await.into_iter().find(|d| d.id == phone);
+        let shown = match phone {
+            Some(phone) => Box::pin(snapshot(state, &phone, refresh)).await,
+            None => known(device, None),
+        };
+        return DeviceInfoSnapshot { device_id: device.id.clone(), name: device.name.clone(), ..shown };
+    }
+    let store = state.info_store();
+    let saved = store.get(&device.id);
+    let online = device.status == DeviceStatus::Online;
+    let mut out = known(device, saved.as_ref());
     // An iPhone has no adb: the page shows what the device list already knows.
     if !online || device.platform == adboard_protocol::Platform::Ios || (!refresh && saved.is_some() && store.is_recent(&device.id)) {
         return out;
@@ -747,7 +765,11 @@ pub fn spawn_on_connect(state: AppState) {
                 Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             };
-            let now: HashSet<String> = devices.iter().filter(|d| d.status == DeviceStatus::Online).map(|d| d.id.clone()).collect();
+            let now: HashSet<String> = devices
+                .iter()
+                .filter(|d| d.status == DeviceStatus::Online && parse_display_key(&d.id).is_none())
+                .map(|d| d.id.clone())
+                .collect();
             for gone in online.difference(&now) {
                 state.info_store().left(gone, adboard_protocol::now_ms());
                 forget(gone);

@@ -212,7 +212,31 @@ impl MeshRegistry {
         h.last_seen = Instant::now();
         let changed = !devices_shallow_eq(&h.devices, &devices);
         h.devices = devices;
+        // A closed virtual display leaves nothing behind.
+        let RemoteHost { devices, sessions, .. } = h;
+        sessions.retain(|serial, _| {
+            crate::virtual_display::parse_display_key(serial).is_none() || devices.iter().any(|d| d.serial == *serial)
+        });
         changed
+    }
+
+    /// An agent said it added (`Ok`) or closed (`Err(serial)`) a virtual display. Its next device list says the same; this
+    /// only spares the page the moment until then.
+    pub async fn note_display(&self, host_id: &str, change: Result<Device, &str>) {
+        let mut hosts = self.hosts.write().await;
+        let Some(host) = hosts.get_mut(host_id) else { return };
+        match change {
+            Ok(mut device) => {
+                device.host_id.get_or_insert_with(|| host_id.to_string());
+                if !host.devices.iter().any(|d| d.serial == device.serial) {
+                    host.devices.push(device);
+                }
+            }
+            Err(serial) => {
+                host.devices.retain(|d| d.serial != serial);
+                host.sessions.remove(serial);
+            }
+        }
     }
 
     pub async fn set_session(&self, host_id: &str, session: SessionStatus) {

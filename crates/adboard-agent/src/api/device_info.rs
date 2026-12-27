@@ -15,6 +15,15 @@ fn may_see(ctx: &Ctx, id: &str) -> bool {
     ctx.is_admin() || ctx.snapshot().level(&ctx.principal, id) != Level::None
 }
 
+/// A virtual display's page shows its phone, so its phone must be visible too.
+async fn may_see_all_of(state: &AppState, ctx: &Ctx, id: &str) -> bool {
+    may_see(ctx, id)
+        && match crate::virtual_display::parse_display_key(id) {
+            Some((phone, _)) => may_see(ctx, &state.phone_id(phone).await.unwrap_or_default()),
+            None => true,
+        }
+}
+
 fn named(ctx: &Ctx, mut snapshot: DeviceInfoSnapshot) -> DeviceInfoSnapshot {
     if let Some(meta) = ctx.snapshot().meta(&snapshot.device_id).filter(|m| !m.name.is_empty()) {
         snapshot.name.clone_from(&meta.name);
@@ -29,7 +38,7 @@ fn missing() -> Response {
 pub(super) async fn device_info_get(State(state): State<AppState>, ctx: Ctx, Path(key): Path<String>, Query(query): Query<InfoQuery>) -> Response {
     let devices = state.list_devices().await;
     if let Some(device) = devices.iter().find(|d| d.id == key || d.serial == key) {
-        if !may_see(&ctx, &device.id) {
+        if !may_see_all_of(&state, &ctx, &device.id).await {
             return missing();
         }
         let snapshot = crate::device_info::snapshot(&state, device, query.refresh == Some(1)).await;

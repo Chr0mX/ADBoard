@@ -292,10 +292,12 @@ pub fn stay_awake_is_on(raw: &str) -> bool {
     raw.trim().parse::<u32>().map(|n| n != 0).unwrap_or(false)
 }
 
-/// Run one non-gesture operation. `reconnect` is handled by the session manager.
+/// Run one non-gesture operation. `reconnect` is handled by the session manager. `display`: the virtual display it was
+/// asked of (only operations routed there have one); `serial` is always the phone's own.
 pub async fn run_adb_op(
     adb: &Path,
     serial: &str,
+    display: Option<u32>,
     op: &str,
     arg: Option<&str>,
     arg2: Option<&str>,
@@ -343,8 +345,9 @@ pub async fn run_adb_op(
             Ok("recording stopped".into())
         }
         "shell" => {
-            let command = shell_line(arg.unwrap_or(""))?;
-            adb_text(adb, &adb_args(serial, &["shell", command])).await
+            let line = shell_line(arg.unwrap_or(""))?;
+            let command = on_display(line, display)?;
+            adb_text(adb, &adb_args(serial, &["shell", &command])).await
         }
         "uninstall" => {
             let package = arg.unwrap_or("");
@@ -357,7 +360,7 @@ pub async fn run_adb_op(
             )
             .await
         }
-        "launch" => launch_app(adb, serial, arg, arg2).await,
+        "launch" => launch_app(adb, serial, display, arg, arg2).await,
         "forceStop" => {
             let package = arg.unwrap_or("");
             if !valid_package(package) {
@@ -426,16 +429,18 @@ pub async fn run_adb_op(
             if !safe_input_text(&text) {
                 return Err("text has characters that input text cannot type safely".into());
             }
-            adb_text(
-                adb,
-                &adb_args(serial, &["shell", &format!("input text {}", sh_quote(&text))]),
-            )
-            .await?;
+            let command = on_display(&format!("input text {}", sh_quote(&text)), display)?;
+            adb_text(adb, &adb_args(serial, &["shell", &command])).await?;
             Ok("typed".into())
         }
         "info" => device_info(adb, serial).await,
         "displaySize" => set_display_size(adb, serial, arg.unwrap_or("")).await,
         "push" => Err("use the file upload".into()),
+        // Only `am start` has a display to go to; the rest of `intent` is in app_controls.
+        "intent" if display.is_some() => {
+            let line = format!("am start {}", crate::app_controls::intent_args(arg2.unwrap_or(""))?);
+            am_start(adb, serial, &on_display(&line, display)?).await
+        }
         other => match crate::app_controls::run(adb, serial, other, arg, arg2).await {
             Some(result) => result,
             None => Err(format!("unknown device operation: {other}")),
@@ -957,15 +962,49 @@ pub fn am_start_command(package: &str, raw_activity: &str) -> Result<(String, St
     Ok((command, component))
 }
 
+/// The line as it is for the phone's own screen, or with `display` named in it.
+fn on_display(line: &str, display: Option<u32>) -> Result<String, String> {
+    match display {
+        Some(id) => crate::virtual_display::shell_on_display(line, id),
+        None => Ok(line.to_string()),
+    }
+}
+
+/// `am start` on a virtual display. Some Android versions print the reason and still end with success.
+async fn am_start(adb: &Path, serial: &str, command: &str) -> Result<String, String> {
+    let said = adb_text(adb, &adb_args(serial, &["shell", command])).await?;
+    match said.lines().map(str::trim).find(|l| l.starts_with("Error") || l.contains("Exception")) {
+        Some(refusal) => Err(refusal.to_string()),
+        None => Ok(said),
+    }
+}
+
 async fn launch_app(
     adb: &Path,
     serial: &str,
+    display: Option<u32>,
     package: Option<&str>,
     activity: Option<&str>,
 ) -> Result<String, String> {
     let package = package.unwrap_or("");
     if !valid_package(package) {
         return Err("package name is not valid".into());
+    }
+    if display.is_some() {
+        let raw = match activity.filter(|a| !a.is_empty()) {
+            Some(raw) => raw.to_string(),
+            // `monkey`, used below, only opens apps on the phone's own screen, so the app's first screen is looked up.
+            None => {
+                let ask = format!("cmd package resolve-activity --brief {package}");
+                let listed = adb_text(adb, &adb_args(serial, &["shell", &ask])).await?;
+                crate::virtual_display::launcher_component(&listed, package)
+                    .ok_or_else(|| format!("{package} has no screen to open. Is it installed on this phone?"))?
+                    .to_string()
+            }
+        };
+        let (command, component) = am_start_command(package, &raw)?;
+        am_start(adb, serial, &on_display(&command, display)?).await?;
+        return Ok(format!("launched {component} on the virtual display"));
     }
     if let Some(raw) = activity.filter(|a| !a.is_empty()) {
         let (command, component) = am_start_command(package, raw)?;

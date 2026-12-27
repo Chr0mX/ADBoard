@@ -74,10 +74,13 @@ export interface VirtualDisplayOverview {
   envLimit: number;
   /** The highest limit that can be set. */
   ceiling: number;
-  displays: Array<VirtualDisplayInfo & { phoneId: string; phoneName: string }>;
+  /** `hostName`: the other computer the phone is plugged into. */
+  displays: Array<VirtualDisplayInfo & { phoneId: string; phoneName: string; hostName?: string }>;
+  /** Other computers with phones: their own per-phone limit, or why they could not be asked. */
+  hosts?: Array<{ id: string; name: string; limit: number | null; error: string | null }>;
 }
 
-/** The limit and every virtual display on this computer. */
+/** This computer's limit, and every virtual display here and on the computers it controls. */
 export async function getVirtualDisplayOverview(): Promise<VirtualDisplayOverview> {
   const res = await agentFetch(`${base()}/api/virtual-display`, { cache: "no-store" });
   if (!res.ok) throw await failure(res);

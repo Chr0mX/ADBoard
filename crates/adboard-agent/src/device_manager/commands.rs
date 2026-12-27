@@ -49,7 +49,14 @@ impl AppState {
 
         let command = &request;
         let op = &op;
-        let local_run = fanout::fan_out(local_group, fanout::DEFAULT_LIMIT, |device| async move {
+        // A phone and its virtual displays can all be targets. What the phone itself does (restart, uninstall, mute) is
+        // done once and reported for each of them.
+        let (run, stands_for) = if virtual_display::is_for_the_phone(op, command.arg.as_deref()) {
+            once_per_phone(&local_group)
+        } else {
+            (local_group.clone(), (0..local_group.len()).collect())
+        };
+        let local_run = fanout::fan_out(run, fanout::DEFAULT_LIMIT, |device| async move {
             self.command_one(&device, op, command.arg.as_deref(), command.arg2.as_deref())
                 .await
         });
@@ -71,7 +78,16 @@ impl AppState {
             },
             |device, error| op_error(device, error.to_string()),
         );
-        let (mut results, remote) = tokio::join!(local_run, remote_run);
+        let (done, remote) = tokio::join!(local_run, remote_run);
+        let mut results: Vec<DeviceOpResult> = local_group
+            .iter()
+            .zip(stands_for)
+            .map(|(device, i)| DeviceOpResult {
+                device_id: device.id.clone(),
+                device_name: device.name.clone(),
+                ..done[i].clone()
+            })
+            .collect();
         results.extend(remote);
 
         Ok(DeviceCommandResponse {
@@ -81,9 +97,39 @@ impl AppState {
         })
     }
 
+    /// Run `op` for one target. A virtual display's operation goes to its phone, to the display, or is refused
+    /// ([`virtual_display::route`]); the answer always carries the target that was asked.
     pub(super) async fn command_one(
         &self,
         device: &Device,
+        op: &str,
+        arg: Option<&str>,
+        arg2: Option<&str>,
+    ) -> DeviceOpResult {
+        let on_phone = || Device {
+            serial: virtual_display::phone_serial(&device.serial).to_string(),
+            ..device.clone()
+        };
+        match virtual_display::route(&device.serial, op, arg) {
+            Route::Direct => self.run_one(device, None, op, arg, arg2).await,
+            Route::Phone => self.run_one(&on_phone(), None, op, arg, arg2).await,
+            Route::OnDisplay => {
+                let id = self.inner.sessions.virtual_display_id(&device.serial).await;
+                // The mock fleet has no Android displays, so no number either.
+                if id.is_none() && self.inner.adb_path.is_some() {
+                    return op_error(device, virtual_display::ID_UNKNOWN);
+                }
+                self.run_one(&on_phone(), id, op, arg, arg2).await
+            }
+            Route::Refused(why) => op_error(device, why),
+        }
+    }
+
+    /// `display`: the virtual display on `device` to act on, for the few operations that have one.
+    async fn run_one(
+        &self,
+        device: &Device,
+        display: Option<u32>,
         op: &str,
         arg: Option<&str>,
         arg2: Option<&str>,
@@ -249,6 +295,7 @@ impl AppState {
         match crate::device_ops::run_adb_op(
             &adb,
             &device.serial,
+            display,
             op,
             arg,
             arg2,
@@ -286,6 +333,8 @@ impl AppState {
     /// Read-only Developer diagnostics for a phone this computer has.
     async fn diagnose(&self, device: &Device, section: &str, filter: Option<&str>) -> Result<String, String> {
         let adb = self.inner.adb_path.clone();
+        // A virtual display has its own stream; the rest is its phone's.
+        let phone = virtual_display::phone_serial(&device.serial);
         match section {
             "runtime" => {
                 let serial = &device.serial;
@@ -298,11 +347,10 @@ impl AppState {
                 let fps = after.frames.saturating_sub(before.frames) as f64 / started.elapsed().as_secs_f64();
                 let session = sessions.get_session(serial).await;
                 let size = sessions.video_display_size(serial).await;
-                let virtual_prefix = format!("{serial}#");
-                let virtual_displays = self.list_local_devices().await.iter().filter(|d| d.serial.starts_with(&virtual_prefix)).count();
+                let virtual_displays = self.inner.sessions.virtual_displays_of(phone).await.len();
                 let phone = match &adb {
-                    Some(adb) => crate::diagnostics::runtime(adb, serial).await,
-                    None => serde_json::json!({ "adb": { "serial": serial, "state": "mock phone (no adb)" } }),
+                    Some(adb) => crate::diagnostics::runtime(adb, phone).await,
+                    None => serde_json::json!({ "adb": { "serial": phone, "state": "mock phone (no adb)" } }),
                 };
                 let mut out = serde_json::json!({
                     "stream": {
@@ -328,11 +376,11 @@ impl AppState {
                 serde_json::to_string(&out).map_err(|e| e.to_string())
             }
             "getprop" => match &adb {
-                Some(adb) => crate::diagnostics::getprop(adb, &device.serial).await,
-                None => Ok(format!("[ro.product.model]: [{}]\n[ro.serialno]: [{}]", device.model, device.serial)),
+                Some(adb) => crate::diagnostics::getprop(adb, phone).await,
+                None => Ok(format!("[ro.product.model]: [{}]\n[ro.serialno]: [{phone}]", device.model)),
             },
             "logcat" => match &adb {
-                Some(adb) => crate::diagnostics::logcat(adb, &device.serial, filter.unwrap_or("I")).await,
+                Some(adb) => crate::diagnostics::logcat(adb, phone, filter.unwrap_or("I")).await,
                 None => Ok("mock phone: no log".into()),
             },
             _ => Err("use runtime, getprop or logcat".into()),

@@ -166,6 +166,9 @@ async fn shoot(state: &AppState, device_id: &str) -> Result<Shot, Failed> {
     if device.status != DeviceStatus::Online {
         return Err(Failed::Other(format!("{} is offline", device.name)));
     }
+    if crate::virtual_display::parse_display_key(&device.serial).is_some() {
+        return Err(Failed::Other(crate::virtual_display::NO_PICTURE.into()));
+    }
     let shot = |kind, width, height, png| Shot { device_id: device.id.clone(), kind, width, height, png };
     if !state.local_serial_set().await.contains(&device.serial) {
         let host = device.effective_host_id().to_string();
