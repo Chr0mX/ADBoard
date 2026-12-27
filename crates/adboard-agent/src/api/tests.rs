@@ -151,7 +151,8 @@ async fn events_and_notifications_api() {
 async fn ocr_reads_the_mock_screen_and_a_macro_taps_found_text() {
     let state = AppState::new(Role::Controller, "ocr-test".into(), "ocr-test".into(), 0, None);
     let token = state.api_token().to_string();
-    let id = state.list_devices().await.into_iter().find(|d| d.status == adboard_protocol::DeviceStatus::Online).expect("online").id;
+    // Not the first phone: the flow tests play on that one, and runs are shared by the whole process.
+    let id = state.list_devices().await.into_iter().rfind(|d| d.status == adboard_protocol::DeviceStatus::Online).expect("online").id;
     let app = router_with_auth(state, WebAuth::new(None, false));
 
     let status = app.clone().oneshot(json_request("GET", "/api/ocr/status", &token, serde_json::Value::Null)).await.unwrap();
@@ -1453,6 +1454,14 @@ async fn node_mode_switches_live_and_controllers_never_return_their_token() {
     assert_eq!(state.role(), Role::Agent);
     let (status, _) = send("POST", "/api/macro/validate".into(), serde_json::json!({})).await;
     assert_eq!(status, StatusCode::CONFLICT);
+    // Its controller still reads its phones' screens.
+    for path in ["/api/ocr/read", "/api/macro/snapshot", "/api/macro/locate"] {
+        let (status, body) = send("POST", path.into(), serde_json::json!({ "deviceId": "none" })).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+    }
+    // With the text engine chosen on this computer (an unknown one is refused for what it is, not for the mode).
+    let (status, _) = send("PUT", "/api/ocr/settings".into(), serde_json::json!({ "engine": "none" })).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     let (_, health) = send("GET", "/api/health".into(), serde_json::json!({})).await;
     assert!(health.contains(r#""role":"agent""#) && health.contains(r#""protocol":1"#), "{health}");
     // And back: an agent is never locked in.

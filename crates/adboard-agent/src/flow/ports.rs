@@ -2,7 +2,10 @@
 //! touch the phone, and somewhere to report. Each is a trait, so the engine
 //! runs headless in tests; `adapters` has the real ones.
 
-use super::schema::Point;
+use super::matching::Found;
+use super::nodes::UiNode;
+use super::schema::{Point, TemplateSpec};
+use super::template;
 use crate::macro_runner::RunControl;
 use crate::ocr::{self, Area, RgbImage, TextEngine, TextLine};
 use adboard_protocol::FlowEvent;
@@ -41,22 +44,41 @@ pub enum OcrError {
     Failed(String),
 }
 
+/// Everything a flow can tell about a screen.
 pub trait OcrEngine: Send + Sync {
     /// The lines in `roi` of the frame, as 0–1 of the whole screen.
     fn read<'a>(&'a self, frame: &'a Frame, roi: Area) -> BoxFuture<'a, Result<Vec<TextLine>, OcrError>>;
+
+    /// Where in `roi` of the frame the picture is.
+    fn find_picture<'a>(&'a self, frame: &'a Frame, roi: Area, spec: &'a TemplateSpec) -> BoxFuture<'a, Result<Option<Found>, OcrError>> {
+        Box::pin(search_picture(frame.pixels.clone(), roi, spec.clone()))
+    }
+
+    /// The elements the app lists now. `frame` was taken just before.
+    fn elements<'a>(&'a self, _frame: &'a Frame) -> BoxFuture<'a, Result<Vec<UiNode>, OcrError>> {
+        Box::pin(async { Err(OcrError::Unavailable("UI elements can only be read on an Android phone".into())) })
+    }
+}
+
+/// Look for a picture on the blocking pool, two at a time: each uses a core for as long as it takes.
+pub async fn search_picture(pixels: Option<Arc<RgbImage>>, roi: Area, spec: TemplateSpec) -> Result<Option<Found>, OcrError> {
+    static GATE: Semaphore = Semaphore::const_new(2);
+    let pixels = pixels.ok_or_else(|| OcrError::Failed("there is no picture to search".into()))?;
+    let _permit = GATE.acquire().await.map_err(|e| OcrError::Failed(e.to_string()))?;
+    tokio::task::spawn_blocking(move || template::find(&pixels, roi, &spec)).await.map_err(|e| OcrError::Failed(e.to_string()))?.map_err(OcrError::Failed)
 }
 
 /// Crop to the area, recognize, map back. One recognition at a time, on the
 /// blocking pool, like every other read.
 pub struct LocalOcr {
     pub engine: Arc<dyn TextEngine>,
-    /// Who may recognize now; the agent's readers share `ocr::recognize_gate`.
+    /// Who may recognize now; every reader of one engine shares its gate.
     pub gate: &'static Semaphore,
 }
 
 impl LocalOcr {
     pub fn shared(engine: Arc<dyn TextEngine>) -> Self {
-        Self { engine, gate: ocr::recognize_gate() }
+        Self { gate: engine.gate(), engine }
     }
 }
 

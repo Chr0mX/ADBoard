@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { agentBaseUrl } from "@/lib/api/auth";
 import type { MacroTab } from "@/lib/macro/core";
 import { addTab, patchTab } from "@/lib/macro/store";
@@ -57,7 +57,8 @@ export function useFlowDraft(tab: MacroTab): FlowDraft {
 /** The agent's verdict on the flow being edited (empty without an agent). */
 export function useFlowIssues(flow: Flow): FlowIssue[] {
   const [result, setResult] = useState<{ of: string; issues: FlowIssue[] }>({ of: "", issues: [] });
-  const key = JSON.stringify(flow);
+  // With pictures in it a flow is a lot of text: not again for every frame of the page.
+  const key = useMemo(() => JSON.stringify(flow), [flow]);
   useEffect(() => {
     if (agentBaseUrl() === null) return;
     let live = true;

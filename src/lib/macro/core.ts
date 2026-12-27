@@ -167,6 +167,8 @@ export interface MacroTab {
    * `steps`. Kept exactly as saved: the agent checks it.
    */
   flow?: Flow;
+  /** Start it again on its phones when ADBoard was restarted while it played. Off unless true. */
+  resumeOnRestart?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -747,6 +749,7 @@ export function sanitizeTab(raw: unknown, index: number, warnings: string[]): Ma
     ...(source ? { source } : {}),
     // Never repaired here: the agent is the only judge of a flow, and dropping part of it would lose work.
     ...(isObject(raw.flow) && Array.isArray(raw.flow.steps) ? { flow: copyJson(raw.flow) as unknown as Flow } : {}),
+    ...(raw.resumeOnRestart === true ? { resumeOnRestart: true } : {}),
     createdAt: num(raw.createdAt, now),
     updatedAt: num(raw.updatedAt, now),
   };

@@ -2,7 +2,7 @@
 process.env.TZ = "Europe/Berlin";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { cronError, dueSchedules, nextCronAfter, nextCronRuns, nextRunAt, normalizeSchedules, parseCron, runQueueItems, type MacroSchedule } from "./automation.ts";
+import { EVENT_AT, cronError, describeEvent, dueSchedules, nextCronAfter, nextCronRuns, nextRunAt, normalizeSchedules, parseCron, runQueueItems, type MacroSchedule } from "./automation.ts";
 import type { RunSnapshot } from "./core.ts";
 
 const snap = (status: RunSnapshot["status"], message?: string): RunSnapshot => ({
@@ -163,5 +163,25 @@ describe("cron schedules", () => {
     const [restored] = normalizeSchedules([{ ...schedule }]);
     assert.equal(restored.kind, "cron");
     assert.equal(restored.cron, "0 8 * * *");
+  });
+});
+
+describe("event schedules", () => {
+  const entry = (event: unknown) => ({ id: "e", target: { kind: "tab" as const, tabId: "farm" }, kind: "event" as const, at: EVENT_AT, everyMinutes: 60, enabled: true, event });
+
+  it("never come due, and never turn into a timed one", () => {
+    const [kept] = normalizeSchedules([entry({ on: "crash", package: " com.game ", delaySecs: 9999, cooldownSecs: 1 })]);
+    assert.deepEqual(kept.event, { on: "crash", delaySecs: 600, cooldownSecs: 10, package: "com.game" });
+    assert.equal(kept.kind, "event");
+    assert.equal(nextRunAt(kept, Date.now()), null);
+    assert.deepEqual(dueSchedules([kept], EVENT_AT + 1), []);
+    // A newer ADBoard's event, or a damaged one: left out here rather than started by the clock.
+    assert.deepEqual(normalizeSchedules([entry({ on: "full moon" }), entry(undefined)]), []);
+  });
+
+  it("say what they wait for", () => {
+    assert.equal(describeEvent({ on: "connected" }), "when a phone connects · after 10 s · at most every 5 min");
+    assert.equal(describeEvent({ on: "crash", package: "com.game", delaySecs: 0, cooldownSecs: 3600 }), "when com.game crashes · after 0 s · at most every 1 h");
+    assert.equal(describeEvent({ on: "webhook", cooldownSecs: 45 }), "when its web address is called · at most every 45 s");
   });
 });

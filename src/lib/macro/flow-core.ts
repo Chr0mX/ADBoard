@@ -5,7 +5,7 @@
  *
  * Pure module: no React, no browser APIs, so it runs under `node --test`.
  */
-import type { Flow, FlowAction, FlowMatch, FlowPoint, FlowRoi, FlowStep, FlowStepKind, FlowTransition } from "./flow-types.ts";
+import type { Flow, FlowAction, FlowFind, FlowLook, FlowMatch, FlowNode, FlowPoint, FlowRoi, FlowStep, FlowStepKind, FlowTemplate, FlowTransition } from "./flow-types.ts";
 
 /** The schema version this studio writes (the agent's `flow::schema::SCHEMA`). */
 export const FLOW_SCHEMA = 2;
@@ -29,6 +29,61 @@ const point = (p: FlowPoint): FlowPoint => ({ x: round3(clamp(p.x)), y: round3(c
 
 export function newMatch(texts: string[] = []): FlowMatch {
   return { texts, mode: "fuzzy", caseSensitive: false, minConfidence: 0, minSimilarity: 0.85 };
+}
+
+export function newNode(patch: Partial<FlowNode> = {}): FlowNode {
+  return { text: "", contentDesc: "", resourceId: "", mode: "exact", caseSensitive: false, ...patch };
+}
+
+/** Only what says where and what to look for, without empty parts (the agent refuses leftovers). */
+export function lookOf(from: FlowLook): FlowLook {
+  const { roi, find, match, template, node } = from;
+  return { ...(roi ? { roi } : {}), ...(find && find !== "ocr" ? { find } : {}), ...(match ? { match } : {}), ...(template ? { template } : {}), ...(node ? { node } : {}) };
+}
+
+/** `target` looking for `look` instead of what it looked for. */
+export function withLook<T extends FlowLook>(target: T, look: FlowLook): T {
+  const { roi: _roi, find: _find, match: _match, template: _template, node: _node, ...rest } = target;
+  void [_roi, _find, _match, _template, _node];
+  return { ...rest, ...lookOf(look) } as T;
+}
+
+/** `look` with another way of looking, keeping the area and what still applies. */
+export function changeFind(look: FlowLook, find: FlowFind): FlowLook {
+  const roi = look.roi ? { roi: look.roi } : {};
+  if (find === "ocr") return { ...roi, match: look.match ?? newMatch() };
+  if (find === "templateMatch") return { ...roi, find, ...(look.template ? { template: look.template } : {}) };
+  // The texts stay as what to look for when the element is not there.
+  const texts = look.match?.texts.some((t) => t.trim()) ? { match: look.match } : {};
+  return { ...roi, find, node: look.node ?? newNode(), ...texts };
+}
+
+/** `step` looking another way. A picture has no text to save. */
+export function changeStepFind(step: FlowStep, find: FlowFind): FlowStep {
+  const next = withLook(step, changeFind(step, find));
+  if (find === "templateMatch" && next.action?.type === "saveText") next.action = { type: "tapMatch", offset: { x: 0, y: 0 } };
+  return next;
+}
+
+/** `step` (or a branch rule) looking for what was picked on the screen, with the settings it already had. */
+export function takeLook<T extends FlowLook>(target: T, picked: FlowLook): T {
+  const old = lookOf(target);
+  const find = picked.find ?? "ocr";
+  // Only an area was picked.
+  if (find === "ocr" && !picked.match) return withLook(target, { ...old, roi: picked.roi });
+  const roi = picked.roi ? { roi: picked.roi } : {};
+  if (find === "ocr") return withLook(target, { ...roi, match: { ...(old.match ?? newMatch()), texts: picked.match!.texts } });
+  if (find === "uiNode") return withLook(target, { ...roi, find, node: picked.node, ...(old.find === "uiNode" && old.match ? { match: old.match } : {}) });
+  const limits = old.template ? { minSimilarity: old.template.minSimilarity, scaleTolerance: old.template.scaleTolerance } : {};
+  return withLook(target, { ...roi, find, template: { ...picked.template!, ...limits } });
+}
+
+/** A name a value can be saved under (the agent's `valid_variable`). */
+export const cleanVariable = (name: string) => name.replace(/[^A-Za-z0-9_]/g, "").replace(/^\d+/, "").slice(0, 32);
+
+/** The names later steps can use as `{name}`. */
+export function savedNames(flow: Flow): string[] {
+  return [...new Set(flow.steps.flatMap((s) => (s.enabled && s.action?.type === "saveText" && s.action.variable ? [s.action.variable] : [])))];
 }
 
 let counter = 0;
@@ -69,11 +124,15 @@ export function newFlow(): Flow {
 /** `step` as `kind`, keeping what still applies (the agent refuses leftovers). */
 export function changeKind(step: FlowStep, kind: FlowStepKind): FlowStep {
   const fresh = newFlowStep(kind, { id: step.id, label: step.label, enabled: step.enabled, timeoutMs: step.timeoutMs, pollMs: step.pollMs, retries: step.retries, backoffMs: step.backoffMs, delayMs: step.delayMs, onSuccess: step.onSuccess, onTimeout: step.onTimeout, onError: step.onError });
-  if ((kind === "act" || kind === "assert") && step.match) fresh.match = step.match;
-  if ((kind === "act" || kind === "assert") && step.roi) fresh.roi = step.roi;
-  if (kind === "branch" && step.match) fresh.rules = [{ label: "", match: step.match, ...(step.roi ? { roi: step.roi } : {}), then: { go: "next" } }];
-  if (kind === "action" && step.action && step.action.type !== "tapMatch" && step.action.type !== "longPressMatch") fresh.action = step.action;
-  return fresh;
+  const looks = step.kind === "act" || step.kind === "assert";
+  if (kind === "branch") return looks ? { ...fresh, rules: [{ label: "", ...lookOf(step), then: { go: "next" } }] } : fresh;
+  if (kind === "action") return step.action && !needsMatch(step.action) ? { ...fresh, action: step.action } : fresh;
+  return looks ? withLook(fresh, step) : fresh;
+}
+
+/** Does this action need something to have been found first? */
+export function needsMatch(action: FlowAction): boolean {
+  return action.type === "tapMatch" || action.type === "longPressMatch" || action.type === "saveText";
 }
 
 export function enabledSteps(flow: Flow): FlowStep[] {
@@ -87,9 +146,20 @@ const quoted = (texts: string[]) => {
 };
 
 const KIND_LABEL: Record<FlowStepKind, string> = { act: "Wait and act", assert: "Check text", action: "Action", branch: "Branch" };
+const CHECK_LABEL: Record<FlowFind, string> = { ocr: "Check text", templateMatch: "Check picture", uiNode: "Check element" };
 
 export function flowStepTitle(step: FlowStep): string {
-  return step.label.trim() || KIND_LABEL[step.kind];
+  return step.label.trim() || (step.kind === "assert" ? CHECK_LABEL[step.find ?? "ocr"] : KIND_LABEL[step.kind]);
+}
+
+/** What is looked for, in a few words. */
+export function lookSummary(look: FlowLook): string {
+  if (look.find === "templateMatch") return look.template ? "picture" : "picture (none yet)";
+  if (look.find !== "uiNode") return quoted(look.match?.texts ?? []);
+  const { text = "", contentDesc = "", resourceId = "" } = look.node ?? {};
+  const id = resourceId.trim().replace(/^.*:id\//, "");
+  const named = quoted([text, contentDesc].map((t) => t.trim()).filter(Boolean).slice(0, 1));
+  return `element ${id ? `#${id}${named === "…" ? "" : ` ${named}`}` : named}`;
 }
 
 export function actionSummary(action: FlowAction | undefined): string {
@@ -112,6 +182,8 @@ export function actionSummary(action: FlowAction | undefined): string {
       return `open ${action.packageName || "an app"}`;
     case "wait":
       return `wait ${action.ms / 1000} s`;
+    case "saveText":
+      return `save it as {${action.variable || "…"}}`;
     case "none":
       return "continue";
   }
@@ -133,11 +205,11 @@ export function flowStepSummary(step: FlowStep, steps: FlowStep[]): string {
   const then = step.onSuccess.go !== "next" ? ` · then ${transitionLabel(step.onSuccess, steps)}` : "";
   switch (step.kind) {
     case "act":
-      return `${quoted(step.match?.texts ?? [])} → ${actionSummary(step.action)}${wait}${retries}${then}${otherwise}`;
+      return `${lookSummary(step)} → ${actionSummary(step.action)}${wait}${retries}${then}${otherwise}`;
     case "assert":
-      return `${quoted(step.match?.texts ?? [])} ${step.expect === "absent" ? "is gone" : "is shown"}${wait}${retries}${then}${otherwise}`;
+      return `${lookSummary(step)} ${step.expect === "absent" ? "is gone" : "is shown"}${wait}${retries}${then}${otherwise}`;
     case "branch":
-      return `${(step.rules ?? []).map((r) => `${quoted(r.match.texts)} ${transitionLabel(r.then, steps)}`).join(", ")}${wait}${otherwise}`;
+      return `${(step.rules ?? []).map((r) => `${lookSummary(r)} ${transitionLabel(r.then, steps)}`).join(", ")}${wait}${otherwise}`;
     case "action":
       return `${actionSummary(step.action)}${then}`;
   }
@@ -219,6 +291,38 @@ export function lineAt(lines: ReadLine[], p: FlowPoint): ReadLine | null {
   return near[0]?.line ?? null;
 }
 
+/** An element of the app, as `POST /api/macro/preview` lists them. */
+export interface AppElement {
+  text?: string;
+  contentDesc?: string;
+  resourceId?: string;
+  class?: string;
+  enabled: boolean;
+  box: FlowRoi;
+}
+
+/** The elements under `p`, the smallest (the one meant) first. */
+export function elementsAt(all: AppElement[], p: FlowPoint): AppElement[] {
+  const area = (e: AppElement) => e.box.width * e.box.height;
+  return all.filter((e) => contains(e.box, p)).sort((a, b) => area(a) - area(b));
+}
+
+/**
+ * How to name `element` so a step finds it again: its id, which survives other languages and changing numbers; with
+ * its description or text only when it has no id or shares it (the rows of a list do).
+ */
+export function nodeFor(element: AppElement, all: AppElement[]): FlowNode {
+  const id = element.resourceId ?? "";
+  if (id && all.filter((e) => e.resourceId === id).length === 1) return newNode({ resourceId: id });
+  const words = element.contentDesc ? { contentDesc: element.contentDesc.slice(0, 200) } : { text: (element.text ?? "").slice(0, 200) };
+  return newNode({ resourceId: id, ...words });
+}
+
+/** What an element is called in a list: its words, else its id. */
+export function elementLabel(element: AppElement): string {
+  return element.text || element.contentDesc || (element.resourceId ?? "").replace(/^.*:id\//, "#") || (element.class ?? "").replace(/^.*\./, "") || "element";
+}
+
 /** Room around a text so it is still found when it sits a little elsewhere. */
 export function areaForLine(box: FlowRoi): FlowRoi {
   return grow(box, 0.08, 0.04);
@@ -242,6 +346,32 @@ export function stepFromGesture(gesture: Gesture, line: ReadLine | null): FlowSt
   }
   return newFlowStep("action", { action: { type: "tap", point: at, durationMs: gesture.type === "hold" ? gesture.durationMs : 50 } });
 }
+
+/** A finger-sized square around `p`, as the picture of what is there. `aspect` is the screen's width ÷ height. */
+export function pictureAround(p: FlowPoint, aspect: number): FlowRoi {
+  const side = 0.14;
+  const [width, height] = aspect <= 1 ? [side, side * aspect] : [side / aspect, side];
+  // Moved in from the edge rather than cut: the tap goes to its middle plus the offset.
+  const x = clamp(p.x - width / 2, 0, 1 - width);
+  const y = clamp(p.y - height / 2, 0, 1 - height);
+  return { x: round3(x), y: round3(y), width: round3(width), height: round3(height) };
+}
+
+/** Wait for what was found at `box`, then touch it where the gesture was. */
+export function stepForFound(gesture: Gesture | null, box: FlowRoi, look: FlowLook): FlowStep {
+  const step = newFlowStep("act");
+  if (!gesture || gesture.type === "swipe") return withLook(step, look);
+  const beside = { x: round3(gesture.at.x - box.x - box.width / 2), y: round3(gesture.at.y - box.y - box.height / 2) };
+  const offset = Math.abs(beside.x) < 0.01 && Math.abs(beside.y) < 0.01 ? { x: 0, y: 0 } : beside;
+  return withLook({ ...step, action: gesture.type === "hold" ? { type: "longPressMatch", offset, durationMs: gesture.durationMs } : { type: "tapMatch", offset } }, look);
+}
+
+/** Where to look again for a picture cut from `box`: around it, as things move a little. */
+export function areaForPicture(box: FlowRoi): FlowRoi {
+  return grow(box, 0.15, 0.1);
+}
+
+export const templateSrc = (template: FlowTemplate) => `data:image/png;base64,${template.image}`;
 
 export function moveStep(flow: Flow, id: string, delta: -1 | 1): Flow {
   const at = flow.steps.findIndex((s) => s.id === id);

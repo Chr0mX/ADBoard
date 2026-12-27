@@ -53,6 +53,9 @@ ADBoard\
 │                    monitoring.json              notification channels with their secrets, rules, health limits, history limits (agent only, never sent to browsers)
 │                    push.json                    browsers that get notifications, and the key pair they are sent with (secret)
 │                    rules.json                   automatic actions
+│                    ocr.json                     the text engine chosen in Settings
+│                    macro-hooks.json             web addresses of schedules, as hashes only
+│                    macro_resume.json            macros playing now that ask to be resumed after a restart
 │                    migration.json               what was moved in from older versions
 │                    .revisions.json              internal (revision numbers)
 ├── logs\            adboard.log (rotated at 5 MB, 3 kept), shell_run_history.json

@@ -793,10 +793,11 @@ pub fn follow() -> tokio::sync::watch::Receiver<u64> {
     new_event().subscribe()
 }
 
-/// Store an event and offer it to the automatic rules and to notifications.
+/// Store an event and offer it to the automatic rules, the macro triggers and notifications.
 pub fn record(event: Event) -> Option<Event> {
     // The rules also see a repeat that the history only counts.
     crate::auto_rules::offer(&event);
+    crate::macro_triggers::offer(&event);
     let stored = log().record(event)?;
     announce(&stored);
     Some(stored)

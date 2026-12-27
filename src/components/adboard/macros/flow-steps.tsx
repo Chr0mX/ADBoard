@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Copy, Download, GitBranch, MousePointerClick, Play, ScanText, Trash2, Upload, Zap } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, Download, GitBranch, MousePointerClick, Play, ScanSearch, Trash2, Upload, Zap } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Checkbox } from "@/components/ui/checkbox";
 import { safeFileStem } from "@/lib/adboard-files";
@@ -12,18 +12,27 @@ import type { Device } from "@/lib/devices/types";
 import {
   FLOW_KEYS,
   MAX_FLOW_STEPS,
+  changeFind,
   changeKind,
+  changeStepFind,
+  cleanVariable,
   duplicateStep,
   flowFromJson,
   flowStepSummary,
   flowStepTitle,
   insertStep,
+  lookOf,
   moveStep,
   newFlowStep,
   newMatch,
+  newNode,
   patchStep,
+  savedNames,
+  templateSrc,
+  withLook,
 } from "@/lib/macro/flow-core";
-import type { FlowAction, FlowActionType, FlowIssue, FlowMatch, FlowRoi, FlowRule, FlowStep, FlowStepKind, FlowTransition } from "@/lib/macro/flow-types";
+import type { FlowAction, FlowActionType, FlowFind, FlowIssue, FlowLook, FlowMatch, FlowNode, FlowRoi, FlowRule, FlowStep, FlowStepKind, FlowTemplate, FlowTransition } from "@/lib/macro/flow-types";
+import { useOcrStatus } from "@/lib/macro/ocr";
 import { cn } from "@/lib/utils";
 import { Card, GhostButton, IconButton, NumField, Segmented, stepColor } from "@/components/adboard/macros/fields";
 import { fieldClass } from "@/components/adboard/macros/text-step";
@@ -36,15 +45,16 @@ const pct = (v: number) => Math.round(v * 100);
 const unit = (n: number) => n / 100;
 
 const KIND_OPTIONS: Array<{ id: FlowStepKind; label: string }> = [
-  { id: "act", label: "Wait for text, then act" },
-  { id: "assert", label: "Check text (confirm it worked)" },
+  { id: "act", label: "Wait for something, then act" },
+  { id: "assert", label: "Check the screen (confirm it worked)" },
   { id: "action", label: "Act without reading" },
   { id: "branch", label: "Branch on what is shown" },
 ];
 
 const ACTION_LABEL: Record<FlowActionType, string> = {
-  tapMatch: "Tap the text",
-  longPressMatch: "Long press the text",
+  tapMatch: "Tap it",
+  longPressMatch: "Long press it",
+  saveText: "Save its text as a value",
   tap: "Tap a spot",
   swipe: "Swipe",
   text: "Type text",
@@ -73,6 +83,8 @@ function newAction(type: FlowActionType): FlowAction {
       return { type, packageName: "", activity: "", restart: false };
     case "wait":
       return { type, ms: 1000 };
+    case "saveText":
+      return { type, variable: "text" };
     case "none":
       return { type };
   }
@@ -141,11 +153,18 @@ function RoiFields({ roi, onChange }: { roi: FlowRoi | undefined; onChange: (roi
   );
 }
 
-function MatchFields({ match, name, onChange }: { match: FlowMatch; name: string; onChange: (match: FlowMatch) => void }) {
+/** "{coins} and {level} fill in saved values", or how to get one. */
+function savedHint(saved: string[]) {
+  return saved.length ? `${saved.slice(0, 4).map((n) => `{${n}}`).join(", ")} fill${saved.length === 1 ? "s" : ""} in what an earlier step saved.` : "{name} fills in a value an earlier step saved.";
+}
+
+function MatchFields({ match, name, saved, label = "Text", onChange }: { match: FlowMatch; name: string; saved: string[]; label?: string; onChange: (match: FlowMatch) => void }) {
+  const status = useOcrStatus();
+  const noConfidence = status?.confidence === false;
   return (
     <>
       <label className={labelClass}>
-        Text
+        {label}
         <textarea
           value={match.texts.join("\n")}
           rows={Math.min(4, Math.max(2, match.texts.length))}
@@ -154,7 +173,7 @@ function MatchFields({ match, name, onChange }: { match: FlowMatch; name: string
           placeholder="e.g. Sign in"
           data-flow-texts
         />
-        <span className="text-meta leading-snug">One per line; any of them matches.</span>
+        <span className="text-meta leading-snug">One per line; any of them matches. {savedHint(saved)}</span>
       </label>
       <div className="grid gap-2 @md:grid-cols-[minmax(0,1fr)_auto]">
         <Segmented
@@ -178,14 +197,137 @@ function MatchFields({ match, name, onChange }: { match: FlowMatch; name: string
         {match.mode === "fuzzy" && (
           <NumField compact label="Lowest similarity" suffix="%" value={pct(match.minSimilarity)} min={0} max={100} onChange={(n) => onChange({ ...match, minSimilarity: unit(n) })} />
         )}
-        <NumField compact label="Lowest confidence" suffix="%" value={pct(match.minConfidence)} min={0} max={100} onChange={(n) => onChange({ ...match, minConfidence: unit(n) })} title="Only for OCR engines that report confidence; the built-in one does not" />
+        <NumField
+          compact
+          label="Lowest confidence"
+          suffix="%"
+          value={pct(match.minConfidence)}
+          min={0}
+          max={100}
+          disabled={noConfidence}
+          onChange={(n) => onChange({ ...match, minConfidence: unit(n) })}
+          title={noConfidence ? undefined : "How sure the text engine has to be of the line"}
+          data-flow-confidence
+        />
       </div>
+      {noConfidence && (
+        <p className="text-meta leading-snug text-[var(--pc-muted)]" data-flow-no-confidence>
+          The text engine in use does not say how sure it is, so Lowest confidence does nothing. PaddleOCR does: Settings, Text reading.
+        </p>
+      )}
     </>
   );
 }
 
-function ActionFields({ action, anchored, onChange }: { action: FlowAction; anchored: boolean; onChange: (action: FlowAction) => void }) {
-  const types = (Object.keys(ACTION_LABEL) as FlowActionType[]).filter((t) => anchored || (t !== "tapMatch" && t !== "longPressMatch"));
+function PictureFields({ template, onChange }: { template: FlowTemplate | undefined; onChange: (template: FlowTemplate) => void }) {
+  if (!template) {
+    return (
+      <p className="rounded-xl border border-dashed border-[var(--pc-line)] p-3 text-xs text-[var(--pc-muted)]" data-flow-picture="none">
+        No picture yet. Press Record, choose Picture, then click the icon on the screen or drag around it.
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-start gap-3" data-flow-picture="set">
+      <div className="flex h-24 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] p-1">
+        {/* A data URL from the macro itself: nothing for next/image to optimize. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={templateSrc(template)} alt="The picture to look for" className="max-h-full max-w-full object-contain" />
+      </div>
+      <div className="flex min-w-0 flex-1 basis-48 flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          <NumField compact label="Lowest likeness" suffix="%" value={pct(template.minSimilarity)} min={50} max={100} onChange={(n) => onChange({ ...template, minSimilarity: unit(n) })} />
+          <NumField compact label="Size may differ" suffix="%" value={pct(template.scaleTolerance)} min={0} max={50} onChange={(n) => onChange({ ...template, scaleTolerance: unit(n) })} />
+        </div>
+        <p className="text-meta leading-snug text-[var(--pc-muted)]">
+          Cut from a {template.screenWidth}×{template.screenHeight} screen; on another size it is looked for larger or smaller to match. A smaller area to look in is faster.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function NodeFields({ node, name, onChange }: { node: FlowNode; name: string; onChange: (node: FlowNode) => void }) {
+  const input = (label: string, key: "text" | "contentDesc" | "resourceId", placeholder: string) => (
+    <label className={labelClass}>
+      {label}
+      <input value={node[key]} maxLength={200} placeholder={placeholder} spellCheck={false} onChange={(event) => onChange({ ...node, [key]: event.target.value })} className={fieldClass} data-flow-node={key} />
+    </label>
+  );
+  return (
+    <div className="flex flex-col gap-2" data-flow-element>
+      <div className="grid gap-2 @md:grid-cols-3">
+        {input("Id", "resourceId", "e.g. play_button")}
+        {input("Text", "text", "e.g. Play")}
+        {input("Description", "contentDesc", "e.g. Navigate up")}
+      </div>
+      <p className="text-meta leading-snug text-[var(--pc-muted)]">
+        Everything filled in has to fit. Record with App element to fill these from the screen. Android phones only; games often draw their own buttons and list none.
+      </p>
+      <div className="grid gap-2 @md:grid-cols-[minmax(0,1fr)_auto]">
+        <Segmented
+          label="Match its text and description"
+          name={`flow-node-${name}`}
+          value={node.mode}
+          onChange={(mode) => onChange({ ...node, mode })}
+          options={[
+            { id: "exact", label: "Exact", hint: "The whole text" },
+            { id: "contains", label: "Contains", hint: "Anywhere in it" },
+            { id: "regex", label: "Regex", hint: "A regular expression; saving keeps its first group" },
+          ]}
+        />
+        <label className="pc-choice-row gap-2 self-end border border-[var(--pc-line)] px-3 text-xs">
+          Match case
+          <Switch checked={node.caseSensitive} onChange={() => onChange({ ...node, caseSensitive: !node.caseSensitive })} aria-label="Match case" />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** What a step or a rule looks for, and where. `onFind` changes the way of looking. */
+function LookFields({ look, name, saved, onFind, onChange }: { look: FlowLook; name: string; saved: string[]; onFind: (find: FlowFind) => void; onChange: (look: FlowLook) => void }) {
+  const find = look.find ?? "ocr";
+  const set = (change: FlowLook) => onChange({ ...lookOf(look), ...change });
+  return (
+    <>
+      <Segmented
+        label="Find it by"
+        name={`flow-find-${name}`}
+        value={find}
+        onChange={onFind}
+        options={[
+          { id: "ocr", label: "Text", hint: "Read from the picture of the screen" },
+          { id: "templateMatch", label: "Picture", hint: "An icon or button that has no text" },
+          { id: "uiNode", label: "App element", hint: "What the Android app itself says is on the screen" },
+        ]}
+      />
+      {find === "ocr" && <MatchFields match={look.match ?? newMatch()} name={name} saved={saved} onChange={(match) => set({ match })} />}
+      {find === "templateMatch" && <PictureFields template={look.template} onChange={(template) => set({ template })} />}
+      {find === "uiNode" && (
+        <>
+          <NodeFields node={look.node ?? newNode()} name={name} onChange={(node) => set({ node })} />
+          <div className="flex flex-col gap-2 rounded-xl border border-[var(--pc-line)] p-2">
+            <label className="flex min-h-9 cursor-pointer items-center justify-between gap-2 text-xs text-[var(--pc-ink)]">
+              When it is not there, read the screen for text
+              <Switch
+                checked={Boolean(look.match)}
+                aria-label="When it is not there, read the screen for text"
+                onChange={() => set({ match: look.match ? undefined : newMatch([look.node?.text || look.node?.contentDesc || ""]) })}
+                data-flow-fallback
+              />
+            </label>
+            {look.match && <MatchFields match={look.match} name={`${name}-text`} label="Text to read instead" saved={saved} onChange={(match) => set({ match })} />}
+          </div>
+        </>
+      )}
+      <RoiFields roi={look.roi} onChange={(roi) => set({ roi })} />
+    </>
+  );
+}
+
+function ActionFields({ action, anchored, canSave = false, saved, onChange }: { action: FlowAction; anchored: boolean; canSave?: boolean; saved: string[]; onChange: (action: FlowAction) => void }) {
+  const types = (Object.keys(ACTION_LABEL) as FlowActionType[]).filter((t) => (t === "saveText" ? canSave : anchored || (t !== "tapMatch" && t !== "longPressMatch")));
   const pointFields = (label: string, value: { x: number; y: number }, set: (p: { x: number; y: number }) => void, min = 0) => (
     <>
       <NumField compact label={`${label} x`} suffix="%" value={pct(value.x)} min={min} max={100} onChange={(n) => set({ ...value, x: unit(n) })} />
@@ -218,8 +360,17 @@ function ActionFields({ action, anchored, onChange }: { action: FlowAction; anch
       {action.type === "text" && (
         <label className={labelClass}>
           Text to type
-          <input value={action.value} maxLength={300} onChange={(event) => onChange({ ...action, value: event.target.value })} className={fieldClass} />
-          <span className="text-meta leading-snug">No line breaks: press ENTER with a key step.</span>
+          <input value={action.value} maxLength={300} onChange={(event) => onChange({ ...action, value: event.target.value })} className={fieldClass} data-flow-type-text />
+          <span className="text-meta leading-snug">{savedHint(saved)} No line breaks: press ENTER with a key step.</span>
+        </label>
+      )}
+      {action.type === "saveText" && (
+        <label className={labelClass}>
+          Save as
+          <input value={action.variable} maxLength={32} placeholder="coins" spellCheck={false} onChange={(event) => onChange({ ...action, variable: cleanVariable(event.target.value) })} className={fieldClass} data-flow-variable />
+          <span className="text-meta leading-snug">
+            Later steps use it as {`{${action.variable || "name"}}`} in what they look for and type. A Regex saves its first group, e.g. (\d+) coins; with no text to look for, everything in the area is saved.
+          </span>
         </label>
       )}
       {action.type === "key" && (
@@ -254,18 +405,17 @@ function ActionFields({ action, anchored, onChange }: { action: FlowAction; anch
   );
 }
 
-function RuleFields({ step, steps, onChange }: { step: FlowStep; steps: FlowStep[]; onChange: (rules: FlowRule[]) => void }) {
+function RuleFields({ step, steps, saved, onChange }: { step: FlowStep; steps: FlowStep[]; saved: string[]; onChange: (rules: FlowRule[]) => void }) {
   const rules = step.rules ?? [];
-  const set = (at: number, change: Partial<FlowRule>) => onChange(rules.map((r, i) => (i === at ? { ...r, ...change } : r)));
+  const set = (at: number, rule: FlowRule) => onChange(rules.map((r, i) => (i === at ? rule : r)));
   return (
     <div className="flex flex-col gap-2">
-      <p className="text-meta text-[var(--pc-muted)]">Each look tries the rules in order; the first text found decides where to go.</p>
+      <p className="text-meta text-[var(--pc-muted)]">Each look tries the rules in order; the first one found decides where to go.</p>
       {rules.map((rule, i) => (
         <fieldset key={i} className="flex flex-col gap-2 rounded-xl border border-[var(--pc-line)] p-2" data-flow-rule={i + 1}>
           <legend className="px-1 text-meta font-semibold text-[var(--pc-ink)]">Rule {i + 1}</legend>
-          <MatchFields match={rule.match} name={`${step.id}-${i}`} onChange={(match) => set(i, { match })} />
-          <RoiFields roi={rule.roi} onChange={(roi) => onChange(rules.map((r, k) => (k !== i ? r : roi ? { ...r, roi } : { label: r.label, match: r.match, then: r.then })))} />
-          <TransitionField label="If shown" value={rule.then} steps={steps} self={step.id} onChange={(then) => set(i, { then })} />
+          <LookFields look={rule} name={`${step.id}-${i}`} saved={saved} onFind={(find) => set(i, withLook(rule, changeFind(rule, find)))} onChange={(look) => set(i, withLook(rule, look))} />
+          <TransitionField label="If shown" value={rule.then} steps={steps} self={step.id} onChange={(then) => set(i, { ...rule, then })} />
           {rules.length > 1 && (
             <GhostButton onClick={() => onChange(rules.filter((_, k) => k !== i))} className="self-start">
               <Trash2 className="size-3.5" aria-hidden /> Remove rule
@@ -296,7 +446,7 @@ function Issues({ issues }: { issues: FlowIssue[] }) {
   );
 }
 
-function StepEditor({ step, steps, issues, onChange }: { step: FlowStep; steps: FlowStep[]; issues: FlowIssue[]; onChange: (step: FlowStep) => void }) {
+function StepEditor({ step, steps, saved, issues, onChange }: { step: FlowStep; steps: FlowStep[]; saved: string[]; issues: FlowIssue[]; onChange: (step: FlowStep) => void }) {
   const patch = (change: Partial<FlowStep>) => onChange({ ...step, ...change });
   const reads = step.kind !== "action";
   return (
@@ -319,14 +469,11 @@ function StepEditor({ step, steps, issues, onChange }: { step: FlowStep; steps: 
         </label>
       </div>
       {(step.kind === "act" || step.kind === "assert") && (
-        <>
-          <MatchFields match={step.match ?? newMatch()} name={step.id} onChange={(match) => patch({ match })} />
-          <RoiFields roi={step.roi} onChange={(roi) => (roi ? patch({ roi }) : onChange((({ roi: _drop, ...rest }) => (void _drop, rest))(step)))} />
-        </>
+        <LookFields look={step} name={step.id} saved={saved} onFind={(find) => onChange(changeStepFind(step, find))} onChange={(look) => onChange(withLook(step, look))} />
       )}
       {step.kind === "assert" && (
         <Segmented
-          label="Passes when the text"
+          label="Passes when it"
           name={`flow-expect-${step.id}`}
           value={step.expect ?? "present"}
           onChange={(expect) => patch({ expect })}
@@ -336,9 +483,9 @@ function StepEditor({ step, steps, issues, onChange }: { step: FlowStep; steps: 
           ]}
         />
       )}
-      {step.kind === "act" && <ActionFields action={step.action ?? { type: "none" }} anchored onChange={(action) => patch({ action })} />}
-      {step.kind === "action" && <ActionFields action={step.action ?? { type: "key", key: "BACK" }} anchored={false} onChange={(action) => patch({ action })} />}
-      {step.kind === "branch" && <RuleFields step={step} steps={steps} onChange={(rules) => patch({ rules })} />}
+      {step.kind === "act" && <ActionFields action={step.action ?? { type: "none" }} anchored canSave={step.find !== "templateMatch"} saved={saved} onChange={(action) => patch({ action })} />}
+      {step.kind === "action" && <ActionFields action={step.action ?? { type: "key", key: "BACK" }} anchored={false} saved={saved} onChange={(action) => patch({ action })} />}
+      {step.kind === "branch" && <RuleFields step={step} steps={steps} saved={saved} onChange={(rules) => patch({ rules })} />}
       <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
         {reads && (
           <>
@@ -380,6 +527,7 @@ export function FlowSteps({
   const [fileError, setFileError] = useState<string | null>(null);
   const flow = draft.flow;
   const steps = flow.steps;
+  const saved = savedNames(flow);
   // An empty flow's "add a step" is what the empty box already says.
   const errors = steps.length ? issues.filter((i) => i.level === "error").length : 0;
   const general = steps.length ? issues.filter((i) => !i.stepId || !steps.some((s) => s.id === i.stepId)) : [];
@@ -442,8 +590,8 @@ export function FlowSteps({
       <div className="flex flex-wrap gap-1.5" data-flow-add>
         {(
           [
-            ["act", "Wait & tap text", <ScanText key="i" className="size-3.5" aria-hidden />],
-            ["assert", "Check text", <ScanText key="i" className="size-3.5" aria-hidden />],
+            ["act", "Wait & tap", <ScanSearch key="i" className="size-3.5" aria-hidden />],
+            ["assert", "Check", <ScanSearch key="i" className="size-3.5" aria-hidden />],
             ["branch", "Branch", <GitBranch key="i" className="size-3.5" aria-hidden />],
             ["action", "Action", <Zap key="i" className="size-3.5" aria-hidden />],
           ] as const
@@ -522,7 +670,7 @@ export function FlowSteps({
                         <Copy className="size-3.5" aria-hidden /> Duplicate
                       </GhostButton>
                     </div>
-                    <StepEditor step={step} steps={steps} issues={own} onChange={(next) => draft.edit((f) => ({ ...f, steps: f.steps.map((s) => (s.id === step.id ? next : s)) }))} />
+                    <StepEditor step={step} steps={steps} saved={saved} issues={own} onChange={(next) => draft.edit((f) => ({ ...f, steps: f.steps.map((s) => (s.id === step.id ? next : s)) }))} />
                   </>
                 )}
               </li>

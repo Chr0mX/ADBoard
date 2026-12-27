@@ -29,6 +29,40 @@ export interface FlowMatch {
   minSimilarity: number;
 }
 
+/** What a step looks with: text read from the picture, a small picture, or an element the Android app lists. */
+export type FlowFind = "ocr" | "templateMatch" | "uiNode";
+
+/** A picture cut from a phone's screen (`POST /api/macro/template`). */
+export interface FlowTemplate {
+  /** PNG, base64, without the `data:` part. */
+  image: string;
+  screenWidth: number;
+  screenHeight: number;
+  minSimilarity: number;
+  /** How much larger or smaller than expected it may be (0.1 is 10 %). */
+  scaleTolerance: number;
+}
+
+/** An element of the app: everything given has to fit. */
+export interface FlowNode {
+  text: string;
+  contentDesc: string;
+  resourceId: string;
+  mode: Exclude<FlowMatchMode, "fuzzy">;
+  caseSensitive: boolean;
+}
+
+/** Where a step or a branch rule looks, and for what. */
+export interface FlowLook {
+  roi?: FlowRoi;
+  /** Missing: text. */
+  find?: FlowFind;
+  /** The texts; with `uiNode`, looked for by OCR when the element is not there. */
+  match?: FlowMatch;
+  template?: FlowTemplate;
+  node?: FlowNode;
+}
+
 export type FlowAction =
   | { type: "tapMatch"; offset: FlowPoint }
   | { type: "longPressMatch"; offset: FlowPoint; durationMs: number }
@@ -38,6 +72,7 @@ export type FlowAction =
   | { type: "key"; key: string }
   | { type: "openApp"; packageName: string; activity: string; restart: boolean }
   | { type: "wait"; ms: number }
+  | { type: "saveText"; variable: string }
   | { type: "none" };
 
 export type FlowActionType = FlowAction["type"];
@@ -47,20 +82,16 @@ export interface FlowTransition {
   stepId?: string;
 }
 
-export interface FlowRule {
+export interface FlowRule extends FlowLook {
   label: string;
-  roi?: FlowRoi;
-  match: FlowMatch;
   then: FlowTransition;
 }
 
-export interface FlowStep {
+export interface FlowStep extends FlowLook {
   id: string;
   label: string;
   enabled: boolean;
   kind: FlowStepKind;
-  roi?: FlowRoi;
-  match?: FlowMatch;
   expect?: "present" | "absent";
   action?: FlowAction;
   rules?: FlowRule[];
@@ -100,7 +131,7 @@ export interface FlowEvent {
   deviceId: string;
   macroId: string;
   revision: number;
-  state: "step" | "looking" | "matched" | "action" | "retrying" | "finished" | string;
+  state: "step" | "looking" | "matched" | "saved" | "action" | "retrying" | "finished" | string;
   dryRun: boolean;
   stepId?: string;
   stepNumber: number;
@@ -119,4 +150,6 @@ export interface FlowEvent {
   elapsedMs: number;
   reason?: string;
   detail?: string;
+  /** The values saved so far, when one was just saved. */
+  vars?: Record<string, string>;
 }

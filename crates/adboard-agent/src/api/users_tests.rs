@@ -277,6 +277,12 @@ async fn full_admin_on_a_phone_may_use_phone_wide_operations_and_nothing_server_
         ("POST", "/api/macro/preview"),
         ("POST", "/api/macro/validate"),
         ("POST", "/api/macro/convert"),
+        ("POST", "/api/macro/template"),
+        ("POST", "/api/macro/locate"),
+        ("GET", "/api/macro/hooks"),
+        ("POST", "/api/macro/hooks/abc"),
+        ("DELETE", "/api/macro/hooks/abc"),
+        ("PUT", "/api/ocr/settings"),
         ("GET", "/api/ios/tools"),
         ("POST", "/api/quiet-cycle/stop"),
     ] {
@@ -795,7 +801,7 @@ async fn a_phone_admin_manages_only_their_phone_and_cannot_hand_out_more_than_th
     let w = world();
     let (alice_id, alice) = w.user("alice", UserRole::Standard);
     let (bob_id, bob) = w.user("bob", UserRole::Standard);
-    let (_, carol) = w.user("carol", UserRole::Standard);
+    let (_, _carol) = w.user("carol", UserRole::Standard);
     w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
     w.auth.access.set_grant(&bob_id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
     let lab = w.auth.access.create_group("Lab", None).unwrap();

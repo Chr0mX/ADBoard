@@ -28,6 +28,7 @@ import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { HealthBody } from "@/components/adboard/desk/health-limits";
 import { AutoRulesBody } from "@/components/adboard/desk/auto-rules";
+import { TextReadingBody } from "@/components/adboard/desk/text-reading";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccessBody } from "@/components/adboard/desk/access-settings";
@@ -361,6 +362,11 @@ export function SettingsPanel() {
         <VirtualDisplayCard />
 
         <IosToolsCard />
+
+        <section className={CARD} data-settings-text>
+          <h3 className={CARD_TITLE}>Text reading</h3>
+          <TextReadingBody />
+        </section>
 
         <NotificationsCard />
 

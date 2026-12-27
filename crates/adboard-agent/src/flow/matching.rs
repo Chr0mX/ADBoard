@@ -4,11 +4,15 @@
 
 use super::schema::{MatchMode, MatchSpec};
 use crate::ocr::{self, Area, TextLine, TextQuery};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Found {
     /// The matched text as read.
     pub text: String,
+    /// What a "save text" step keeps: a pattern's first group, else the whole line.
+    pub value: String,
     /// 1.0 except in fuzzy mode.
     pub similarity: f64,
     /// The engine's own, when it reports one.
@@ -32,7 +36,7 @@ pub fn find(lines: &[TextLine], spec: &MatchSpec) -> Result<Vec<Found>, String> 
         return Ok(ocr::find_matches(lines, &query)?
             .into_iter()
             .filter(|m| sure(&lines[m.line]))
-            .map(|m| Found { similarity: 1.0, confidence: lines[m.line].confidence, area: m.area, line: m.line, text: m.text })
+            .map(|m| Found { similarity: 1.0, confidence: lines[m.line].confidence, area: m.area, line: m.line, text: m.text, value: m.value })
             .collect());
     }
 
@@ -58,13 +62,21 @@ pub fn find(lines: &[TextLine], spec: &MatchSpec) -> Result<Vec<Found>, String> 
             if similarity + 1e-9 < needed {
                 continue;
             }
-            let found = Found { text: chars[start..end].iter().collect(), similarity, confidence: line.confidence, area: ocr::span_area(line, start, end), line: index };
+            let found = Found { text: chars[start..end].iter().collect(), value: line.text.clone(), similarity, confidence: line.confidence, area: ocr::span_area(line, start, end), line: index };
             out.push((start, found));
         }
     }
     out.sort_by(|a, b| b.1.similarity.total_cmp(&a.1.similarity).then(a.1.line.cmp(&b.1.line)).then(a.0.cmp(&b.0)));
     out.dedup_by(|a, b| a.0 == b.0 && a.1.line == b.1.line);
     Ok(out.into_iter().map(|(_, f)| f).collect())
+}
+
+/// All text of the screen (or area) as one match, in reading order.
+pub fn everything(lines: &[TextLine]) -> Option<Found> {
+    let first = lines.first()?;
+    let area = lines.iter().skip(1).fold(first.area, |all, line| all.union(&line.area));
+    let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
+    Some(Found { value: text.clone(), text, similarity: 1.0, confidence: None, area, line: 0 })
 }
 
 /// Folds what OCR commonly confuses: `0`/`O`, and `1`/`l`/`I`/`|`.

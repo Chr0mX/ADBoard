@@ -81,44 +81,83 @@ Each step has:
 
 ### How it reads
 
-- The agent takes a screenshot over ADB (`screencap`, as the Screenshot tool does), crops it to the area and recognizes the text on the ADBoard computer with [ocrs](https://github.com/robertknight/ocrs): offline, CPU only, no extra program to install. A full 1080×2400 screen takes about half a second on a 4-core PC; an area is faster.
+- The agent takes a screenshot over ADB (`screencap`, as the Screenshot tool does), crops it to the area and recognizes the text on the ADBoard computer with the text engine chosen in **Settings → Text reading** ([below](#text-engines)): offline, CPU only, no extra program to install. A full 1080×2400 screen takes the built-in engine about half a second on a 4-core PC; an area is faster.
 - Boxes are 0–1 of the screen in its current rotation, the same space touches use, so a found text is tapped in the right place on any resolution, density or orientation.
-- One recognition runs at a time (it already uses every core); phones queue for it. A screen that has not changed since that phone's last read reuses that read's text instead of recognizing it again.
+- The built-in engine recognizes one screen at a time (it already uses every core) and phones queue for it. PaddleOCR reads one screen per 4 cores at the same time, up to 4. A screen that has not changed since that phone's last read reuses that read's text instead of recognizing it again.
 - **Stop** ends a wait at once, even in the middle of a read. **Pause** holds a wait too, and paused time does not count against its timeout or the tab's time limit.
 - The connection check runs before every read. An unplugged phone ends its own run with "Phone disconnected". Up to 3 failed screenshots in a row are retried; then the step fails with the reason.
 - Several phones running the same tab each read their own screen and branch on their own: runs are per phone.
-- Phones on another host are read by that host (its ADB and models).
+- Phones on another host are read by that host (its ADB, its models, and the engine chosen there).
+
+### Text engines
+
+| | ocrs (built in) | PaddleOCR (optional) |
+|---|---|---|
+| Reads | Latin letters, digits, common punctuation | also Chinese, Japanese, accented Latin letters and many stylized fonts |
+| Says how sure it is | no | yes, for every line: a flow's **Lowest confidence** and the MCP server's `confidence` work |
+| Models | 12 MB, `make fetch-deps` | 31 MB, `make fetch-paddle-ocr` (Windows: `scripts\fetch-deps.ps1 -PaddleOcr`) |
+
+Both run inside ADBoard on the same runtime ([rten](https://github.com/robertknight/rten)): PaddleOCR needs its model files, not Python or PaddlePaddle. **Settings → Text reading** shows which engines have their models and switches between them at once, without a restart. A Global Admin's choice is saved in `config/ocr.json`; `ADBOARD_OCR_ENGINE=ocrs` or `paddle` fixes it, and the page then only shows it. Every ADBoard computer has its own choice, for its own phones.
+
+PaddleOCR often leaves out the space between two words of a button ("PLAYNOW"). **Fuzzy** in a flow forgives that; with **Contains** look for one of the words. For Korean, Cyrillic, Arabic or Thai exchange its recognition model, as `tools/ocr-paddle/README.md` says. Neither engine reads text that is turned.
 
 ### Setup
 
-The two model files (12 MB) are not part of the source or the build. `make fetch-deps` (Windows: `scripts\fetch-deps.ps1`) downloads them, checks their checksums and puts them in `tools/ocr/` (Linux) and `dist/windows/vendor/ocr/` (Windows pack). To keep them elsewhere, set `ADBOARD_OCR_MODELS` to their folder. Without them, text steps fail with a note that says how to install them, and the step editor shows the same note. Touch steps never need them.
+The two model files of the built-in engine (12 MB) are not part of the source or the build. `make fetch-deps` (Windows: `scripts\fetch-deps.ps1`) downloads them, checks their checksums and puts them in `tools/ocr/` (Linux) and `dist/windows/vendor/ocr/` (Windows pack). To keep them elsewhere, set `ADBOARD_OCR_MODELS` to their folder. Without them, text steps fail with a note that says how to install them, and the step editor shows the same note. Touch steps never need them.
 
-The models read Latin letters, digits and common punctuation (English and most Western languages without accents). Text in other scripts, very small text and stylized game fonts may not be read; try **Read screen** first, and prefer **Contains** with a short, distinctive part of the text.
+Very small text and some game fonts may not be read by either engine; try **Read screen** first, and prefer **Contains** with a short, distinctive part of the text. For a button without text, use a flow step that looks for a [picture](#text-picture-or-app-element).
 
 The mock fleet (`ADBOARD_FORCE_MOCK=1`) has no screens: every mock phone "shows" the same sample lines (Settings, Wi-Fi Connected, Sign in, Continue, Cancel OK…), so text steps can be tried without phones.
 
 ### Adding another engine
 
-`crates/adboard-agent/src/ocr.rs` has a small `TextEngine` trait (`recognize(image) → lines with boxes`). The capture, cropping, caching and matching around it, and the macro runner, don't depend on the engine, so another engine or other models only need a new implementation of that trait. Lines carry an optional confidence for engines that report one (ocrs does not).
+`crates/adboard-agent/src/ocr/mod.rs` has a small `TextEngine` trait (`recognize(image) → lines with boxes`, and how many recognitions may run at once). The capture, cropping, caching and matching around it, and the macro runner, don't depend on the engine, so another engine only needs a new implementation of that trait (`ocr/paddle.rs` is one) and an entry in `EngineId`. Lines carry an optional confidence for engines that report one.
 
 ## Flow macros (v2)
 
-**New flow** (beside **New macro**) makes a macro that is a small state machine over what the screen shows: wait for a text and tap it, check that it worked, branch on a popup, retry, give up. A flow uses positions from 0 to 1, so it works on other screen sizes without a reference screen. **Make a flow copy** (the macro's **…** menu) converts an existing macro into a new flow; the original is left as it is. Multi-touch steps and Read text steps cannot be converted: they are listed and nothing is copied.
+**New flow** (beside **New macro**) makes a macro that is a small state machine over what the screen shows: wait for a text, a picture or an element of the app and tap it, check that it worked, branch on a popup, retry, give up. A flow uses positions from 0 to 1, so it works on other screen sizes without a reference screen. **Make a flow copy** (the macro's **…** menu) converts an existing macro into a new flow; the original is left as it is. **Read text** steps become steps that [save a value](#saved-values), with the same name. Multi-touch steps cannot be converted: they are listed and nothing is copied.
 
 ### Steps
 
 | Kind | Does |
 |---|---|
-| **Wait for text, then act** | reads until a text shows, then taps or long-presses it (with an offset), or does another action |
-| **Check text** | passes when a text is shown, or is gone. Put it after an important tap to confirm it worked |
+| **Wait for something, then act** | looks until it shows, then taps or long-presses it (with an offset), saves its text, or does another action |
+| **Check the screen** | passes when something is shown, or is gone. Put it after an important tap to confirm it worked |
 | **Act without reading** | tap a spot, swipe, type text, press a key, open an app, wait |
-| **Branch** | up to 10 rules tried in order on each look; the first text found decides where to go |
+| **Branch** | up to 10 rules tried in order on each look; the first one found decides where to go |
 
-Actions are: tap or long press the text, tap, swipe, type text (up to 300 bytes, no line breaks), press a key (from a fixed list; `POWER` is left out, use `SLEEP` / `WAKEUP`), open an app, wait, nothing. Text is typed over the scrcpy control socket, never through a shell.
+Actions are: tap or long press what was found, save its text, tap, swipe, type text (up to 300 bytes, no line breaks), press a key (from a fixed list; `POWER` is left out, use `SLEEP` / `WAKEUP`), open an app, wait, nothing. Text is typed over the scrcpy control socket, never through a shell.
 
-**Match** is Contains, Exact words, Regex or **Fuzzy** (edit distance that also forgives `0`/`O` and `1`/`l`/`I`; the **lowest similarity** defaults to 85 %). **Lowest confidence** only applies to OCR engines that report a confidence; the built-in one (ocrs) does not, so it has no effect with it.
+### Text, picture or app element
 
-Each reading step has **Keep looking for** (0 looks once), **Look every**, **Retries** and **Wait before retry** (doubled each time). It ends with one of **Next step**, **Go to step**, **End the run (done)** or **Fail the run**, separately for success, timeout and error.
+**Find it by** chooses how a step (or one rule of a branch) finds its target:
+
+| | Looks for | Good for |
+|---|---|---|
+| **Text** | text read from the picture of the screen | anything with words on it |
+| **Picture** | a small picture cut from a phone's screen | icons, health bars, buttons without text |
+| **App element** | what the Android app itself says is on the screen: an element's id, text or description | ordinary apps; exact and independent of fonts and language when it has an id |
+
+- **Text**: Match is Contains, Exact words, Regex or **Fuzzy** (edit distance that also forgives `0`/`O` and `1`/`l`/`I`; the **lowest similarity** defaults to 85 %). **Lowest confidence** needs a [text engine](#text-engines) that says how sure it is; with the built-in one the field is switched off and says so.
+- **Picture**: compared in colour, so a greyed-out button is not the active one. **Lowest likeness** defaults to 85 %. On a phone with another resolution the picture is looked for at the size it should have there, and at two sizes on each side of it within **Size may differ** (10 % by default). When several places are equally alike, the one nearest to the middle of the step's area is meant; on the whole screen, the topmost. A picture is 12 to 400 pixels on each side and at most 48 KB; the pictures of one flow together at most about 1 MB. It is saved inside the macro, so exports carry it. A search that takes over 8 s ends with an error: give the step an area.
+- **App element** (Android only): everything filled in has to fit. The id can be written as `play_button` or `com.example.game:id/play_button`. The list comes from `uiautomator dump`, which waits for the screen to hold still, so it takes a second or more and can fail on a screen that keeps moving; it is asked for at most once per picture and given up after 12 s. Games that draw their own screen list nothing. With **When it is not there, read the screen for text** the step then looks for a text instead. An iPhone or a virtual display has no such list, and the step fails saying so.
+
+All three work in steps, branch rules, **Record**, **Dry run** and on phones of another host (which looks for itself). Taps rest on the same screenshot checks whichever way the target was found.
+
+### Saved values
+
+**Save its text as a value** keeps the text that was found under a name (letters, digits and `_`): with **Regex** its first group, e.g. `(\d+) coins`; otherwise the whole line or the element's text; with no text to look for, everything in the area. Later steps write `{name}` in a text or element they look for, or in text they type.
+
+- A value is one line of at most 200 characters without control characters, and a flow keeps at most 32. In a regex a value stands for exactly its own characters.
+- A `{name}` nothing saves stays as it is written and is shown as a warning; in a regex it is an error.
+- Typing an empty value, or more than 300 bytes with the values filled in, ends the step with an error.
+- When a step that saves runs out of time, the old value is cleared, so a later step does not go on with yesterday's number.
+- Values are typed over the scrcpy control socket like other text. They are not filled into app names, activities or anything else that reaches a shell.
+- They live as long as the run. The run's status and the trace show them.
+
+### Trying again
+
+Each step that looks has **Keep looking for** (0 looks once), **Look every**, **Retries** and **Wait before retry** (doubled each time). It ends with one of **Next step**, **Go to step**, **End the run (done)** or **Fail the run**, separately for success, timeout and error.
 
 ### Limits and safety
 
@@ -135,13 +174,22 @@ A run ends with one reason: `completed`, `aborted`, `ocrTimeout`, `staleFrame`, 
 
 ### Record, dry run, test
 
-**Record** freezes the phone's screen. Click a text to add "wait for it, then tap it"; click elsewhere for a fixed tap; hold for a long press; drag for a swipe. **Picks an area** drags a rectangle to read only there. The agent reads the frozen picture with the same crop, OCR and matching a run uses. With **Send to phone** (on by default) the gesture is also sent, so you can record the next screen.
+**Record** freezes the phone's screen. Click a text to add "wait for it, then tap it"; click elsewhere for a fixed tap; hold for a long press; drag for a swipe. **Find it again by** says how the recorded step finds its target: with **Picture** a click cuts a small square around it, with **App element** it names the element under it (its id if that is unique, else with its text). **Picks an area** drags a rectangle: to read only there, or to cut exactly that as the picture; **Use for step N** (or rule N of a branch) puts it into the selected step. **Find step N** looks for the selected step on the frozen screen and draws every place with its likeness. The agent does all of this with the same crop, reading and matching a run uses. With **Send to phone** (on by default) the gesture is also sent, so you can record the next screen.
 
-**Dry run** plays the whole flow (reads, matches, retries, timeouts, branches) and draws where it would touch, but sends nothing. It cannot change the screen, so steps that wait for a later screen time out; use **Test from step N** for those.
+**Dry run** plays the whole flow (looks, matches, saved values, retries, timeouts, branches) and draws what it found and where it would touch, but sends nothing. It cannot change the screen, so steps that wait for a later screen time out; use **Test from step N** for those.
 
 The studio keeps your edits as a draft until **Save** (one version per save). **Export flow JSON** / **Import flow JSON** move a flow between macros or ADBoards; a saved flow is also part of the usual macro export, as format 3 (older ADBoards refuse it rather than drop it).
 
 Flows need the ADBoard agent and Android phones (screen reading uses ADB). Phones on another host are read by that host, which must run this version too.
+
+## Resume after a restart
+
+A macro's **Settings** has **Resume after ADBoard restarts**, off for every macro until you turn it on. While such a macro plays, ADBoard notes it with its phone in `config/macro_resume.json`; a run that ends or that you stop is crossed out. What is still noted when ADBoard starts again (after a crash, an update or a reboot) is played again **from its first step**, on each phone once it has been connected for 10 seconds.
+
+- A phone that does not come back within an hour is left alone. So is one that somebody started something else on meanwhile.
+- The same macro is resumed on a phone at most 3 times an hour, so a macro that takes ADBoard down with it does not do so for ever.
+- Dry runs and single steps are not resumed, and nothing is while this ADBoard is in Agent mode.
+- Events has `macro.resumed`, and `macro.resume_skipped` with the reason.
 
 ## Live view
 
@@ -207,11 +255,16 @@ Agent API (the UI uses these; all need the session token):
 | `POST /api/macro/devices/{deviceId}/start` `{tab? \| tabId?, dryRun?, fromStepId?}` | Start one phone. No body plays its saved choice. 409 if it is busy, 400 if offline |
 | `POST /api/macro/devices/{deviceId}/stop\|pause\|resume` | Act on one phone only |
 | `POST /api/macro/queue/run\|stop` | Play the saved queue from the start, or end it (Global Admin). 409 when it is empty or already playing |
-| `GET /api/ocr/status` | Whether text steps can read screens (models found) |
+| `GET /api/ocr/status` | Whether text steps can read screens, with which engine, whether it reports a confidence, and which engines have their models |
+| `PUT /api/ocr/settings` `{engine}` | Choose `ocrs` or `paddle` (Global Admin). 400 while its models are missing or `ADBOARD_OCR_ENGINE` fixes it |
 | `POST /api/macro/validate` `{flow}` | Errors and warnings of a flow (Global Admin) |
 | `POST /api/macro/convert` `{tab}` | An original macro as a new flow, or the steps that cannot be (Global Admin) |
 | `POST /api/macro/snapshot` `{deviceId}` | Freeze a phone's screen for the studio (Global Admin) |
-| `POST /api/macro/preview` `{snapshotId, roi?, match?}` | The text and matches in an area of that picture (Global Admin) |
+| `POST /api/macro/preview` `{snapshotId, roi?, find?, match?, template?, node?}` | The text (or the app's elements) in an area of that picture, and where a step's target is (Global Admin) |
+| `POST /api/macro/template` `{snapshotId, roi}` | That area as the picture of a step (Global Admin) |
+| `POST /api/macro/locate` `{deviceId, roi?, template?}` | Where a picture is on a phone's screen now, or the app's elements (Global Admin; a controller asks its agents with it) |
+| `GET /api/macro/hooks` · `POST` / `DELETE /api/macro/hooks/{scheduleId}` | Which schedules have a web address; make a new one (its key is in the answer once); remove it (Global Admin) |
+| `POST /hooks/macro/{scheduleId}` | Start what that schedule plays. No sign-in: the key goes in `Authorization: Bearer …` or `?key=` ([below](#when-something-happens)) |
 | `POST /api/ocr/read` `{deviceId, area?, query?}` | The text on a phone's screen now, as lines with 0–1 boxes, and the query's matches |
 
 **Repeat** sits next to the Run button, in the Macros editor and in the Control panel:
@@ -261,13 +314,16 @@ Exporting back to Auto Clicker writes the same structure. A multi-touch step bec
 
 ## Queue and schedules
 
-The **Queue** plays tabs one after another, each on its own ticked phones. **Schedule** starts a tab (on its ticked phones) or the queue by itself. Both run on the agent, with no browser open.
+The **Queue** plays tabs one after another, each on its own ticked phones. **Schedule** starts a tab (on its ticked phones) or the queue by itself, at a time or when something happens. Both run on the agent, with no browser open.
 
-| Repeat | Runs |
+| When | Runs |
 |---|---|
 | Once | At the date and time given |
 | Every… | Every N minutes (1–1440) from a start time |
 | Cron expression | Whenever a cron expression matches, e.g. `0 8 * * 1-5` (weekdays at 08:00). **Preset** fills in common ones |
+| A phone connects | On that phone, once it has stayed connected for **Wait first** (10 s unless changed, up to 10 min) |
+| An app crashes | On that phone, after the same wait. **Only this app** takes a package name |
+| A web address is called | When another program sends a POST request to the schedule's own address |
 
 Cron expressions have five fields: minute (0–59), hour (0–23), day of month (1–31), month (1–12 or `jan`–`dec`), day of week (0–7 or `sun`–`sat`; 0 and 7 are Sunday). Each field takes `*`, a value, a list (`1,15`), a range (`mon-fri`), or a step (`*/15`, `8-18/2`, `5/20`). The shortcuts `@hourly`, `@daily`, `@weekly`, `@monthly` and `@yearly` work too. When both day fields are set, a day matches if either does: `0 9 1 * mon` is the 1st of the month and every Monday.
 
@@ -278,6 +334,23 @@ Cron expressions have five fields: minute (0–59), hour (0–23), day of month 
 - **Edit** (pencil) loads a schedule into the form; **Save** changes it and starts it over.
 
 `GET /api/macro/cron?expr=…&count=3` checks an expression and returns its next runs on the agent's clock.
+
+### When something happens
+
+- **Not again for** (5 minutes unless changed, at least 10 s) keeps a phone with a loose cable, or a game that crashes at every start, from starting a macro over and over. It counts per schedule and, for phone events, per phone. It starts afresh when ADBoard restarts.
+- Phone events play one macro, only on the phone it happened to, and only when that phone is ticked in the macro. A phone that disconnects during the wait is left alone; its return is a new event.
+- Phones of another ADBoard agent count too.
+- A **web address** is shown once, when the schedule is added or when you press the key button for a new one (the old one then stops working). ADBoard keeps only a hash of its key, in `config/macro-hooks.json`. Whoever has the address can start that one schedule and nothing else. Deleting the schedule ends it.
+
+```bash
+curl -X POST "http://192.168.1.20:3848/hooks/macro/g6zjdefg?key=…"
+# or, so that the key does not end up in a proxy's log:
+curl -X POST -H "Authorization: Bearer …" http://192.168.1.20:3848/hooks/macro/g6zjdefg
+```
+
+It answers `200` with what was started, `409` with the reason when nothing was (too soon, phone offline, turned off), `404` for an unknown address or a wrong key, and `429` after too many calls or wrong keys. Behind a reverse proxy that asks for its own sign-in, let `/hooks/` through.
+
+An older ADBoard that opens these schedules never starts them: it sees a date in the far future.
 
 ## Sharing and versions
 

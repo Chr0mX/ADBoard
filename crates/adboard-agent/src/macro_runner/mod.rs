@@ -226,6 +226,9 @@ pub struct MacroTab {
     /// a run starts, so a broken flow never stops the other tabs loading.
     #[serde(default)]
     pub flow: Option<serde_json::Value>,
+    /// Start it again when ADBoard was restarted while it played (`macro_resume`).
+    #[serde(default)]
+    pub resume_on_restart: bool,
 }
 
 fn default_scale() -> String {
@@ -1369,6 +1372,7 @@ impl MacroRuns {
         let recorded = how.only_step_id.is_none() && !how.dry_run;
         if recorded {
             let s = snapshot.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            crate::macro_resume::started(&tab, &device_id);
             crate::events::record(run_event(&s, "macro.started", Severity::Info, format!("{} started on {}", s.tab_name, s.device_name)));
         }
         tokio::spawn(async move {
@@ -1383,6 +1387,7 @@ impl MacroRuns {
                         last.message = Some("The run ended unexpectedly".into());
                     }
                     if self.3 {
+                        crate::macro_resume::ended(&self.1);
                         record_run_end(&last);
                     }
                     self.0.finished.lock().unwrap_or_else(|e| e.into_inner()).insert(self.1.clone(), last);

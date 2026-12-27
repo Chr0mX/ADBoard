@@ -78,23 +78,69 @@ pub(super) async fn flow_snapshot(State(state): State<AppState>, ctx: Ctx, Json(
 #[serde(rename_all = "camelCase")]
 pub(super) struct PreviewBody {
     snapshot_id: String,
-    #[serde(default)]
-    roi: Option<schema::Roi>,
-    #[serde(default, rename = "match")]
-    matching: Option<schema::MatchSpec>,
+    #[serde(flatten)]
+    look: snapshots::Look,
 }
 
-/// POST /api/macro/preview — the text in an area of a snapshot, and its matches.
+/// POST /api/macro/preview — the text (or elements) in an area of a snapshot, and where a step's target is.
 pub(super) async fn flow_preview(State(state): State<AppState>, ctx: Ctx, Json(body): Json<PreviewBody>) -> Response {
-    let issues = validate::check_preview(body.roi.as_ref(), body.matching.as_ref());
+    let issues = validate::check_preview(body.look.roi.as_ref(), body.look.target());
     if validate::has_errors(&issues) {
         return auth_error(StatusCode::BAD_REQUEST, &validate::summary(&issues));
     }
     if let Some(response) = limited(&ctx, "preview", 40) {
         return response;
     }
-    match snapshots::preview(&state, &body.snapshot_id, body.roi, body.matching).await {
+    match snapshots::preview(&state, &body.snapshot_id, body.look).await {
         Ok(preview) => Json(preview).into_response(),
+        Err(failed) => refused(failed),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TemplateBody {
+    snapshot_id: String,
+    roi: schema::Roi,
+}
+
+/// POST /api/macro/template — an area of a snapshot as the picture a step looks for.
+pub(super) async fn flow_template(State(state): State<AppState>, ctx: Ctx, Json(body): Json<TemplateBody>) -> Response {
+    let issues = validate::check_preview(Some(&body.roi), schema::Target { find: schema::FindBy::Ocr, matching: None, template: None, node: None });
+    if validate::has_errors(&issues) {
+        return auth_error(StatusCode::BAD_REQUEST, &validate::summary(&issues));
+    }
+    if let Some(response) = limited(&ctx, "preview", 40) {
+        return response;
+    }
+    match snapshots::cut(&state, &body.snapshot_id, body.roi).await {
+        Ok(template) => Json(template).into_response(),
+        Err(snapshots::Failed::Other(why)) => auth_error(StatusCode::BAD_REQUEST, &why),
+        Err(failed) => refused(failed),
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LocateBody {
+    device_id: String,
+    #[serde(default)]
+    roi: Option<schema::Roi>,
+    #[serde(default)]
+    template: Option<schema::TemplateSpec>,
+}
+
+/// POST /api/macro/locate — where a picture is on a phone's screen now, or the app's elements. A controller asks this
+/// for the flows it runs on this computer's phones.
+pub(super) async fn flow_locate(State(state): State<AppState>, Json(body): Json<LocateBody>) -> Response {
+    let find = if body.template.is_some() { schema::FindBy::TemplateMatch } else { schema::FindBy::UiNode };
+    let issues = validate::check_preview(body.roi.as_ref(), schema::Target { find, matching: None, template: body.template.as_ref(), node: None });
+    if validate::has_errors(&issues) {
+        return auth_error(StatusCode::BAD_REQUEST, &validate::summary(&issues));
+    }
+    let roi = body.roi.map(crate::ocr::Area::from).unwrap_or(crate::ocr::Area::FULL);
+    match snapshots::locate(&state, &body.device_id, roi, body.template).await {
+        Ok(located) => Json(located).into_response(),
         Err(failed) => refused(failed),
     }
 }

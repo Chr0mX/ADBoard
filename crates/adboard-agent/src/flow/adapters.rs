@@ -1,8 +1,12 @@
 //! The engine's ports on the agent: screenshots over ADB, the agent's OCR, and
 //! the same input paths browsers use. No new ADB, scrcpy or OCR code.
 
+use super::matching::Found;
+use super::nodes::{self, UiNode};
 use super::ports::*;
 use super::runner::FlowPhone;
+use super::schema::TemplateSpec;
+use super::snapshots;
 use crate::device_manager::{AppState, GestureOptions};
 use crate::macro_runner::{RunControl, RunDevice};
 use crate::ocr::{self, Area, ReadErrorKind, TextLine};
@@ -84,6 +88,38 @@ impl OcrEngine for AgentOcr {
                 Err(error) if error.kind == ReadErrorKind::Failed => Err(OcrError::Failed(error.message)),
                 Err(error) => Err(OcrError::Unavailable(error.message)),
             }
+        })
+    }
+
+    fn find_picture<'a>(&'a self, frame: &'a Frame, roi: Area, spec: &'a TemplateSpec) -> BoxFuture<'a, Result<Option<Found>, OcrError>> {
+        Box::pin(async move {
+            match &frame.pixels {
+                Some(pixels) => search_picture(Some(pixels.clone()), roi, spec.clone()).await,
+                None => Ok(self.ask_host(roi, Some(spec)).await?.found),
+            }
+        })
+    }
+
+    fn elements<'a>(&'a self, frame: &'a Frame) -> BoxFuture<'a, Result<Vec<UiNode>, OcrError>> {
+        Box::pin(async move {
+            if frame.pixels.is_none() {
+                return Ok(self.ask_host(Area::FULL, None).await?.nodes);
+            }
+            let device = find(&self.state, &self.device_id).await.ok_or_else(|| OcrError::Failed("Phone disconnected".into()))?;
+            let adb = self.state.inner.adb_path.clone().ok_or_else(|| OcrError::Unavailable("adb is not available".into()))?;
+            nodes::dump(&adb, &device.serial, (frame.width, frame.height)).await.map_err(OcrError::Failed)
+        })
+    }
+}
+
+impl AgentOcr {
+    /// Ask the host that has the phone, for a picture or its elements.
+    async fn ask_host(&self, roi: Area, template: Option<&TemplateSpec>) -> Result<snapshots::Located, OcrError> {
+        snapshots::locate(&self.state, &self.device_id, roi, template.cloned()).await.map_err(|failed| match failed {
+            snapshots::Failed::Unavailable(m) => OcrError::Unavailable(m),
+            snapshots::Failed::NoPhone => OcrError::Failed("Phone disconnected".into()),
+            snapshots::Failed::NoSnapshot => OcrError::Unavailable("the computer with this phone runs an older ADBoard: update it first".into()),
+            snapshots::Failed::Other(m) => OcrError::Failed(m),
         })
     }
 }

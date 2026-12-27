@@ -35,6 +35,8 @@ Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set;
 | `ADBOARD_ALLOWED_HOSTS` | unset | Comma-separated host names (for example `adboard.local`) allowed to load the token without a password. IP addresses and `localhost` are always allowed |
 | `ADBOARD_MAX_VIRTUAL_DISPLAYS` | `1` | Extra Android displays (virtual displays) allowed per phone, 1 to 4. Can also be set in Settings, which takes priority. See [virtual-display.md](virtual-display.md) |
 | `ADBOARD_OCR_MODELS` | vendored `tools/ocr` / `vendor/ocr` | Folder with `text-detection.onnx` and `text-recognition.onnx` (or the older `.rten` pair) for macro text steps |
+| `ADBOARD_OCR_ENGINE` | unset | `ocrs` or `paddle`: the text engine to use. Unset, it is chosen in Settings. See [Text engines](macros.md#text-engines) |
+| `ADBOARD_PADDLE_MODELS` | vendored `tools/ocr-paddle` / `vendor/ocr-paddle` | Folder with PaddleOCR's `detection.onnx`, `recognition.onnx` and `recognition.yml` |
 | `NEXT_PUBLIC_AGENT_URL` | unset | UI → **controller** base URL |
 | `HTTPS_PROXY` / `NO_PROXY` | unset | Proxy for outgoing notifications (`http://` proxies), and the hosts to reach without it. See [monitoring.md](monitoring.md#delivery) |
 
@@ -156,8 +158,12 @@ Operations of `/api/device/command`:
 | POST | `/api/macro/devices/{id}/{start\|stop\|pause\|resume}` | Control | One phone |
 | POST | `/api/macro/queue/{run\|stop}` | Global Admin | Play the saved queue from the start (409 while it is running), or end it |
 | GET | `/api/macro/cron` | Global Admin | `?expr=&count=`: check a schedule and list its next runs |
-| POST | `/api/macro/validate` · `/api/macro/convert` · `/api/macro/snapshot` · `/api/macro/preview` | Global Admin | The flow studio |
-| GET | `/api/ocr/status` | signed in | Whether text steps can read screens here (models installed) |
+| POST | `/api/macro/validate` · `/api/macro/convert` · `/api/macro/snapshot` · `/api/macro/preview` · `/api/macro/template` · `/api/macro/locate` | Global Admin | The flow studio, and a controller looking for pictures and elements on an agent's phones |
+| GET | `/api/macro/hooks` | Global Admin | The schedules that have a web address |
+| POST / DELETE | `/api/macro/hooks/{scheduleId}` | Global Admin | A new web address (the key is in this answer only); remove it |
+| POST | `/hooks/macro/{scheduleId}` | the key | Start what that schedule plays: `Authorization: Bearer …` or `?key=`. See [macros.md](macros.md#when-something-happens) |
+| GET | `/api/ocr/status` | signed in | Whether text steps can read screens here, and the text engines there are |
+| PUT | `/api/ocr/settings` | Global Admin | `{engine}`: `ocrs` or `paddle` |
 | POST | `/api/ocr/read` | View | The text on a phone's screen now: `{deviceId, area?, query?}` → lines with 0–1 boxes, and the query's matches |
 | GET / PUT | `/api/store/{name}` | Global Admin | Shared macros, scripts, queue, schedules and settings (revisions; a stale save gets 409 with the current copy). Anyone signed in may read `macros` |
 | GET | `/api/store/{name}/history` | Global Admin | Earlier saved versions |

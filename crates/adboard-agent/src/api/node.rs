@@ -123,7 +123,10 @@ pub(super) async fn controller_test(State(state): State<AppState>, Path(id): Pat
 /// In Agent mode the fleet-wide tools are off, whatever a page asks.
 pub(super) async fn mode_gate(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let controller_only = ["/api/macro/", "/api/ocr/", "/api/quiet-cycle"].iter().any(|prefix| path.starts_with(prefix));
+    // The controller reads this computer's screens for its own macros, with the text engine chosen here (`/api/ocr/`);
+    // only the tools that act for themselves are off.
+    let for_the_controller = matches!(path, "/api/macro/snapshot" | "/api/macro/preview" | "/api/macro/template" | "/api/macro/locate");
+    let controller_only = !for_the_controller && ["/api/macro/", "/api/quiet-cycle"].iter().any(|prefix| path.starts_with(prefix));
     if controller_only && state.role() == Role::Agent {
         return error(StatusCode::CONFLICT, "This ADBoard is in Agent mode. Switch to Controller mode in Settings to use this.").into_response();
     }

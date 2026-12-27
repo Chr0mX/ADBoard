@@ -234,8 +234,11 @@ export function stopQueue() {
 
 /* ---------------------------- scheduler ---------------------------- */
 
-export function addSchedule(schedule: Omit<MacroSchedule, "id" | "enabled">) {
-  write({ schedules: [...read().schedules, { ...schedule, id: uid(), enabled: true }] });
+/** Returns the new schedule's id. */
+export function addSchedule(schedule: Omit<MacroSchedule, "id" | "enabled">): string {
+  const id = uid();
+  write({ schedules: [...read().schedules, { ...schedule, id, enabled: true }] });
+  return id;
 }
 export function patchSchedule(id: string, patch: Partial<MacroSchedule>) {
   write({ schedules: read().schedules.map((s) => (s.id === id ? { ...s, ...patch } : s)) });

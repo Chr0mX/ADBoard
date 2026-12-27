@@ -2,6 +2,7 @@
 //! stop a run; warnings are shown and it may run.
 
 use super::schema::*;
+use super::{nodes, template};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -112,21 +113,36 @@ pub fn validate(flow: &Flow) -> Vec<Issue> {
     for step in &flow.steps {
         check_step(step, &ids, &mut issues);
     }
+    variables(flow, &mut issues);
+    let pictures: usize = flow.steps.iter().flat_map(|s| s.template.iter().chain(s.rules.iter().filter_map(|r| r.template.as_ref()))).map(|t| t.image.len()).sum();
+    if pictures > MAX_TEMPLATE_CHARS {
+        issues.error(None, "steps", format!("the pictures of all steps together are over {} KB: use fewer or smaller ones", MAX_TEMPLATE_CHARS * 3 / 4 / 1000));
+    }
     if !has_errors(&issues.0) {
         graph(flow, &mut issues);
     }
     issues.0
 }
 
-/// The checks the studio's preview needs, on an area and a match not yet in a step.
-pub fn check_preview(roi: Option<&Roi>, spec: Option<&MatchSpec>) -> Vec<Issue> {
+/// The checks the studio's preview needs, on an area and a target not yet in a step.
+pub fn check_preview(roi: Option<&Roi>, target: Target<'_>) -> Vec<Issue> {
     let mut issues = Issues(Vec::new());
     if let Some(roi) = roi {
         check_roi(roi, "roi", None, &mut issues);
     }
-    // An empty text is fine here: the preview then only reads the area.
-    if let Some(spec) = spec.filter(|s| s.texts.iter().any(|t| !t.trim().is_empty())) {
-        check_match(spec, "match", None, &mut issues);
+    match target.find {
+        // An empty text or element is fine here: the preview then only lists what is there.
+        FindBy::Ocr => {
+            if let Some(spec) = target.matching.filter(|s| s.has_text()) {
+                check_match(spec, "match", None, &mut issues);
+            }
+        }
+        FindBy::TemplateMatch => check_target(target, "", None, false, &mut issues),
+        FindBy::UiNode => {
+            if let Some(spec) = target.node.filter(|n| nodes::names_something(n)) {
+                check_node(spec, "node", None, &mut issues);
+            }
+        }
     }
     issues.0
 }
@@ -156,9 +172,9 @@ fn check_step(step: &Step, ids: &HashMap<&str, bool>, issues: &mut Issues) {
 
     match step.kind {
         StepKind::Act | StepKind::Assert => {
-            match &step.matching {
-                Some(spec) => check_match(spec, "match", id, issues),
-                None => issues.error(id, "match", "enter the text to look for"),
+            check_target(step.target(), "", id, step.reads_all(), issues);
+            if step.find == FindBy::TemplateMatch && matches!(step.action, Some(Action::SaveText { .. })) {
+                issues.error(id, "action", "a picture has no text to save");
             }
             if step.kind == StepKind::Assert && step.action.as_ref().is_some_and(|a| *a != Action::None) {
                 issues.error(id, "action", "an assert step only checks the screen");
@@ -171,9 +187,10 @@ fn check_step(step: &Step, ids: &HashMap<&str, bool>, issues: &mut Issues) {
             match &step.action {
                 None => issues.error(id, "action", "choose what to do"),
                 Some(action) if action.anchored() => issues.error(id, "action", "there is no matched text to touch: use an act step"),
+                Some(action) if action.needs_match() => issues.error(id, "action", "an action step reads nothing to save: use an act step"),
                 Some(_) => {}
             }
-            if step.matching.is_some() || step.roi.is_some() || step.expect.is_some() {
+            if looks_for_something(step) || step.roi.is_some() || step.expect.is_some() {
                 issues.error(id, "match", "an action step does not read the screen");
             }
         }
@@ -181,7 +198,7 @@ fn check_step(step: &Step, ids: &HashMap<&str, bool>, issues: &mut Issues) {
             if step.rules.is_empty() || step.rules.len() > MAX_RULES {
                 issues.error(id, "rules", format!("a branch needs 1–{MAX_RULES} rules"));
             }
-            if step.matching.is_some() || step.roi.is_some() || step.expect.is_some() || step.action.is_some() {
+            if looks_for_something(step) || step.roi.is_some() || step.expect.is_some() || step.action.is_some() {
                 issues.error(id, "rules", "a branch is made of its rules only");
             }
         }
@@ -197,7 +214,7 @@ fn check_step(step: &Step, ids: &HashMap<&str, bool>, issues: &mut Issues) {
     }
     for (index, rule) in step.rules.iter().enumerate() {
         let field = format!("rules[{index}]");
-        check_match(&rule.matching, &format!("{field}.match"), id, issues);
+        check_target(rule.target(), &format!("{field}."), id, false, issues);
         if let Some(roi) = &rule.roi {
             check_roi(roi, &format!("{field}.roi"), id, issues);
         }
@@ -229,6 +246,140 @@ fn check_roi(roi: &Roi, field: &str, step: Option<&str>, issues: &mut Issues) {
     }
 }
 
+fn looks_for_something(step: &Step) -> bool {
+    step.matching.is_some() || step.template.is_some() || step.node.is_some() || step.find != FindBy::Ocr
+}
+
+/// Exactly what its `find` needs. `any_text`: no text has to be given.
+fn check_target(target: Target<'_>, prefix: &str, step: Option<&str>, any_text: bool, issues: &mut Issues) {
+    let field = |name: &str| format!("{prefix}{name}");
+    let matching = target.matching.filter(|m| m.has_text() || !(any_text || target.find == FindBy::UiNode));
+    match (target.find, matching) {
+        (FindBy::Ocr, None) if any_text => {}
+        (FindBy::Ocr, None) => issues.error(step, field("match"), "enter the text to look for"),
+        (FindBy::TemplateMatch, Some(_)) => issues.error(step, field("match"), "a step that looks for a picture has no text"),
+        (_, Some(spec)) => check_match(spec, &field("match"), step, issues),
+        (_, None) => {}
+    }
+    match (target.find, target.template) {
+        (FindBy::TemplateMatch, None) => issues.error(step, field("template"), "choose the picture to look for"),
+        (FindBy::TemplateMatch, Some(spec)) => check_template(spec, &field("template"), step, issues),
+        (_, Some(_)) => issues.error(step, field("template"), "only a step that looks for a picture has one"),
+        (_, None) => {}
+    }
+    match (target.find, target.node) {
+        (FindBy::UiNode, None) => issues.error(step, field("node"), "name the element to look for"),
+        (FindBy::UiNode, Some(spec)) => check_node(spec, &field("node"), step, issues),
+        (_, Some(_)) => issues.error(step, field("node"), "only a step that looks for an element has one"),
+        (_, None) => {}
+    }
+}
+
+fn check_template(spec: &TemplateSpec, field: &str, step: Option<&str>, issues: &mut Issues) {
+    if let Err(error) = template::decode(spec) {
+        issues.error(step, format!("{field}.image"), error);
+    }
+    if spec.screen_width == 0 || spec.screen_height == 0 || spec.screen_width > 20_000 || spec.screen_height > 20_000 {
+        issues.error(step, format!("{field}.screenWidth"), "the size of the screen the picture was cut from is missing");
+    }
+    if !(0.5..=1.0).contains(&spec.min_similarity) {
+        issues.error(step, format!("{field}.minSimilarity"), "between 0.5 and 1");
+    } else if spec.min_similarity < 0.7 {
+        issues.warn(step, format!("{field}.minSimilarity"), "below 0.7 other pictures are easily taken for this one");
+    }
+    if !(0.0..=0.5).contains(&spec.scale_tolerance) {
+        issues.error(step, format!("{field}.scaleTolerance"), "between 0 and 0.5");
+    }
+}
+
+fn check_node(spec: &NodeSpec, field: &str, step: Option<&str>, issues: &mut Issues) {
+    if !nodes::names_something(spec) {
+        issues.error(step, field, "name the element: its text, its description or its id");
+    }
+    let long = [&spec.text, &spec.content_desc, &spec.resource_id].into_iter().any(|t| t.chars().count() > MAX_TEXT_CHARS);
+    if long {
+        issues.error(step, field, format!("longer than {MAX_TEXT_CHARS} characters"));
+    }
+    match spec.mode {
+        MatchMode::Fuzzy => issues.error(step, format!("{field}.mode"), "elements have exact texts: use contains, exact or regex"),
+        MatchMode::Regex if !long => {
+            if let Err(error) = compiles([&spec.text, &spec.content_desc].into_iter(), spec.case_sensitive) {
+                issues.error(step, field, error);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The names `{name}` in a text stands for (not a pattern's repeat, like `{2,3}`).
+pub fn variables_in(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices('{').filter_map(|(at, _)| {
+        let rest = &text[at + 1..];
+        rest.find('}').map(|end| &rest[..end]).filter(|name| crate::ocr::valid_variable(name))
+    })
+}
+
+/// Are these patterns valid once the values are filled in? `{name}` alone is not: a brace starts a repeat.
+fn compiles<'a>(patterns: impl Iterator<Item = &'a String>, case_sensitive: bool) -> Result<(), String> {
+    let filled = |pattern: &String| variables_in(pattern).fold(pattern.clone(), |out, name| out.replace(&format!("{{{name}}}"), "0"));
+    let query = crate::ocr::TextQuery { texts: patterns.map(filled).collect(), mode: "regex".into(), case_sensitive };
+    crate::ocr::compile(&query).map(|_| ())
+}
+
+/// Every text of a step a stored value is filled into, with its field and whether it is a pattern.
+fn texts_of(step: &Step) -> Vec<(String, &str, bool)> {
+    fn of<'a>(out: &mut Vec<(String, &'a str, bool)>, target: Target<'a>, prefix: &str) {
+        if let Some(m) = target.matching {
+            out.extend(m.texts.iter().map(|t| (format!("{prefix}match.texts"), t.as_str(), m.mode == MatchMode::Regex)));
+        }
+        if let Some(n) = target.node {
+            let pattern = n.mode == MatchMode::Regex;
+            out.extend([(&n.text, pattern), (&n.content_desc, pattern), (&n.resource_id, false)].map(|(t, p)| (format!("{prefix}node"), t.as_str(), p)));
+        }
+    }
+    let mut out = Vec::new();
+    of(&mut out, step.target(), "");
+    for (i, rule) in step.rules.iter().enumerate() {
+        of(&mut out, rule.target(), &format!("rules[{i}]."));
+    }
+    if let Some(Action::Text { value }) = &step.action {
+        out.push(("action.value".into(), value, false));
+    }
+    out
+}
+
+fn variables(flow: &Flow, issues: &mut Issues) {
+    let mut stored: HashSet<&str> = HashSet::new();
+    for step in &flow.steps {
+        if let Some(Action::SaveText { variable }) = &step.action {
+            if !crate::ocr::valid_variable(variable) {
+                issues.error(Some(&step.id), "action.variable", "a name has letters, digits and _, at most 32, and does not start with a digit");
+            } else if step.enabled {
+                stored.insert(variable);
+            }
+        }
+    }
+    if stored.len() > MAX_VARIABLES {
+        issues.error(None, "steps", format!("a flow keeps at most {MAX_VARIABLES} values"));
+    }
+    for step in &flow.steps {
+        for (field, text, pattern) in texts_of(step) {
+            for name in variables_in(text).filter(|name| !stored.contains(name)) {
+                if pattern {
+                    issues.error(Some(&step.id), field.clone(), format!("no step saves a value as {name}, so {{{name}}} means nothing in this pattern"));
+                } else {
+                    issues.warn(Some(&step.id), field.clone(), format!("no step saves a value as {name}, so {{{name}}} stays as it is written"));
+                }
+            }
+        }
+        if let Some(Action::OpenApp { activity, .. }) = &step.action {
+            if variables_in(activity).next().is_some() {
+                issues.warn(Some(&step.id), "action.activity", "saved values are not filled in here");
+            }
+        }
+    }
+}
+
 fn check_match(spec: &MatchSpec, field: &str, step: Option<&str>, issues: &mut Issues) {
     let texts = format!("{field}.texts");
     if spec.texts.len() > MAX_TEXTS {
@@ -242,8 +393,7 @@ fn check_match(spec: &MatchSpec, field: &str, step: Option<&str>, issues: &mut I
     if spec.texts.iter().any(|t| t.chars().count() > MAX_TEXT_CHARS) {
         issues.error(step, texts.clone(), format!("a text is longer than {MAX_TEXT_CHARS} characters"));
     } else if spec.mode == MatchMode::Regex {
-        let query = crate::ocr::TextQuery { texts: spec.texts.clone(), mode: "regex".into(), case_sensitive: spec.case_sensitive };
-        if let Err(error) = crate::ocr::compile(&query) {
+        if let Err(error) = compiles(spec.texts.iter(), spec.case_sensitive) {
             issues.error(step, texts, error);
         }
     }
@@ -252,8 +402,8 @@ fn check_match(spec: &MatchSpec, field: &str, step: Option<&str>, issues: &mut I
             issues.error(step, format!("{field}.{name}"), "between 0 and 1");
         }
     }
-    if spec.min_confidence > 0.0 {
-        issues.warn(step, format!("{field}.minConfidence"), "the built-in OCR engine (ocrs) reports no confidence, so this has no effect with it");
+    if spec.min_confidence > 0.0 && !crate::ocr::chosen().reports_confidence() {
+        issues.warn(step, format!("{field}.minConfidence"), "the built-in text engine (ocrs) reports no confidence, so this has no effect with it. PaddleOCR does: Settings → Text reading");
     }
     if spec.mode == MatchMode::Fuzzy && spec.min_similarity < 0.6 {
         issues.warn(step, format!("{field}.minSimilarity"), "below 0.6 almost anything matches");
@@ -312,7 +462,8 @@ fn check_action(action: &Action, step: Option<&str>, issues: &mut Issues) {
             }
         }
         Action::Wait { ms } => issues.range(step, "action.ms", *ms, 0, MAX_TIMEOUT_MS),
-        Action::None => {}
+        // Its name is checked with the others (`variables`).
+        Action::SaveText { .. } | Action::None => {}
     }
 }
 
@@ -496,6 +647,66 @@ mod tests {
         assert!(has(&errors(flow(empty_branch)), "needs 1–10 rules"));
         let no_match = json!([{ "id": "a", "kind": "act" }]);
         assert!(has(&errors(flow(no_match)), "enter the text"));
+    }
+
+    #[test]
+    fn each_way_of_looking_needs_its_own_settings() {
+        let png = {
+            let image = crate::ocr::RgbImage { width: 40, height: 40, pixels: (0..4800u32).map(|i| (i * 37 % 251) as u8).collect() };
+            super::template::cut(&image, crate::ocr::Area::FULL).unwrap().0
+        };
+        let step = |change: Value| {
+            let mut s = act("a");
+            for (key, value) in change.as_object().unwrap() {
+                s[key] = value.clone();
+            }
+            flow(json!([s]))
+        };
+        let template = json!({ "image": png, "screenWidth": 1080, "screenHeight": 2400 });
+        assert!(parse(&step(json!({ "find": "templateMatch", "match": null, "template": template }))).is_ok());
+        assert!(parse(&step(json!({ "find": "uiNode", "match": null, "node": { "resourceId": "login" } }))).is_ok());
+        assert!(parse(&step(json!({ "find": "uiNode", "node": { "text": "Log in" } }))).is_ok(), "with a text as fallback");
+        for (change, why) in [
+            (json!({ "find": "templateMatch", "match": null }), "choose the picture"),
+            (json!({ "find": "templateMatch", "template": template }), "has no text"),
+            (json!({ "find": "templateMatch", "match": null, "template": { "image": "aGVsbG8=", "screenWidth": 1, "screenHeight": 1 } }), "not a PNG"),
+            (json!({ "find": "templateMatch", "match": null, "template": { "image": png, "screenWidth": 0, "screenHeight": 1 } }), "size of the screen"),
+            (json!({ "find": "templateMatch", "match": null, "template": { "image": png, "screenWidth": 1, "screenHeight": 1, "scaleTolerance": 3 } }), "between 0 and 0.5"),
+            (json!({ "find": "templateMatch", "match": null, "template": template, "action": { "type": "saveText", "variable": "x" } }), "no text to save"),
+            (json!({ "template": template }), "only a step that looks for a picture"),
+            (json!({ "find": "uiNode", "match": null }), "name the element"),
+            (json!({ "find": "uiNode", "match": null, "node": {} }), "name the element"),
+            (json!({ "find": "uiNode", "match": null, "node": { "text": "(", "mode": "regex" } }), "not a valid pattern"),
+            (json!({ "find": "uiNode", "match": null, "node": { "text": "a", "mode": "fuzzy" } }), "exact texts"),
+            (json!({ "find": "smell" }), "unknown variant"),
+            (json!({ "action": { "type": "saveText", "variable": "9 lives" } }), "a name has letters"),
+        ] {
+            let found = errors(step(change.clone()));
+            assert!(has(&found, why), "{change}: {found:?}");
+        }
+        let branch = json!([{ "id": "b", "kind": "branch", "rules": [{ "find": "uiNode", "node": { "text": "a" }, "then": { "go": "end" } }, { "then": { "go": "next" } }] }]);
+        let found = errors(flow(branch));
+        assert!(found.len() == 1 && has(&found, "rules[1].match: enter the text"), "{found:?}");
+        // Saving without a text reads the whole area; a flow of before is written as before.
+        assert!(parse(&step(json!({ "match": null, "action": { "type": "saveText", "variable": "all" } }))).is_ok());
+        let (old, _) = parse(&flow(json!([act("a")]))).unwrap();
+        let written = serde_json::to_string(&old).unwrap();
+        assert!(!written.contains("find") && !written.contains("template") && !written.contains("node"), "{written}");
+    }
+
+    #[test]
+    fn a_name_nobody_saves_is_pointed_out() {
+        let steps = json!([
+            { "id": "a", "kind": "act", "match": { "texts": ["Code (\\d{2,4})"], "mode": "regex" }, "action": { "type": "saveText", "variable": "code" } },
+            { "id": "b", "kind": "action", "action": { "type": "text", "value": "{code} {pin}" } },
+            { "id": "c", "kind": "action", "action": { "type": "openApp", "packageName": "com.example.app", "activity": ".Main --es c {code}" } }
+        ]);
+        let (_, warnings) = parse(&flow(steps)).unwrap();
+        let said: Vec<_> = warnings.iter().map(|w| (w.step_id.as_deref().unwrap(), w.message.as_str())).collect();
+        assert_eq!(said.len(), 2, "{said:?}");
+        let pattern = json!([{ "id": "a", "kind": "act", "match": { "texts": ["^{pin}$"], "mode": "regex" }, "action": { "type": "none" } }]);
+        assert!(has(&errors(flow(pattern)), "no step saves a value as pin"));
+        assert!(said[0].0 == "b" && said[0].1.contains("as pin") && said[1].0 == "c" && said[1].1.contains("not filled in"), "{said:?}");
     }
 
     #[test]

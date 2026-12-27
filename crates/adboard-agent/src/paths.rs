@@ -130,15 +130,10 @@ pub fn ios_tools_dir() -> PathBuf {
     crate::data_dir::path("tools/ios")
 }
 
-/// Folder with the OCR models (see `ocr::model_files`).
-pub fn vendored_ocr_models() -> Option<PathBuf> {
-    let mut dirs = Vec::new();
-    for root in project_roots() {
-        dirs.push(root.join("tools/ocr"));
-        dirs.push(root.join("dist/windows/vendor/ocr"));
-        dirs.push(root.join("vendor/ocr"));
-    }
-    dirs.into_iter().find(|d| crate::ocr::model_files(d).is_some())
+/// Folder with a text engine's models: `ocr` or `ocr-paddle`, the first one that `complete` accepts.
+pub fn vendored_models(name: &str, complete: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let dirs = project_roots().into_iter().flat_map(|root| ["tools", "dist/windows/vendor", "vendor"].map(|parent| root.join(parent).join(name)));
+    dirs.into_iter().find(|d| complete(d))
 }
 
 /// Vendored scrcpy-server jar/blob.
@@ -182,7 +177,7 @@ mod tests {
         let _ = vendored_adb();
         let _ = vendored_scrcpy();
         let _ = vendored_scrcpy_server();
-        let _ = vendored_ocr_models();
+        let _ = vendored_models("ocr", |_| false);
     }
 }
 

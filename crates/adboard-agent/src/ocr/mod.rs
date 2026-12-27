@@ -7,16 +7,23 @@
 //! the same space gestures use, so a tap on found text lands on it whatever
 //! the phone's resolution, density or orientation.
 //!
-//! The engine is ocrs (<https://github.com/robertknight/ocrs>): pure Rust, CPU
-//! only and offline, so it builds unchanged for Linux and the MinGW Windows
-//! pack. Its two models (about 12 MB) are not compiled in: `make fetch-deps`
-//! puts them in `tools/ocr/` and `dist/windows/vendor/ocr/`, or
-//! `ADBOARD_OCR_MODELS` names a folder holding them. Another engine only has
-//! to implement [`TextEngine`]; macro runs never see which one is used.
+//! Two engines implement [`TextEngine`]; macro runs never see which one is used.
 //!
-//! Reads are cheap to repeat: one recognition runs at a time (the engine
-//! already uses every core), and a picture that has not changed since the
-//! phone's last read reuses that read's text instead of running the engine.
+//! * ocrs (<https://github.com/robertknight/ocrs>), the default: pure Rust, CPU
+//!   only and offline, so it builds unchanged for Linux and the MinGW Windows
+//!   pack. Latin letters, digits and punctuation; no confidence. Its two models
+//!   (about 12 MB) are not compiled in: `make fetch-deps` puts them in
+//!   `tools/ocr/` and `dist/windows/vendor/ocr/`, or `ADBOARD_OCR_MODELS`
+//!   names a folder holding them.
+//! * PaddleOCR (`paddle`), optional: many scripts and a confidence per line, on
+//!   the same runtime. Used once its models are there and it is chosen in
+//!   Settings (`config/ocr.json`) or with `ADBOARD_OCR_ENGINE`.
+//!
+//! Reads are cheap to repeat: each engine says how many recognitions may run at
+//! once, and a picture that has not changed since the phone's last read reuses
+//! that read's text instead of running the engine.
+
+mod paddle;
 
 use crate::device_manager::AppState;
 use adboard_protocol::{Device, DeviceStatus};
@@ -57,7 +64,7 @@ impl Area {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
-    fn union(&self, other: &Area) -> Area {
+    pub(crate) fn union(&self, other: &Area) -> Area {
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
         let right = (self.x + self.width).max(other.x + other.width);
@@ -74,7 +81,7 @@ impl Area {
         (right > x && bottom > y).then_some(Area { x, y, width: right - x, height: bottom - y })
     }
 
-    fn contains(&self, (px, py): (f64, f64)) -> bool {
+    pub(crate) fn contains(&self, (px, py): (f64, f64)) -> bool {
         px >= self.x && px <= self.x + self.width && py >= self.y && py <= self.y + self.height
     }
 }
@@ -164,11 +171,129 @@ pub struct EngineLine {
     pub confidence: Option<f32>,
 }
 
-/// A text recognizer. ocrs is the built-in one; another engine, or other
-/// models and settings, plug in here without touching macro runs.
+/// A text recognizer. Another engine, or other models and settings, plug in
+/// here without touching macro runs.
 pub trait TextEngine: Send + Sync {
     fn name(&self) -> &str;
     fn recognize(&self, image: &RgbImage) -> Result<Vec<EngineLine>, String>;
+
+    /// How many recognitions of this engine may run at once. By default one:
+    /// ocrs already spreads one over every core, so parallel reads from several
+    /// phones would only add memory and latency.
+    fn gate(&self) -> &'static tokio::sync::Semaphore {
+        static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+        GATE.get_or_init(|| tokio::sync::Semaphore::new(1))
+    }
+}
+
+/// The engines there are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineId {
+    #[default]
+    Ocrs,
+    Paddle,
+}
+
+impl EngineId {
+    pub const ALL: [EngineId; 2] = [EngineId::Ocrs, EngineId::Paddle];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            EngineId::Ocrs => "ocrs",
+            EngineId::Paddle => "paddle",
+        }
+    }
+
+    /// Does it say how sure it is of each line?
+    pub fn reports_confidence(self) -> bool {
+        self == EngineId::Paddle
+    }
+
+    /// The folder its environment variable names, else the one fetch-deps fills.
+    pub fn models_dir(self) -> Option<PathBuf> {
+        let (variable, folder) = match self {
+            EngineId::Ocrs => ("OCR_MODELS", "ocr"),
+            EngineId::Paddle => ("PADDLE_MODELS", "ocr-paddle"),
+        };
+        match crate::env::var(variable) {
+            Ok(dir) if !dir.trim().is_empty() => Some(PathBuf::from(dir.trim())),
+            _ => crate::paths::vendored_models(folder, |dir| self.complete(dir)),
+        }
+    }
+
+    fn complete(self, dir: &Path) -> bool {
+        match self {
+            EngineId::Ocrs => model_files(dir).is_some(),
+            EngineId::Paddle => paddle::model_files(dir).is_some(),
+        }
+    }
+
+    fn installed(self) -> bool {
+        self.models_dir().is_some_and(|dir| self.complete(&dir))
+    }
+
+    fn how_to_install(self) -> &'static str {
+        match self {
+            EngineId::Ocrs => NOT_INSTALLED,
+            EngineId::Paddle => PADDLE_NOT_INSTALLED,
+        }
+    }
+
+    fn load(self, dir: &Path) -> Result<Arc<dyn TextEngine>, String> {
+        Ok(match self {
+            EngineId::Ocrs => Arc::new(load_ocrs(dir)?),
+            EngineId::Paddle => Arc::new(paddle::Paddle::load(dir)?),
+        })
+    }
+}
+
+const SETTINGS_FILE: &str = "ocr.json";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct SavedChoice {
+    #[serde(default)]
+    engine: EngineId,
+}
+
+fn choice() -> &'static Mutex<EngineId> {
+    static CHOICE: OnceLock<Mutex<EngineId>> = OnceLock::new();
+    CHOICE.get_or_init(Default::default)
+}
+
+/// `ADBOARD_OCR_ENGINE`, which wins over the page.
+fn forced() -> Option<EngineId> {
+    let name = crate::env::var("OCR_ENGINE").ok()?;
+    EngineId::ALL.into_iter().find(|e| e.id().eq_ignore_ascii_case(name.trim()))
+}
+
+/// The engine that reads now.
+pub fn chosen() -> EngineId {
+    forced().unwrap_or_else(|| *choice().lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Read the saved choice.
+pub fn init() {
+    let path = crate::data_dir::config_dir().join(SETTINGS_FILE);
+    let Ok(bytes) = std::fs::read(&path) else { return };
+    match serde_json::from_slice::<SavedChoice>(&bytes) {
+        Ok(saved) => *choice().lock().unwrap_or_else(|e| e.into_inner()) = saved.engine,
+        Err(error) => tracing::warn!(%error, "cannot read {SETTINGS_FILE}; text is read with the built-in engine"),
+    }
+}
+
+/// Use another engine from the next read on. Refused while its models are missing: every text step would fail.
+pub fn choose(engine: EngineId) -> Result<(), String> {
+    if forced().is_some() {
+        return Err("The text engine is set by ADBOARD_OCR_ENGINE on the ADBoard computer".into());
+    }
+    if engine != EngineId::Ocrs && !engine.installed() {
+        return Err(engine.how_to_install().into());
+    }
+    let path = crate::data_dir::config_dir().join(SETTINGS_FILE);
+    crate::private_file::write_json(&path, &SavedChoice { engine }).map_err(|e| format!("cannot save the choice: {e}"))?;
+    *choice().lock().unwrap_or_else(|e| e.into_inner()) = engine;
+    Ok(())
 }
 
 struct Ocrs(ocrs::OcrEngine);
@@ -199,16 +324,15 @@ impl TextEngine for Ocrs {
     }
 }
 
-/// `ADBOARD_OCR_MODELS`, else the vendored folder from fetch-deps.
+/// Where the models of the engine in use are.
 pub fn models_dir() -> Option<PathBuf> {
-    match crate::env::var("OCR_MODELS") {
-        Ok(dir) if !dir.trim().is_empty() => Some(PathBuf::from(dir.trim())),
-        _ => crate::paths::vendored_ocr_models(),
-    }
+    chosen().models_dir()
 }
 
 pub const NOT_INSTALLED: &str = "Text reading needs the OCR models: run `make fetch-deps` (Windows: scripts\\fetch-deps.ps1), \
 or put text-detection.onnx and text-recognition.onnx in a folder and set ADBOARD_OCR_MODELS to it";
+pub const PADDLE_NOT_INSTALLED: &str = "The PaddleOCR models are not there: run `make fetch-paddle-ocr` (Windows: scripts\\fetch-deps.ps1 -PaddleOcr), \
+or put detection.onnx, recognition.onnx and recognition.yml in a folder and set ADBOARD_PADDLE_MODELS to it";
 
 /// The detection and recognition models in `dir`: the ONNX pair, else an
 /// older `.rten` pair. `None` without both files of one pair.
@@ -230,23 +354,25 @@ fn load_ocrs(dir: &Path) -> Result<Ocrs, String> {
     ocrs::OcrEngine::new(params).map(Ocrs).map_err(|e| e.to_string())
 }
 
-fn engine_slot() -> &'static Mutex<Option<Arc<dyn TextEngine>>> {
-    static SLOT: OnceLock<Mutex<Option<Arc<dyn TextEngine>>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+/// The engines loaded so far. Each has its own lock, so loading one never holds up reads with the other.
+fn engine_slot(engine: EngineId) -> &'static Mutex<Option<Arc<dyn TextEngine>>> {
+    static SLOTS: [Mutex<Option<Arc<dyn TextEngine>>>; 2] = [Mutex::new(None), Mutex::new(None)];
+    &SLOTS[engine as usize]
 }
 
-/// The engine, loaded on first use. A failed load is retried on the next
+/// The engine in use, loaded on first use. A failed load is retried on the next
 /// read, so models added while ADBoard runs are picked up. Blocking.
 pub fn engine() -> Result<Arc<dyn TextEngine>, ReadError> {
-    let mut slot = engine_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let which = chosen();
+    let mut slot = engine_slot(which).lock().unwrap_or_else(|e| e.into_inner());
     if let Some(engine) = slot.as_ref() {
         return Ok(engine.clone());
     }
     let unavailable = |message: String| ReadError { kind: ReadErrorKind::Unavailable, message };
-    let dir = models_dir().ok_or_else(|| unavailable(NOT_INSTALLED.into()))?;
+    let dir = which.models_dir().ok_or_else(|| unavailable(which.how_to_install().into()))?;
     let started = Instant::now();
-    let engine: Arc<dyn TextEngine> = Arc::new(load_ocrs(&dir).map_err(unavailable)?);
-    tracing::info!(dir = %dir.display(), ms = started.elapsed().as_millis() as u64, "[ocr] models loaded");
+    let engine = which.load(&dir).map_err(unavailable)?;
+    tracing::info!(engine = which.id(), dir = %dir.display(), ms = started.elapsed().as_millis() as u64, "[ocr] models loaded");
     *slot = Some(engine.clone());
     Ok(engine)
 }
@@ -260,19 +386,52 @@ pub struct OcrStatus {
     pub models: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// The engine in use reports a confidence for each line.
+    pub confidence: bool,
+    /// The engine chosen in Settings (or by the environment) and what there is to choose from.
+    pub chosen: EngineId,
+    /// Chosen by `ADBOARD_OCR_ENGINE`: the page cannot change it.
+    pub locked: bool,
+    pub engines: Vec<EngineStatus>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineStatus {
+    pub id: EngineId,
+    /// Its models are there.
+    pub installed: bool,
+    pub confidence: bool,
+    /// How to get the models, when they are missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub install: Option<&'static str>,
 }
 
 /// Whether text steps can run on this agent (loads the models to find out).
 pub async fn status(state: &AppState) -> OcrStatus {
+    let which = chosen();
+    let engines = EngineId::ALL
+        .into_iter()
+        .map(|id| {
+            let installed = id.installed();
+            EngineStatus { id, installed, confidence: id.reports_confidence(), install: (!installed).then(|| id.how_to_install()) }
+        })
+        .collect();
+    let mut out = OcrStatus { available: true, engine: which.id().into(), models: None, detail: None, confidence: which.reports_confidence(), chosen: which, locked: forced().is_some(), engines };
     if state.inner.adb_path.is_none() {
-        return OcrStatus { available: true, engine: "mock".into(), models: None, detail: Some("mock fleet: every phone shows the same sample text".into()) };
+        out.engine = "mock".into();
+        out.confidence = false;
+        out.detail = Some("mock fleet: every phone shows the same sample text".into());
+        return out;
     }
-    let models = models_dir().map(|d| d.display().to_string());
-    match tokio::task::spawn_blocking(engine).await {
-        Ok(Ok(engine)) => OcrStatus { available: true, engine: engine.name().into(), models, detail: None },
-        Ok(Err(error)) => OcrStatus { available: false, engine: "ocrs".into(), models, detail: Some(error.message) },
-        Err(error) => OcrStatus { available: false, engine: "ocrs".into(), models, detail: Some(error.to_string()) },
-    }
+    out.models = models_dir().map(|d| d.display().to_string());
+    out.detail = match tokio::task::spawn_blocking(engine).await {
+        Ok(Ok(_)) => None,
+        Ok(Err(error)) => Some(error.message),
+        Err(error) => Some(error.to_string()),
+    };
+    out.available = out.detail.is_none();
+    out
 }
 
 /* --------------------------- image → text --------------------------- */
@@ -376,13 +535,6 @@ fn last_reads() -> &'static LastReads {
     SEEN.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// One recognition at a time: the engine already spreads one over every core,
-/// so parallel reads from several phones would only add memory and latency.
-pub(crate) fn recognize_gate() -> &'static tokio::sync::Semaphore {
-    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
-    GATE.get_or_init(|| tokio::sync::Semaphore::new(1))
-}
-
 /// Text in `area` of a PNG screenshot of the phone `cache_key`.
 pub async fn read_png(engine: Arc<dyn TextEngine>, png: Vec<u8>, area: Area, cache_key: &str) -> Result<(u32, u32, Vec<TextLine>, bool), ReadError> {
     let name = engine.name().to_string();
@@ -401,7 +553,7 @@ pub async fn read_png(engine: Arc<dyn TextEngine>, png: Vec<u8>, area: Area, cac
             return Ok((width, height, lines.clone(), true));
         }
     }
-    let _permit = recognize_gate().acquire().await.map_err(|e| ReadError::failed(e.to_string()))?;
+    let _permit = engine.gate().acquire().await.map_err(|e| ReadError::failed(e.to_string()))?;
     let lines = tokio::task::spawn_blocking(move || engine.recognize(&part).map(|found| to_lines(found, offset, (width, height))))
         .await
         .map_err(|e| ReadError::failed(e.to_string()))?

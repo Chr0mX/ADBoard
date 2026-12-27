@@ -4,12 +4,14 @@
 #   .\scripts\fetch-deps.ps1
 #   .\scripts\fetch-deps.ps1 -Force
 #   .\scripts\fetch-deps.ps1 -Target all
+#   .\scripts\fetch-deps.ps1 -PaddleOcr      # only the optional PaddleOCR models (31 MB)
 
 [CmdletBinding()]
 param(
     [ValidateSet("windows", "linux", "all")]
     [string]$Target = "windows",
-    [switch]$Force
+    [switch]$Force,
+    [switch]$PaddleOcr
 )
 
 $ErrorActionPreference = "Stop"
@@ -143,31 +145,54 @@ $OcrModels = @{
     "text-recognition.onnx" = "86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5"
 }
 
+# The optional second text engine: PaddleOCR's own ONNX files (Apache-2.0), pinned by revision and checksum.
+$PaddleModels = @{
+    "detection.onnx" = @("PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx", "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e")
+    "detection.yml" = @("PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.yml", "193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516")
+    "recognition.onnx" = @("PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx", "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634")
+    "recognition.yml" = @("PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml", "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1")
+}
+
 function Install-OcrModels {
-    $destDir = Join-Path $Root "dist\windows\vendor\ocr"
-    New-Item -ItemType Directory -Force -Path $destDir | Out-Null
     foreach ($name in $OcrModels.Keys) {
-        $sum = $OcrModels[$name]
-        $dest = Join-Path $destDir $name
-        if ((Test-FileOk $dest) -and ((Get-FileHash -Algorithm SHA256 $dest).Hash.ToLower() -eq $sum) -and -not $Force) {
-            Write-Step "skip ocr model (present): $dest"
-            continue
-        }
-        $file = Join-Path $TempDir "downloads\$name"
-        Get-Download "https://ocrs-models.s3-accelerate.amazonaws.com/$name" $file
-        if ((Get-FileHash -Algorithm SHA256 $file).Hash.ToLower() -ne $sum) {
-            Remove-Item -Force $file
-            throw "checksum mismatch for $name (download removed; run again)"
-        }
-        Copy-Item -Force $file $dest
-        Write-Step "installed ocr model → $dest"
+        Install-Model "ocr" $name "https://ocrs-models.s3-accelerate.amazonaws.com/$name" $OcrModels[$name]
     }
+}
+
+function Install-PaddleModels {
+    foreach ($name in $PaddleModels.Keys) {
+        Install-Model "ocr-paddle" $name "https://huggingface.co/PaddlePaddle/$($PaddleModels[$name][0])" $PaddleModels[$name][1]
+    }
+}
+
+function Install-Model([string]$Folder, [string]$Name, [string]$Url, [string]$Sum) {
+    $destDir = Join-Path $Root "dist\windows\vendor\$Folder"
+    New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+    $dest = Join-Path $destDir $Name
+    if ((Test-FileOk $dest) -and ((Get-FileHash -Algorithm SHA256 $dest).Hash.ToLower() -eq $Sum) -and -not $Force) {
+        Write-Step "skip ocr model (present): $dest"
+        return
+    }
+    $file = Join-Path $TempDir "downloads\$Folder-$Name"
+    Get-Download $Url $file
+    if ((Get-FileHash -Algorithm SHA256 $file).Hash.ToLower() -ne $Sum) {
+        Remove-Item -Force $file
+        throw "checksum mismatch for $Name (download removed; run again)"
+    }
+    Copy-Item -Force $file $dest
+    Write-Step "installed ocr model → $dest"
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $TempDir "downloads") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $TempDir "extract") | Out-Null
 Write-Step "temp cache: $TempDir"
 Write-Step "target: $Target"
+
+if ($PaddleOcr) {
+    Install-PaddleModels
+    Write-Step "done. Choose PaddleOCR in Settings → Text reading."
+    exit 0
+}
 
 $targets = if ($Target -eq "all") { @("windows") } else { @($Target) }
 # Linux packs need bash/tar; on native Windows we only fetch windows vendor.

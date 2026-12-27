@@ -3,7 +3,8 @@
 import { useSyncExternalStore } from "react";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
 import type { MacroTab } from "@/lib/macro/core";
-import type { Flow, FlowEvent, FlowIssue, FlowMatch, FlowRoi } from "@/lib/macro/flow-types";
+import type { AppElement } from "@/lib/macro/flow-core";
+import type { Flow, FlowEvent, FlowIssue, FlowLook, FlowRoi, FlowTemplate } from "@/lib/macro/flow-types";
 
 /**
  * The studio's calls to the agent (`/api/macro/*`) and the live feed of what
@@ -62,9 +63,15 @@ export const takeSnapshot = (deviceId: string) => post<Snapshot>("snapshot", { d
 export interface Preview {
   lines: Array<{ text: string; box: FlowRoi; confidence?: number | null }>;
   matches: Array<{ text: string; similarity: number; confidence?: number | null; box: FlowRoi; line: number }>;
+  /** The app's elements, when looking for one. */
+  nodes?: AppElement[];
 }
 
-export const previewSnapshot = (snapshotId: string, roi?: FlowRoi, match?: FlowMatch) => post<Preview>("preview", { snapshotId, roi, match });
+/** What is there, and where `look` finds its target: with the same reading and matching as a run. */
+export const previewSnapshot = (snapshotId: string, look: FlowLook) => post<Preview>("preview", { snapshotId, ...look });
+
+/** That part of the screenshot as the picture a step looks for. */
+export const cutPicture = (snapshotId: string, roi: FlowRoi) => post<FlowTemplate>("template", { snapshotId, roi });
 
 /* ------------------------------ events ------------------------------ */
 

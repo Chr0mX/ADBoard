@@ -22,6 +22,7 @@ On the desktop page the topics are listed on the left and one is open at a time.
 - [Appearance](#appearance)
 - [Virtual displays](#virtual-displays)
 - [iPhone tools](#iphone-tools)
+- [Text reading](#text-reading)
 - [Notifications](#notifications)
 - [Phone health](#phone-health)
 - [Automatic actions](#automatic-actions)
@@ -140,6 +141,10 @@ You can't change a display's size or density after it exists. Close it and add a
 ## iPhone tools
 
 What an iPhone needs on the ADBoard computer, with a tick for what is there and a **Download** button for what ADBoard can fetch itself. Android phones do not use any of it. See [iPhone support](../ios.md).
+
+## Text reading
+
+Which engine reads the text on phone screens for macros and AI clients. The built-in one reads Latin letters. **PaddleOCR** also reads Chinese, Japanese, accented and many stylized letters, and says how sure it is. Its models are a separate download; until they are there, the page says how to get them. See [Text engines](../macros.md#text-engines).
 
 ## Notifications
 

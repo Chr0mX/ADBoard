@@ -68,7 +68,7 @@ Resources, filtered the same way: `adboard://devices`, `adboard://macros`, `adbo
 - Positions are 0 to 1 across the screen. Pass the `screenWidth` and `screenHeight` that `screenshot` returned as `screen` if a phone is turned and has no live stream.
 - `start_macro` is a **dry run** unless `dryRun` is `false`. Only flow macros have a dry run; an older recorded macro needs `dryRun: false`.
 - One macro run per phone, the same lock the web UI uses. While a run holds a phone, direct input is refused (`deviceBusy`). `stop_run` stops at once.
-- `read_screen` reports no confidence: the OCR engine gives none.
+- `read_screen` reports a confidence per line when the chosen [text engine](macros.md#text-engines) gives one (PaddleOCR does); with the built-in one it is `null`.
 - `push_file` sends a file that is already in ADBoard's Files folder; `pull_file` saves into its `Downloads`. File contents never pass through MCP, paths cannot leave the folder, and nothing on this computer is overwritten.
 - A failed tool answers with a code: `invalidArgs`, `validationFailed`, `forbidden`, `notFound`, `deviceOffline`, `staleFrame`, `deviceBusy`, `unavailable`, `rateLimited`, `timeout`, `cancelled` or `internal`.
 - Every call is logged in `adboard.log` (account, address, tool, phone, dry or live, outcome, time taken). Calls that act are also in the sign-in log. Arguments are not logged.

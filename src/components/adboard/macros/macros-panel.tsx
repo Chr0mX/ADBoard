@@ -716,6 +716,20 @@ export function SettingsCard({
         />
       </div>
 
+      <SwitchRow
+        label="Resume after ADBoard restarts"
+        description="If ADBoard is restarted while this macro plays, play it again from its first step on each phone that comes back within an hour. Stopping the macro yourself ends it for good"
+        checked={tab.resumeOnRestart === true}
+        onChange={() =>
+          onChange((t) => {
+            const { resumeOnRestart, ...rest } = t;
+            return resumeOnRestart ? rest : { ...rest, resumeOnRestart: true };
+          })
+        }
+        className="-mx-2"
+        data-macro-resume
+      />
+
       <div className="grid gap-2 @lg:grid-cols-[10rem_minmax(0,1fr)]">
         <NumField
           label="Random offset"

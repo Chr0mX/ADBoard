@@ -39,9 +39,12 @@ impl EventEmitter for Emitter {
             }
             s.cycle = event.cycle;
             s.step_index = event.step_number.saturating_sub(1);
+            if let Some(vars) = &event.vars {
+                s.vars = vars.clone();
+            }
             let row = match event.state.as_str() {
                 "step" | "looking" | "retrying" => Some("reading"),
-                "matched" => Some("found"),
+                "matched" | "saved" => Some("found"),
                 "action" => {
                     s.touches += 1;
                     // Ripples mean a touch happened; a dry run's target is drawn by the overlay only.

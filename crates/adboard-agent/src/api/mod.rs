@@ -327,6 +327,10 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/macro/convert", post(flow_convert))
         .route("/api/macro/snapshot", post(flow_snapshot))
         .route("/api/macro/preview", post(flow_preview))
+        .route("/api/macro/template", post(flow_template))
+        .route("/api/macro/locate", post(flow_locate))
+        .route("/api/macro/hooks", get(macro_hooks))
+        .route("/api/macro/hooks/{id}", post(macro_hook_new).delete(macro_hook_remove))
         .route(
             "/api/diagnostics/video",
             post(video_problem_report).layer(DefaultBodyLimit::max(32 * 1024)),
@@ -353,6 +357,7 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/ios/tools/{tool}/download", post(ios_tool_download))
         .route("/api/ocr/status", get(ocr_status))
         .route("/api/ocr/read", post(ocr_read))
+        .route("/api/ocr/settings", axum::routing::put(ocr_settings))
         .route("/api/system/storage", get(crate::system_api::storage))
         .route("/api/system/open-folder", post(crate::system_api::open_folder))
         .route("/api/system/backup", post(crate::system_api::backup))
@@ -394,7 +399,8 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());
-    // MCP has its own sign-in, so its route is added after the layers above, not under them.
+    // A macro's webhook has its own key and MCP its own sign-in, so they are added after the layers above, not under them.
+    let router = router.route("/hooks/macro/{id}", post(macro_hook_called).layer(DefaultBodyLimit::max(64 * 1024)).with_state((state.clone(), Arc::clone(&auth))));
     crate::mcp::mount(router, &state, &auth)
 }
 

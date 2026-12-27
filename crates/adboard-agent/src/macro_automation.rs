@@ -342,6 +342,10 @@ pub fn next_run_at(schedule: &Value, now: u64) -> Option<u64> {
     if schedule.get("enabled").and_then(Value::as_bool) == Some(false) {
         return None;
     }
+    // These wait for something else than a time (`macro_triggers`).
+    if schedule.get("kind").and_then(Value::as_str) == Some("event") {
+        return None;
+    }
     let at = schedule.get("at").and_then(Value::as_f64)? as u64;
     let last = schedule.get("lastRunAt").and_then(Value::as_f64).map(|n| n as u64);
     let kind = schedule.get("kind").and_then(Value::as_str).unwrap_or("once");
@@ -449,6 +453,22 @@ pub async fn tick(state: &AppState, now: u64) -> usize {
         }
     }
     fired
+}
+
+/// Write a schedule's last result. A browser that saves at the same moment does not lose its change.
+pub fn note_result(id: &str, at: u64, result: &str) {
+    let store = shared_store::store();
+    for _ in 0..5 {
+        let Some(stored) = store.get("macro-schedules") else { return };
+        let Some(mut list) = stored.value.as_array().cloned() else { return };
+        let Some(schedule) = list.iter_mut().find(|s| s.get("id").and_then(Value::as_str) == Some(id)).and_then(Value::as_object_mut) else { return };
+        schedule.insert("lastRunAt".into(), Value::from(at));
+        schedule.insert("lastResult".into(), Value::from(result));
+        match store.put("macro-schedules", Value::Array(list), stored.rev) {
+            Err(shared_store::PutError::Conflict(_)) => continue,
+            _ => return,
+        }
+    }
 }
 
 /// Stop the tab wherever it plays and turn its schedules off, with `note` as their last result. Says whether it was

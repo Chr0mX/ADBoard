@@ -1,28 +1,37 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { OctagonX, Play, RefreshCw } from "lucide-react";
+import { OctagonX, Play, RefreshCw, ScanSearch } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { devicesClient } from "@/lib/api/client";
 import type { MacroTab } from "@/lib/macro/core";
 import {
   areaForLine,
+  areaForPicture,
   boxAround,
+  changeStepFind,
   classifyGesture,
+  elementLabel,
+  elementsAt,
   flowStepTitle,
   insertStep,
   lineAt,
-  newFlowStep,
+  lookOf,
   newMatch,
-  patchStep,
+  nodeFor,
+  pictureAround,
   rectBetween,
   screenPoint,
+  stepForFound,
   stepFromGesture,
+  takeLook,
+  templateSrc,
+  type AppElement,
   type Gesture,
   type ReadLine,
 } from "@/lib/macro/flow-core";
-import type { FlowEvent, FlowPoint, FlowRoi, FlowStep } from "@/lib/macro/flow-types";
-import { previewSnapshot, takeSnapshot, useFlowEvents, type Snapshot } from "@/lib/macro/flow";
+import type { FlowEvent, FlowFind, FlowLook, FlowPoint, FlowRoi, FlowStep } from "@/lib/macro/flow-types";
+import { cutPicture, previewSnapshot, takeSnapshot, useFlowEvents, type Snapshot } from "@/lib/macro/flow";
 import { emergencyStop, liveRunCount, phoneRun, phoneStartError, startPhone, useRunVersion } from "@/lib/macro/runs";
 import type { Device } from "@/lib/devices/types";
 import { cn } from "@/lib/utils";
@@ -33,13 +42,34 @@ import { useFlowDraft } from "@/components/adboard/macros/flow-draft";
 
 /** What a recording picked up, waiting to be added. */
 interface Pending {
-  /** Set for a click or swipe; an area pick only has `roi`. */
+  /** Set for a click or swipe; an area pick has none. */
   gesture: Gesture | null;
+  /** The step a gesture becomes. */
   step: FlowStep | null;
-  roi: FlowRoi | null;
+  /** What was picked and where to look for it; null when nothing was there. */
+  look: FlowLook | null;
+  /** Where it is on this screenshot. */
+  box?: FlowRoi;
+  /** The other texts or elements there, to pick instead. */
   lines: ReadLine[];
   line: ReadLine | null;
+  elements: AppElement[];
+  /** All elements of the screen: an id that is not unique needs the text too. */
+  all: AppElement[];
+  element: AppElement | null;
 }
+
+const NOTHING: Pending = { gesture: null, step: null, look: null, lines: [], line: null, elements: [], all: [], element: null };
+
+/** Where a step was found on the frozen screenshot. */
+interface Tried {
+  text: string;
+  found: Array<{ box: FlowRoi; label: string }>;
+}
+
+const MAX_ELEMENTS = 40;
+/** Texts with a value a run fills in cannot be found before one runs. */
+const usesValues = (look: FlowLook) => [...(look.match?.texts ?? []), look.node?.text, look.node?.contentDesc].some((t) => t && /\{[A-Za-z_]\w*\}/.test(t));
 
 const percent = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -76,8 +106,12 @@ function Marks({ roi, box, target, targetTo, label }: { roi?: FlowRoi; box?: Flo
   );
 }
 
-const scoreOf = (e: { similarity?: number; confidence?: number | null }) =>
-  e.similarity === undefined ? "" : `similarity ${percent(e.similarity)} · confidence ${e.confidence === undefined || e.confidence === null ? "not reported" : percent(e.confidence)}`;
+/** Only reading text has a confidence: a picture or an element has a likeness, or simply is there. */
+const scoreOf = (e: { similarity?: number; confidence?: number | null }, find: FlowFind = "ocr") => {
+  if (e.similarity === undefined) return "";
+  const sure = e.confidence === undefined || e.confidence === null ? (find === "ocr" ? " · confidence not reported" : "") : ` · confidence ${percent(e.confidence)}`;
+  return `similarity ${percent(e.similarity)}${sure}`;
+};
 
 /** One line of the trace. */
 function describe(event: FlowEvent): string {
@@ -89,6 +123,8 @@ function describe(event: FlowEvent): string {
       return `${at}looking…`;
     case "matched":
       return `${at}${event.matched ? `found “${event.matched}”` : (event.detail ?? "condition met")}`;
+    case "saved":
+      return `${at}saved ${event.detail ?? "a value"}`;
     case "action":
       return `${at}${event.dryRun ? "would " : ""}${event.action}${event.target ? ` at ${percent(event.target.x)}, ${percent(event.target.y)}` : ""}`;
     case "retrying":
@@ -124,6 +160,8 @@ export function FlowStage({
   const draft = useFlowDraft(tab);
   const [recording, setRecording] = useState(false);
   const [mode, setMode] = useState<"gesture" | "area">("gesture");
+  const [find, setFind] = useState<FlowFind>("ocr");
+  const [tried, setTried] = useState<Tried | null>(null);
   const [send, setSend] = useState(true);
   const [shot, setShot] = useState<(Snapshot & { deviceId: string }) | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -152,6 +190,7 @@ export function FlowStage({
     setBusy("Reading the screen…");
     setError(null);
     setPending(null);
+    setTried(null);
     try {
       setShot({ ...(await takeSnapshot(device.id)), deviceId: device.id });
     } catch (e) {
@@ -166,27 +205,18 @@ export function FlowStage({
     const next = !recording;
     setRecording(next);
     setPending(null);
+    setTried(null);
     setDrag(null);
     setError(null);
     if (next) void freeze();
     else setShot(null);
   };
 
-  /** What is at a click: the line under it, read from a full-width strip so it is not cut. */
-  const pick = async (gesture: Gesture) => {
-    if (!frozen) return;
-    if (gesture.type === "swipe") {
-      setPending({ gesture, step: stepFromGesture(gesture, null), roi: null, lines: [], line: null });
-      return;
-    }
-    const around = boxAround(gesture.at);
-    const roi = { x: 0, y: around.y, width: 1, height: around.height };
-    setBusy("Reading…");
+  const working = async (what: string, job: () => Promise<void>) => {
+    setBusy(what);
     setError(null);
     try {
-      const read = await previewSnapshot(frozen.snapshotId, roi);
-      const line = lineAt(read.lines, gesture.at);
-      setPending({ gesture, step: stepFromGesture(gesture, line), roi: line ? areaForLine(line.box) : null, lines: read.lines, line });
+      await job();
     } catch (e) {
       fail(e);
     } finally {
@@ -194,18 +224,86 @@ export function FlowStage({
     }
   };
 
-  const pickArea = async (roi: FlowRoi) => {
+  const withLine = (gesture: Gesture | null, line: ReadLine | null, lines: ReadLine[], roi?: FlowRoi): Pending => {
+    // A click looks around its text; a dragged area is kept as it was dragged.
+    const area = roi ?? (line ? areaForLine(line.box) : undefined);
+    return {
+      ...NOTHING,
+      gesture,
+      step: gesture && stepFromGesture(gesture, line),
+      look: area ? { roi: area, ...(line ? { match: newMatch([line.text]) } : {}) } : null,
+      box: line?.box,
+      lines,
+      line,
+    };
+  };
+  const withElement = (gesture: Gesture | null, element: AppElement | null, elements: AppElement[], all: AppElement[], roi?: FlowRoi): Pending => {
+    if (!element) return { ...NOTHING, gesture, step: gesture && stepFromGesture(gesture, null) };
+    const look: FlowLook = { ...(roi ? { roi } : {}), find: "uiNode", node: nodeFor(element, all) };
+    return { ...NOTHING, gesture, step: gesture && stepForFound(gesture, element.box, look), look, box: element.box, elements, all, element };
+  };
+  const withPicture = async (gesture: Gesture | null, box: FlowRoi): Promise<Pending> => {
+    const look: FlowLook = { roi: areaForPicture(box), find: "templateMatch", template: await cutPicture(frozen!.snapshotId, box) };
+    return { ...NOTHING, gesture, step: gesture && stepForFound(gesture, box, look), look, box };
+  };
+
+  /** What is at a click: the text, a picture of that spot, or the app's element. */
+  const pick = (gesture: Gesture) => {
     if (!frozen) return;
-    setBusy("Reading…");
-    setError(null);
-    try {
-      const read = await previewSnapshot(frozen.snapshotId, roi);
-      setPending({ gesture: null, step: null, roi, lines: read.lines, line: read.lines[0] ?? null });
-    } catch (e) {
-      fail(e);
-    } finally {
-      setBusy(null);
+    if (gesture.type === "swipe") {
+      setPending({ ...NOTHING, gesture, step: stepFromGesture(gesture, null) });
+      return;
     }
+    const { at } = gesture;
+    void working("Reading…", async () => {
+      if (find === "templateMatch") return setPending(await withPicture(gesture, pictureAround(at, frozen.width / frozen.height)));
+      if (find === "uiNode") {
+        const all = (await previewSnapshot(frozen.snapshotId, { find })).nodes ?? [];
+        const under = elementsAt(all, at);
+        return setPending(withElement(gesture, under[0] ?? null, under, all));
+      }
+      // A full-width strip, so the line is not cut.
+      const around = boxAround(at);
+      const read = await previewSnapshot(frozen.snapshotId, { roi: { x: 0, y: around.y, width: 1, height: around.height } });
+      setPending(withLine(gesture, lineAt(read.lines, at), read.lines));
+    });
+  };
+
+  const pickArea = (roi: FlowRoi) => {
+    if (!frozen) return;
+    void working("Reading…", async () => {
+      if (find === "templateMatch") return setPending(await withPicture(null, roi));
+      if (find === "uiNode") {
+        const all = (await previewSnapshot(frozen.snapshotId, { find })).nodes ?? [];
+        const middle = (e: AppElement) => ({ x: e.box.x + e.box.width / 2, y: e.box.y + e.box.height / 2 });
+        const inside = all.filter((e) => middle(e).x >= roi.x && middle(e).x <= roi.x + roi.width && middle(e).y >= roi.y && middle(e).y <= roi.y + roi.height);
+        if (!inside.length) throw new Error(all.length ? "The app lists nothing in that area." : "The app lists nothing on this screen. Use Text or Picture instead.");
+        return setPending(withElement(null, inside[0], inside, all, roi));
+      }
+      const read = await previewSnapshot(frozen.snapshotId, { roi });
+      setPending(withLine(null, read.lines[0] ?? null, read.lines, roi));
+    });
+  };
+
+  /** Look for the selected step on this screenshot, exactly as a run would. */
+  const tryStep = (step: FlowStep) => {
+    if (!frozen) return;
+    setPending(null);
+    setTried(null);
+    const number = flow.steps.indexOf(step) + 1;
+    void working("Looking…", async () => {
+      const looks = step.kind === "branch" ? (step.rules ?? []).map((rule, i) => ({ look: lookOf(rule), name: `rule ${i + 1}: ` })) : [{ look: lookOf(step), name: "" }];
+      const found: Tried["found"] = [];
+      for (const { look, name } of looks) {
+        let matches = (await previewSnapshot(frozen.snapshotId, look)).matches;
+        // An element that is not there: its texts are read instead, as in a run.
+        if (!matches.length && look.find === "uiNode" && look.match) matches = (await previewSnapshot(frozen.snapshotId, { roi: look.roi, match: look.match })).matches;
+        found.push(...matches.slice(0, 20).map((m) => ({ box: m.box, label: `${name}${percent(m.similarity)}` })));
+      }
+      const places = found.length === 1 ? "1 place" : `${found.length} places`;
+      const values = !found.length && looks.some((l) => usesValues(l.look)) ? " Saved values are only filled in while a run plays." : "";
+      setTried({ found, text: found.length ? `Step ${number}: found in ${places}. A run uses the first.` : `Step ${number}: not found on this screenshot.${values}` });
+    });
   };
 
   const sendGesture = async (gesture: Gesture) => {
@@ -235,28 +333,27 @@ export function FlowStage({
     }
   };
 
-  const useArea = () => {
-    if (!pending?.roi || !selected) return;
-    const roi = pending.roi;
-    const text = pending.line?.text;
-    draft.edit((f) => patchStep(f, selected.id, { roi, ...(text ? { match: { ...(selected.match ?? newMatch()), texts: [text] } } : {}) }));
+  /** Let the selected step (or one rule of a branch) look for what was picked. */
+  const applyPicked = (rule?: number) => {
+    const look = pending?.look;
+    if (!look || !selected) return;
+    const change = (s: FlowStep): FlowStep =>
+      rule === undefined ? takeLook(look.find ? changeStepFind(s, look.find) : s, look) : { ...s, rules: (s.rules ?? []).map((r, i) => (i === rule ? takeLook(r, look) : r)) };
+    draft.edit((f) => ({ ...f, steps: f.steps.map((s) => (s.id === selected.id ? change(s) : s)) }));
     setPending(null);
   };
 
-  const addForText = () => {
-    if (!pending?.roi || !pending.line) return;
-    const step = newFlowStep("act", { roi: pending.roi, match: newMatch([pending.line.text]) });
+  const addForPicked = () => {
+    if (!pending?.look) return;
+    const step = stepForFound(null, pending.box ?? { x: 0, y: 0, width: 1, height: 1 }, pending.look);
     draft.edit((f) => insertStep(f, step, selectedStepId));
     onSelect(step.id);
     setPending(null);
   };
 
-  /** Point the recorded step at another line of the read. */
-  const choose = (line: ReadLine) => {
-    if (!pending) return;
-    const step = pending.gesture ? stepFromGesture(pending.gesture, line) : null;
-    setPending({ ...pending, line, step, roi: pending.gesture ? areaForLine(line.box) : pending.roi });
-  };
+  /** Point the recorded step at another line, or another element, that is there. */
+  const chooseLine = (line: ReadLine) => pending && setPending(withLine(pending.gesture, line, pending.lines, pending.gesture ? undefined : pending.look?.roi));
+  const chooseElement = (element: AppElement) => pending && setPending(withElement(pending.gesture, element, pending.elements, pending.all, pending.look?.roi));
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (!frozen || busy) return;
@@ -267,6 +364,7 @@ export function FlowStage({
     event.currentTarget.setPointerCapture(event.pointerId);
     press.current = { id: event.pointerId, at, x: event.clientX, y: event.clientY, time: performance.now(), moved: 0 };
     setPending(null);
+    setTried(null);
   };
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const p = press.current;
@@ -287,9 +385,10 @@ export function FlowStage({
       p.at;
     if (mode === "area") {
       const roi = rectBetween(p.at, to);
-      void pickArea(roi.width > 0.02 && roi.height > 0.01 ? roi : boxAround(to));
+      const dragged = roi.width > 0.02 && roi.height > 0.01;
+      pickArea(dragged ? roi : find === "templateMatch" ? pictureAround(to, frozen.width / frozen.height) : boxAround(to));
     } else {
-      void pick(classifyGesture(p.at, to, performance.now() - p.time, p.moved));
+      pick(classifyGesture(p.at, to, performance.now() - p.time, p.moved));
     }
   };
 
@@ -309,14 +408,13 @@ export function FlowStage({
       {frozen ? (
         <>
           {drag && <Marks roi={drag} />}
-          {pending && (
-            <Marks roi={pending.roi ?? undefined} box={pending.line?.box} target={pendingAt} targetTo={pending.gesture?.type === "swipe" ? pending.gesture.to : undefined} />
-          )}
+          {pending && <Marks roi={pending.look?.roi} box={pending.box} target={pendingAt} targetTo={pending.gesture?.type === "swipe" ? pending.gesture.to : undefined} />}
+          {tried?.found.map((f, i) => <Marks key={i} box={f.box} label={f.label} />)}
         </>
       ) : mine?.live && last ? (
         <Marks roi={last.roi} box={last.box} target={last.target} targetTo={last.targetTo} label={last.similarity !== undefined ? `${last.stepNumber} · ${percent(last.similarity)}` : undefined} />
       ) : finished && last ? (
-        <Marks box={last.box} target={last.target} targetTo={last.targetTo} />
+        <Marks box={last.box} target={last.target} targetTo={last.targetTo} label={last.box && last.matched ? `${last.stepNumber}` : undefined} />
       ) : (
         selected?.roi && <Marks roi={selected.roi} />
       )}
@@ -341,6 +439,11 @@ export function FlowStage({
             <GhostButton disabled={Boolean(busy)} onClick={() => void freeze()} data-flow-refreeze>
               <RefreshCw className="size-3.5" aria-hidden /> New screenshot
             </GhostButton>
+            {frozen && selected && selected.kind !== "action" && (
+              <GhostButton disabled={Boolean(busy)} onClick={() => tryStep(selected)} title="Look for this step on the screenshot, as a run would" data-flow-try>
+                <ScanSearch className="size-3.5" aria-hidden /> Find step {selectedNumber}
+              </GhostButton>
+            )}
           </>
         )}
       </div>
@@ -352,7 +455,23 @@ export function FlowStage({
           onChange={setMode}
           options={[
             { id: "gesture", label: "Records a step", hint: "Click, hold or drag as you would on the phone" },
-            { id: "area", label: "Picks an area", hint: "Drag a rectangle to read only there" },
+            { id: "area", label: "Picks an area", hint: "Drag a rectangle around it" },
+          ]}
+        />
+      )}
+      {recording && (
+        <Segmented
+          label="Find it again by"
+          name={`flow-pick-${tab.id}`}
+          value={find}
+          onChange={(next) => {
+            setFind(next);
+            setPending(null);
+          }}
+          options={[
+            { id: "ocr", label: "Text", hint: "Read from the picture of the screen" },
+            { id: "templateMatch", label: "Picture", hint: "For an icon or button that has no text" },
+            { id: "uiNode", label: "App element", hint: "What the Android app itself says is there" },
           ]}
         />
       )}
@@ -386,9 +505,28 @@ export function FlowStage({
         </p>
       )}
 
+      {tried && frozen && (
+        <p role="status" className={cn("text-xs", tried.found.length ? "text-[var(--pc-signal)]" : "text-[var(--pc-warn)]")} data-flow-tried={tried.found.length}>
+          {tried.text}
+        </p>
+      )}
+
       {pending && (
-        <div className="flex flex-col gap-2 rounded-xl border border-[var(--pc-accent)] p-2 text-xs text-[var(--pc-ink)]" data-flow-pending>
-          {pending.line ? (
+        <div className="flex flex-col gap-2 rounded-xl border border-[var(--pc-accent)] p-2 text-xs text-[var(--pc-ink)]" data-flow-pending={pending.look?.find ?? "ocr"}>
+          {pending.look?.template ? (
+            <div className="flex items-center gap-2">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={templateSrc(pending.look.template)} alt="The picture that was cut" className="max-h-20 max-w-28 rounded-md border border-[var(--pc-line)] object-contain" data-flow-pending-picture />
+              <p className="min-w-0 flex-1 text-[var(--pc-muted)]">The step looks for this picture. Too much or too little of it? Choose “Picks an area” and drag around it.</p>
+            </div>
+          ) : pending.element ? (
+            <p>
+              <span className="font-medium">“{elementLabel(pending.element)}”</span>
+              <span className="block truncate font-mono text-meta text-[var(--pc-muted)]">
+                {[pending.look?.node?.resourceId, (pending.element.class ?? "").replace(/^.*\./, ""), pending.element.enabled ? "" : "disabled"].filter(Boolean).join(" · ")}
+              </span>
+            </p>
+          ) : pending.line ? (
             <p>
               <span className="font-medium">“{pending.line.text}”</span>
               <span className="block font-mono text-meta text-[var(--pc-muted)]">
@@ -397,7 +535,9 @@ export function FlowStage({
               </span>
             </p>
           ) : (
-            <p className="text-[var(--pc-muted)]">{pending.gesture?.type === "swipe" ? "A swipe." : "No text there."}</p>
+            <p className="text-[var(--pc-muted)]">
+              {pending.gesture?.type === "swipe" ? "A swipe." : find === "uiNode" ? "The app lists nothing there. Use Text or Picture, or keep the spot." : "No text there."}
+            </p>
           )}
           {pending.step?.kind === "act" && pending.step.match && (
             <label className="flex flex-col gap-1 text-[var(--pc-muted)]">
@@ -414,7 +554,7 @@ export function FlowStage({
           {pending.step?.action && (
             <p className="font-mono text-meta text-[var(--pc-muted)]">
               {pending.step.action.type === "tapMatch" || pending.step.action.type === "longPressMatch"
-                ? `${pending.step.action.type === "tapMatch" ? "tap" : "long press"} the text, offset ${percent(pending.step.action.offset.x)}, ${percent(pending.step.action.offset.y)}`
+                ? `${pending.step.action.type === "tapMatch" ? "tap" : "long press"} it, offset ${percent(pending.step.action.offset.x)}, ${percent(pending.step.action.offset.y)}`
                 : pending.step.action.type === "swipe"
                   ? "swipe along the drag"
                   : "tap the spot"}
@@ -426,11 +566,26 @@ export function FlowStage({
                 <button
                   key={`${i}-${line.text}`}
                   type="button"
-                  onClick={() => choose(line)}
+                  onClick={() => chooseLine(line)}
                   aria-pressed={line === pending.line}
                   className={cn("max-w-full truncate rounded-lg border px-2 py-1 text-left text-meta", line === pending.line ? "border-[var(--pc-signal)]" : "border-[var(--pc-line)] text-[var(--pc-muted)]")}
                 >
                   {line.text}
+                </button>
+              ))}
+            </div>
+          )}
+          {pending.elements.length > 1 && (
+            <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto" data-flow-elements={pending.elements.length}>
+              {pending.elements.slice(0, MAX_ELEMENTS).map((element, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => chooseElement(element)}
+                  aria-pressed={element === pending.element}
+                  className={cn("max-w-full truncate rounded-lg border px-2 py-1 text-left text-meta", element === pending.element ? "border-[var(--pc-signal)]" : "border-[var(--pc-line)] text-[var(--pc-muted)]")}
+                >
+                  {elementLabel(element)}
                 </button>
               ))}
             </div>
@@ -443,12 +598,18 @@ export function FlowStage({
             ) : (
               <>
                 {selected && (selected.kind === "act" || selected.kind === "assert") && (
-                  <GhostButton onClick={useArea} data-flow-use-area>
+                  <GhostButton onClick={() => applyPicked()} data-flow-use-area>
                     Use for step {selectedNumber}
                   </GhostButton>
                 )}
-                {pending.line && (
-                  <GhostButton onClick={addForText} data-flow-add-text>
+                {selected?.kind === "branch" &&
+                  (selected.rules ?? []).map((_, i) => (
+                    <GhostButton key={i} onClick={() => applyPicked(i)} data-flow-use-rule={i + 1}>
+                      Use for rule {i + 1}
+                    </GhostButton>
+                  ))}
+                {(pending.line || pending.look?.find) && (
+                  <GhostButton onClick={addForPicked} data-flow-add-text>
                     Add “wait and tap” step
                   </GhostButton>
                 )}
@@ -501,7 +662,7 @@ export function FlowStage({
                 const step = flow.steps.find((s) => s.id === shown.stepId);
                 return step ? `${flowStepTitle(step)} · ` : "";
               })()}
-              {last ? scoreOf(last) : ""}
+              {last ? scoreOf(last, flow.steps.find((s) => s.id === last.stepId)?.find) : ""}
               {shown.frameAgeMs !== undefined ? ` · screenshot ${(shown.frameAgeMs / 1000).toFixed(1)} s old` : ""}
             </p>
           )}

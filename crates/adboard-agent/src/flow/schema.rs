@@ -28,6 +28,10 @@ pub const MAX_TIMEOUT_MS: u64 = 600_000;
 pub const MAX_RETRIES: u32 = 20;
 pub const MAX_BACKOFF_MS: u64 = 60_000;
 pub const MAX_DELAY_MS: u64 = 3_600_000;
+/// Values one flow can keep under a name.
+pub const MAX_VARIABLES: usize = 32;
+/// Pictures of one flow together, as base64.
+pub const MAX_TEMPLATE_CHARS: usize = 1_500_000;
 pub const MIN_LONG_PRESS_MS: u64 = 300;
 /// Kept short so a press already on the phone ends soon after Stop.
 pub const MAX_PRESS_MS: u64 = 10_000;
@@ -89,6 +93,9 @@ fn default_delay() -> u64 {
 }
 fn default_similarity() -> f64 {
     0.85
+}
+fn default_scale_tolerance() -> f64 {
+    0.1
 }
 fn default_tap() -> u64 {
     50
@@ -166,8 +173,16 @@ pub struct Step {
     /// Where to read; missing is the whole screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roi: Option<Roi>,
+    /// How to look: for text (as always), a picture, or one of the app's elements.
+    #[serde(default, skip_serializing_if = "FindBy::is_text")]
+    pub find: FindBy,
+    /// The texts. With `uiNode` they are looked for by OCR when the element is not there.
     #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
     pub matching: Option<MatchSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<NodeSpec>,
     /// Assert steps only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<Expect>,
@@ -247,6 +262,65 @@ pub struct MatchSpec {
     pub min_similarity: f64,
 }
 
+/// What a step looks with.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum FindBy {
+    /// Text, read from the picture (`match`).
+    #[default]
+    Ocr,
+    /// A small picture (`template`).
+    TemplateMatch,
+    /// An element the Android app lists (`node`).
+    UiNode,
+}
+
+impl FindBy {
+    fn is_text(&self) -> bool {
+        *self == FindBy::Ocr
+    }
+}
+
+/// A picture to look for, cut from a phone's screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TemplateSpec {
+    /// PNG, base64, without the `data:` part.
+    pub image: String,
+    /// The screen it was cut from, in pixels: other phones show it larger or smaller.
+    pub screen_width: u32,
+    pub screen_height: u32,
+    /// Lowest likeness accepted (0–1).
+    #[serde(default = "default_similarity")]
+    pub min_similarity: f64,
+    /// How much larger or smaller than expected it may be (0.1 is 10 %).
+    #[serde(default = "default_scale_tolerance")]
+    pub scale_tolerance: f64,
+}
+
+/// An element of the app: everything given has to fit.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub struct NodeSpec {
+    pub text: String,
+    /// What a screen reader says for it.
+    pub content_desc: String,
+    /// `package:id/name`, or only `name`.
+    pub resource_id: String,
+    /// For the text and the description; `fuzzy` is for OCR only.
+    pub mode: MatchMode,
+    pub case_sensitive: bool,
+}
+
+/// What a step or a rule looks for.
+#[derive(Debug, Clone, Copy)]
+pub struct Target<'a> {
+    pub find: FindBy,
+    pub matching: Option<&'a MatchSpec>,
+    pub template: Option<&'a TemplateSpec>,
+    pub node: Option<&'a NodeSpec>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BranchRule {
@@ -254,8 +328,14 @@ pub struct BranchRule {
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roi: Option<Roi>,
-    #[serde(rename = "match")]
-    pub matching: MatchSpec,
+    #[serde(default, skip_serializing_if = "FindBy::is_text")]
+    pub find: FindBy,
+    #[serde(default, rename = "match", skip_serializing_if = "Option::is_none")]
+    pub matching: Option<MatchSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<TemplateSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node: Option<NodeSpec>,
     pub then: Transition,
 }
 
@@ -302,6 +382,12 @@ pub enum Action {
     Wait {
         ms: u64,
     },
+    /// Keep what was found under a name, for `{name}` in later steps: a
+    /// pattern's first group, else the whole line or the element's text.
+    /// Without a text to look for, all text of the area.
+    SaveText {
+        variable: String,
+    },
     None,
 }
 
@@ -313,7 +399,12 @@ impl Action {
 
     /// Does it send anything to the phone?
     pub fn touches_phone(&self) -> bool {
-        !matches!(self, Action::Wait { .. } | Action::None)
+        !matches!(self, Action::Wait { .. } | Action::SaveText { .. } | Action::None)
+    }
+
+    /// Does it need something to have been found?
+    pub fn needs_match(&self) -> bool {
+        self.anchored() || matches!(self, Action::SaveText { .. })
     }
 }
 
@@ -362,7 +453,10 @@ impl Step {
             enabled: true,
             kind,
             roi: None,
+            find: FindBy::Ocr,
             matching: None,
+            template: None,
+            node: None,
             expect: None,
             action: None,
             rules: Vec::new(),
@@ -378,7 +472,46 @@ impl Step {
     }
 }
 
+impl Step {
+    pub fn target(&self) -> Target<'_> {
+        Target { find: self.find, matching: self.matching.as_ref(), template: self.template.as_ref(), node: self.node.as_ref() }
+    }
+
+    /// Reads whatever text is in its area, without looking for any.
+    pub fn reads_all(&self) -> bool {
+        self.find == FindBy::Ocr && matches!(self.action, Some(Action::SaveText { .. })) && !self.matching.as_ref().is_some_and(MatchSpec::has_text)
+    }
+}
+
+impl BranchRule {
+    pub fn target(&self) -> Target<'_> {
+        Target { find: self.find, matching: self.matching.as_ref(), template: self.template.as_ref(), node: self.node.as_ref() }
+    }
+}
+
+impl Target<'_> {
+    /// In words, for messages.
+    pub fn name(&self) -> Option<String> {
+        let texts = |m: &MatchSpec| m.texts.iter().filter(|t| !t.trim().is_empty()).map(|t| format!("“{t}”")).collect::<Vec<_>>().join(" or ");
+        match self.find {
+            FindBy::Ocr => self.matching.map(texts).filter(|t| !t.is_empty()),
+            FindBy::TemplateMatch => Some("the picture".into()),
+            FindBy::UiNode => self.node.and_then(|n| [&n.text, &n.content_desc, &n.resource_id].into_iter().find(|t| !t.trim().is_empty()).map(|t| format!("the element “{}”", t.trim()))),
+        }
+    }
+}
+
+impl TemplateSpec {
+    pub fn blank() -> Self {
+        Self { image: String::new(), screen_width: 0, screen_height: 0, min_similarity: default_similarity(), scale_tolerance: default_scale_tolerance() }
+    }
+}
+
 impl MatchSpec {
+    pub fn has_text(&self) -> bool {
+        self.texts.iter().any(|t| !t.trim().is_empty())
+    }
+
     pub fn new(texts: &[&str], mode: MatchMode) -> Self {
         Self { texts: texts.iter().map(|t| t.to_string()).collect(), mode, case_sensitive: false, min_confidence: 0.0, min_similarity: default_similarity() }
     }

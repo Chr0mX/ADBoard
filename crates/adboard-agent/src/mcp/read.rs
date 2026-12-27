@@ -495,7 +495,7 @@ impl Server {
     }
 
     #[tool(
-        description = "The text on the phone's screen (OCR), with each line's box as 0-1 of the screen; optionally where given texts are. The engine reports no confidence.",
+        description = "The text on the phone's screen (OCR), with each line's box as 0-1 of the screen; optionally where given texts are. `confidence` (0-1) is null when the text engine in use reports none.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn read_screen(

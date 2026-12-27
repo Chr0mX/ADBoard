@@ -5,7 +5,7 @@
 use super::engine::{self, Finished, Io, Repeat, RunSpec};
 use super::ports::*;
 use super::schema::*;
-use super::{coords, validate};
+use super::{coords, nodes, validate};
 use crate::macro_runner::RunControl;
 use crate::ocr::{Area, EngineLine, PixelRect, RgbImage, TextEngine};
 use adboard_protocol::{FlowEvent, FlowReason};
@@ -279,8 +279,8 @@ async fn an_unexpected_popup_is_dealt_with_on_its_own_branch() {
     let rig = Rig::new(Phone::new((108, 240), |_, actions| if actions.is_empty() { vec![block("Allow", 0.4), block("Home", 0.8)] } else { vec![block("Home", 0.8)] }));
     let mut which = Step::blank("which", StepKind::Branch);
     which.rules = vec![
-        BranchRule { label: String::new(), roi: None, matching: spec_of("Allow"), then: Transition::step("dismiss") },
-        BranchRule { label: String::new(), roi: Some(Roi { x: 0.0, y: 0.5, width: 1.0, height: 0.5 }), matching: spec_of("Home"), then: Transition::step("open") },
+        BranchRule { label: String::new(), roi: None, find: FindBy::Ocr, matching: Some(spec_of("Allow")), template: None, node: None, then: Transition::step("dismiss") },
+        BranchRule { label: String::new(), roi: Some(Roi { x: 0.0, y: 0.5, width: 1.0, height: 0.5 }), find: FindBy::Ocr, matching: Some(spec_of("Home")), template: None, node: None, then: Transition::step("open") },
     ];
     let mut dismiss = act("dismiss", "Allow");
     dismiss.on_success = Transition::step("which");
@@ -712,4 +712,147 @@ mod agent {
         let done = reg.wait_devices(std::slice::from_ref(&device.id)).await;
         assert_eq!((done[0].status.as_str(), done[0].flow.as_ref().unwrap().reason), ("failed", Some(FlowReason::ValidationError)));
     }
+}
+
+/* ------------------------------ pictures, elements, values ------------------------------ */
+
+/// Reads like the usual recognizer, and lists the elements it was given.
+struct Sees {
+    text: Arc<LocalOcr>,
+    elements: Box<dyn Fn() -> Result<Vec<nodes::UiNode>, OcrError> + Send + Sync>,
+    asked: AtomicUsize,
+}
+
+impl Sees {
+    fn new(rig: &Rig, elements: impl Fn() -> Result<Vec<nodes::UiNode>, OcrError> + Send + Sync + 'static) -> Arc<Self> {
+        Arc::new(Self { text: reader(rig.reader.clone()), elements: Box::new(elements), asked: AtomicUsize::new(0) })
+    }
+}
+
+impl OcrEngine for Sees {
+    fn read<'a>(&'a self, frame: &'a Frame, roi: Area) -> BoxFuture<'a, Result<Vec<crate::ocr::TextLine>, OcrError>> {
+        self.text.read(frame, roi)
+    }
+    fn elements<'a>(&'a self, _frame: &'a Frame) -> BoxFuture<'a, Result<Vec<nodes::UiNode>, OcrError>> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { (self.elements)() })
+    }
+}
+
+fn element(text: &str, id: &str, y: f64) -> nodes::UiNode {
+    nodes::UiNode { text: text.into(), content_desc: String::new(), resource_id: format!("com.game:id/{id}"), class: "android.widget.Button".into(), enabled: true, area: Area { x: 0.4, y, width: 0.2, height: 0.04 } }
+}
+
+fn by_node(id: &str, node: NodeSpec, action: Action) -> Step {
+    let mut step = act(id, "x");
+    (step.find, step.matching, step.node, step.action) = (FindBy::UiNode, None, Some(node), Some(action));
+    step
+}
+
+const TAP: Action = Action::TapMatch { offset: Point { x: 0.0, y: 0.0 } };
+
+fn pressed(actions: &[DeviceAction]) -> Vec<(f64, f64)> {
+    actions.iter().filter_map(|a| if let DeviceAction::Press { point, .. } = a { Some(((point.x * 100.0).round() / 100.0, (point.y * 100.0).round() / 100.0)) } else { None }).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_element_is_tapped_and_text_is_the_fallback() {
+    let named = |id: &str| NodeSpec { resource_id: id.into(), ..Default::default() };
+    let rig = Rig::new(Phone::still(vec![block("Continue", 0.8)]));
+    let sees = Sees::new(&rig, || Ok(vec![element("Play", "play", 0.3)]));
+    let io = Io::live(rig.phone.clone(), sees.clone(), rig.phone.clone(), rig.trace.clone());
+    let mut fallback = by_node("b", named("resume"), TAP);
+    fallback.matching = Some(spec_of("Continue"));
+    let done = engine::run(run_spec(flow(vec![by_node("a", named("play"), TAP), fallback])), io, rig.control.clone()).await;
+    assert_eq!(done.reason, FlowReason::Completed, "{}", done.message);
+    assert_eq!(pressed(&rig.phone.done()), [(0.5, 0.32), (0.5, 0.83)], "the element, then the text read from the picture");
+    assert_eq!(rig.trace.of("matched")[0].matched.as_deref(), Some("Play"));
+    assert_eq!(sees.asked.load(Ordering::SeqCst), 1, "the screen did not change, so its elements were not asked for again");
+
+    // A screen that gives no list: the fallback still works, and without one the step says why it failed.
+    for (matching, expected) in [(Some(spec_of("Continue")), FlowReason::Completed), (None, FlowReason::OcrError)] {
+        let rig = Rig::new(Phone::still(vec![block("Continue", 0.8)]));
+        let sees = Sees::new(&rig, || Err(OcrError::Failed("the screen never holds still".into())));
+        let mut step = by_node("a", named("play"), TAP);
+        step.matching = matching;
+        let done = engine::run(run_spec(flow(vec![step])), Io::live(rig.phone.clone(), sees, rig.phone.clone(), rig.trace.clone()), rig.control.clone()).await;
+        assert_eq!(done.reason, expected, "{}", done.message);
+        assert!(expected == FlowReason::Completed || done.message.contains("never holds still"));
+    }
+    // Where there are no elements at all (an iPhone), it is said plainly.
+    let rig = Rig::new(Phone::still(vec![]));
+    let done = rig.play(flow(vec![by_node("a", named("play"), TAP)])).await;
+    assert!(done.message.contains("only be read on an Android phone"), "{}", done.message);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_picture_is_tapped_when_it_appears_and_not_from_an_old_screenshot() {
+    // A picture of the "Allow" block with some of the screen around it.
+    let shown = draw(&[block("Allow", 0.5)], 540, 1200);
+    let area = Area { x: 0.2, y: 0.48, width: 0.6, height: 0.09 };
+    let (image, _, _) = super::template::cut(&shown, area).unwrap();
+    let mut step = act("a", "x");
+    (step.find, step.matching) = (FindBy::TemplateMatch, None);
+    step.template = Some(TemplateSpec { image, screen_width: 540, screen_height: 1200, ..TemplateSpec::blank() });
+    let steps = flow(vec![step]);
+
+    let rig = Rig::new(Phone::new((540, 1200), |time, _| if time > Duration::from_millis(700) { vec![block("Allow", 0.7)] } else { vec![] }));
+    let done = rig.play(steps.clone()).await;
+    assert_eq!(done.reason, FlowReason::Completed, "{}", done.message);
+    let at = pressed(&rig.phone.done());
+    assert!(at.len() == 1 && (at[0].0 - 0.5).abs() < 0.02 && (at[0].1 - 0.725).abs() < 0.02, "{at:?}");
+    let matched = &rig.trace.of("matched")[0];
+    assert!(matched.similarity.is_some_and(|s| s > 0.95) && matched.area.is_some());
+    assert_eq!(rig.reads(), 0, "no text was read");
+
+    let mut old = Phone::still(vec![block("Allow", 0.7)]);
+    (old.size, old.age) = ((540, 1200), Duration::from_secs(9));
+    let rig = Rig::new(old);
+    assert_eq!(rig.play(steps).await.reason, FlowReason::StaleFrame);
+    assert!(rig.phone.done().is_empty());
+}
+
+fn save(id: &str, spec: MatchSpec, variable: &str) -> Step {
+    let mut step = act(id, "x");
+    (step.matching, step.action) = (Some(spec), Some(Action::SaveText { variable: variable.into() }));
+    step
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saved_value_is_used_by_later_steps() {
+    let rig = Rig::new(Phone::still(vec![block("Welcome", 0.1), block("Home", 0.5)]));
+    let sees = Sees::new(&rig, || Ok(vec![element("Your code: 4821 (5 min)", "code", 0.3), element("Go (4821)", "go", 0.6)]));
+    let mut kept = by_node("a", NodeSpec { text: r"code: (\d+) \(".into(), mode: MatchMode::Regex, ..Default::default() }, Action::SaveText { variable: "code".into() });
+    kept.roi = Some(Roi { x: 0.0, y: 0.0, width: 1.0, height: 0.55 });
+    let mut typed = Step::blank("b", StepKind::Action);
+    typed.action = Some(Action::Text { value: "{code}-{other}".into() });
+    // In a pattern the value is taken as it is, brackets and all.
+    let used = by_node("c", NodeSpec { text: r"^Go \({code}\)$".into(), mode: MatchMode::Regex, ..Default::default() }, TAP);
+    let io = Io::live(rig.phone.clone(), sees, rig.phone.clone(), rig.trace.clone());
+    let done = engine::run(run_spec(flow(vec![kept, typed, used])), io, rig.control.clone()).await;
+    assert_eq!(done.reason, FlowReason::Completed, "{}", done.message);
+    assert_eq!(rig.phone.done()[0], DeviceAction::Text("4821-{other}".into()), "an unknown name stays as written");
+    assert_eq!(pressed(&rig.phone.done()), [(0.5, 0.62)]);
+    let saved = &rig.trace.of("saved")[0];
+    assert_eq!(saved.vars.as_ref().unwrap()["code"], "4821");
+
+    // All text of an area, without looking for any.
+    let rig = Rig::new(Phone::still(vec![block("Welcome", 0.1), block("Home", 0.5)]));
+    let mut all = save("a", MatchSpec::new(&[], MatchMode::Contains), "all");
+    all.matching = None;
+    assert_eq!(rig.play(flow(vec![all])).await.reason, FlowReason::Completed);
+    assert_eq!(rig.trace.of("saved")[0].vars.as_ref().unwrap()["all"], "Welcome Home");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_value_that_was_not_found_does_not_linger_and_is_never_typed() {
+    let rig = Rig::new(Phone::still(vec![block("Home", 0.5)]));
+    let mut again = save("b", spec_of("Welcome"), "name");
+    again.on_timeout = Transition::next();
+    let mut typed = Step::blank("c", StepKind::Action);
+    typed.action = Some(Action::Text { value: "{name}".into() });
+    let done = rig.play(flow(vec![save("a", spec_of("Home"), "name"), again, typed])).await;
+    assert_eq!(done.reason, FlowReason::ActionError);
+    assert!(done.message.contains("nothing to type"), "{}", done.message);
+    assert!(rig.phone.done().is_empty());
 }

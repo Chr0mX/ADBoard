@@ -124,6 +124,7 @@ pub fn receive(host_id: &str, host_name: &str, values: Vec<Value>) -> usize {
             events::announce(&event);
             if now.saturating_sub(event.at) <= ACT_MS {
                 crate::auto_rules::offer(&event);
+                crate::macro_triggers::offer(&event);
             }
         }
     }

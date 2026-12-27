@@ -13,7 +13,7 @@
 #   FETCH_FORCE    1 to re-download / re-install even if binaries exist
 #   SCRCPY_VERSION optional version (default: the pinned one in scripts/deps.versions; "latest" asks GitHub)
 #   FETCH_ALLOW_UNVERIFIED=1   accept a download that has no recorded SHA-256 (scripts/deps.sha256)
-#   FETCH_ONLY     ocr to fetch only the OCR models (CI)
+#   FETCH_ONLY     ocr to fetch only the OCR models (CI); paddle-ocr to fetch only the optional PaddleOCR models
 
 set -euo pipefail
 
@@ -267,25 +267,48 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
+# The optional second text engine: PaddleOCR's own ONNX files (Apache-2.0), pinned by revision and checksum. Only
+# fetched when asked for: `make fetch-paddle-ocr`, or FETCH_ONLY=paddle-ocr.
+PADDLE_MODELS_URL="https://huggingface.co/PaddlePaddle"
+PADDLE_MODELS=(
+  "detection.onnx PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"
+  "detection.yml PP-OCRv6_small_det_onnx/resolve/28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.yml 193f435274bf9f0b5f71a929bbfbcf148282df7e633b34e7c373e8f44741b516"
+  "recognition.onnx PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.onnx 5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"
+  "recognition.yml PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/inference.yml ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"
+)
+
 install_ocr_models() {
-  local dest_dir="$1" entry name sum file
+  local dest_dir="$1" entry name
   for entry in "${OCR_MODELS[@]}"; do
     name="${entry%% *}"
-    sum="${entry##* }"
-    if file_ok "${dest_dir}/${name}" && [[ "$(sha256_of "${dest_dir}/${name}")" == "$sum" ]] && ! force_mode; then
-      log "skip ocr model (present): ${dest_dir}/${name}"
-      continue
-    fi
-    file="${TEMP_DIR}/downloads/${name}"
-    download "${OCR_MODELS_URL}/${name}" "$file"
-    if [[ "$(sha256_of "$file")" != "$sum" ]]; then
-      rm -f "$file"
-      die "checksum mismatch for ${name} (download removed; run again)"
-    fi
-    mkdir -p "$dest_dir"
-    cp -f "$file" "${dest_dir}/${name}"
-    log "installed ocr model → ${dest_dir}/${name}"
+    install_model "$dest_dir" "$name" "${OCR_MODELS_URL}/${name}" "${entry##* }"
   done
+}
+
+install_paddle_models() {
+  local dest_dir="$1" entry name path sum
+  for entry in "${PADDLE_MODELS[@]}"; do
+    read -r name path sum <<< "$entry"
+    install_model "$dest_dir" "$name" "${PADDLE_MODELS_URL}/${path}" "$sum" "paddle-${name}"
+  done
+}
+
+# folder, file name, address, checksum, name in the download cache
+install_model() {
+  local dest_dir="$1" name="$2" url="$3" sum="$4" file
+  if file_ok "${dest_dir}/${name}" && [[ "$(sha256_of "${dest_dir}/${name}")" == "$sum" ]] && ! force_mode; then
+    log "skip ocr model (present): ${dest_dir}/${name}"
+    return 0
+  fi
+  file="${TEMP_DIR}/downloads/${5:-$name}"
+  download "$url" "$file"
+  if [[ "$(sha256_of "$file")" != "$sum" ]]; then
+    rm -f "$file"
+    die "checksum mismatch for ${name} (download removed; run again)"
+  fi
+  mkdir -p "$dest_dir"
+  cp -f "$file" "${dest_dir}/${name}"
+  log "installed ocr model → ${dest_dir}/${name}"
 }
 
 main() {
@@ -302,6 +325,10 @@ main() {
   for t in $(resolve_targets); do
     case "$t" in
       linux)
+        if [[ "${FETCH_ONLY:-}" == "paddle-ocr" ]]; then
+          install_paddle_models "${ROOT}/tools/ocr-paddle"
+          continue
+        fi
         if [[ "${FETCH_ONLY:-}" != "ocr" ]]; then
           install_linux_adb
           install_linux_scrcpy
@@ -309,6 +336,10 @@ main() {
         install_ocr_models "${ROOT}/tools/ocr"
         ;;
       windows)
+        if [[ "${FETCH_ONLY:-}" == "paddle-ocr" ]]; then
+          install_paddle_models "${ROOT}/dist/windows/vendor/ocr-paddle"
+          continue
+        fi
         if [[ "${FETCH_ONLY:-}" != "ocr" ]]; then
           install_windows_adb
           install_windows_scrcpy

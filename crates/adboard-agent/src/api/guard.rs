@@ -81,9 +81,11 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
         ["", "api", "macro", "devices", _, _] => PhonePath(4, Level::Control),
         ["", "api", "macro", "queue", _] | ["", "api", "macro", "cron"] => Admin,
         // The flow studio reads phone screens and prepares macro writes: admins only, like saving macros.
-        ["", "api", "macro", "validate" | "convert" | "snapshot" | "preview"] => Admin,
+        ["", "api", "macro", "hooks", ..] => Admin,
+        ["", "api", "macro", "validate" | "convert" | "snapshot" | "preview" | "template" | "locate"] => Admin,
         ["", "api", "ocr", "status"] => AnyUser,
         ["", "api", "ocr", "read"] => PhoneBody,
+        ["", "api", "ocr", "settings"] => Admin,
         ["", "api", "diagnostics", "video"] => AnyUser,
         ["", "api", "diagnostics", "video-snapshot"] => Admin,
 

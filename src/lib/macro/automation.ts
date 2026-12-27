@@ -78,19 +78,40 @@ export async function runQueueItems({
 
 export type ScheduleTarget = { kind: "tab"; tabId: string } | { kind: "queue" };
 
+/** What an `event` schedule waits for (the agent's `macro_triggers.rs`). */
+export interface ScheduleEvent {
+  on: "connected" | "crash" | "webhook";
+  /** Phone events: how long the phone has to stay connected first. */
+  delaySecs?: number;
+  /** Not again before this long (for a phone event: on that phone). */
+  cooldownSecs?: number;
+  /** Crashes: only of this app. */
+  package?: string;
+}
+
 export interface MacroSchedule {
   id: string;
   target: ScheduleTarget;
-  /** `once` at `at`; `every` N minutes starting at `at`; `cron` from `at` on. */
-  kind: "once" | "every" | "cron";
+  /** `once` at `at`; `every` N minutes starting at `at`; `cron` from `at` on; `event` when `event` happens. */
+  kind: "once" | "every" | "cron" | "event";
   at: number;
   everyMinutes: number;
   /** For `cron`: e.g. `0 8 * * 1-5` (the ADBoard computer's local time). */
   cron?: string;
+  /** For `event`. */
+  event?: ScheduleEvent;
   enabled: boolean;
   lastRunAt?: number;
   lastResult?: string;
 }
+
+/** `at` of an event schedule: the last date there is, so an ADBoard that knows only times never starts it. */
+export const EVENT_AT = 8.64e15;
+export const MIN_COOLDOWN_SECS = 10;
+export const MAX_COOLDOWN_SECS = 86_400;
+export const DEFAULT_COOLDOWN_SECS = 300;
+export const DEFAULT_DELAY_SECS = 10;
+export const MAX_DELAY_SECS = 600;
 
 export const MIN_EVERY_MINUTES = 1;
 export const MAX_EVERY_MINUTES = 24 * 60;
@@ -99,7 +120,7 @@ export const CRON_GRACE_MS = 5 * 60_000;
 
 /** Next time the schedule fires, or null when it never will again. */
 export function nextRunAt(schedule: MacroSchedule, now: number): number | null {
-  if (!schedule.enabled) return null;
+  if (!schedule.enabled || schedule.kind === "event") return null;
   if (schedule.kind === "cron") {
     // Unlike `every`, missed times are not caught up: a daily 08:00 job does
     // not run at 15:00 when ADBoard starts (unless missed by < CRON_GRACE_MS).
@@ -134,6 +155,16 @@ export function dueSchedules(schedules: MacroSchedule[], now: number): MacroSche
   });
 }
 
+function normalizeEvent(raw: unknown): ScheduleEvent | null {
+  const e = raw as Partial<ScheduleEvent> | null | undefined;
+  if (!e || typeof e !== "object" || (e.on !== "connected" && e.on !== "crash" && e.on !== "webhook")) return null;
+  const secs = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : undefined);
+  const delaySecs = secs(e.delaySecs, 0, MAX_DELAY_SECS);
+  const cooldownSecs = secs(e.cooldownSecs, MIN_COOLDOWN_SECS, MAX_COOLDOWN_SECS);
+  const name = typeof e.package === "string" ? e.package.trim().slice(0, 200) : "";
+  return { on: e.on, ...(delaySecs !== undefined ? { delaySecs } : {}), ...(cooldownSecs !== undefined ? { cooldownSecs } : {}), ...(name ? { package: name } : {}) };
+}
+
 export function normalizeSchedules(raw: unknown): MacroSchedule[] {
   if (!Array.isArray(raw)) return [];
   const out: MacroSchedule[] = [];
@@ -147,12 +178,16 @@ export function normalizeSchedules(raw: unknown): MacroSchedule[] {
           ? ({ kind: "tab", tabId: s.target.tabId } as const)
           : null;
     if (!target || typeof s.id !== "string" || typeof s.at !== "number") continue;
+    const event = s.kind === "event" ? normalizeEvent(s.event) : null;
+    // One that waits for something this version does not know must not become a timed one.
+    if (s.kind === "event" && !event) continue;
     out.push({
       id: s.id,
       target,
-      kind: s.kind === "every" || s.kind === "cron" ? s.kind : "once",
+      kind: event ? "event" : s.kind === "every" || s.kind === "cron" ? s.kind : "once",
       ...(typeof s.cron === "string" ? { cron: s.cron.slice(0, 200) } : {}),
-      at: s.at,
+      ...(event ? { event } : {}),
+      at: event ? EVENT_AT : s.at,
       everyMinutes: Math.min(
         MAX_EVERY_MINUTES,
         Math.max(MIN_EVERY_MINUTES, typeof s.everyMinutes === "number" ? Math.round(s.everyMinutes) : 60),
@@ -163,6 +198,16 @@ export function normalizeSchedules(raw: unknown): MacroSchedule[] {
     });
   }
   return out;
+}
+
+const span = (secs: number) => (secs % 3600 === 0 && secs > 0 ? `${secs / 3600} h` : secs % 60 === 0 && secs > 0 ? `${secs / 60} min` : `${secs} s`);
+
+/** "when a phone connects · after 10 s · at most every 5 min". */
+export function describeEvent(event: ScheduleEvent): string {
+  const what =
+    event.on === "connected" ? "when a phone connects" : event.on === "crash" ? `when ${event.package || "an app"} crashes` : "when its web address is called";
+  const delay = event.on === "webhook" ? "" : ` · after ${span(event.delaySecs ?? DEFAULT_DELAY_SECS)}`;
+  return `${what}${delay} · at most every ${span(event.cooldownSecs ?? DEFAULT_COOLDOWN_SECS)}`;
 }
 
 export function normalizeQueue(raw: unknown): QueueItem[] {

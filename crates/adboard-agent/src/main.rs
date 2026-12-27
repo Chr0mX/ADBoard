@@ -31,6 +31,7 @@ mod mesh_client;
 mod mock;
 mod notify;
 mod ocr;
+mod imaging;
 mod passkeys;
 mod paths;
 mod principal;
@@ -46,6 +47,8 @@ mod scrcpy_video;
 mod session;
 mod stream_watch;
 mod macro_automation;
+mod macro_resume;
+mod macro_triggers;
 mod macro_runner;
 mod mcp;
 mod shared_store;
@@ -103,6 +106,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let monitoring = notify::init();
     events::init(monitoring.history);
     auto_rules::init();
+    ocr::init();
 
     let (cli_role, env_role) = parse_role();
     let (role, role_source) = node::resolve(cli_role, env_role, node::saved_at_startup().mode);
@@ -135,6 +139,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Macro schedules run on the agent, with or without a browser open.
     macro_automation::spawn_scheduler(state.clone());
+    macro_triggers::spawn(state.clone());
+    // Before anything can start a run: what the last restart cut off is read first.
+    macro_resume::spawn(state.clone());
     // The repeating Quiet / normal cycle also runs here, and survives a restart.
     quiet_cycle::init();
     quiet_cycle::spawn(state.clone());
@@ -197,6 +204,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         served = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()) => served?,
         _ = stop_signal() => info!("stopping"),
     }
+    macro_resume::closing();
     mcp::shutdown();
     web_auth::shutdown();
     events::shutdown();

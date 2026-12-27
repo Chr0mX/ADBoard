@@ -2,9 +2,11 @@
 //! exactly that picture with the same crop, OCR and matching a run uses.
 //! Kept in memory only, for a few minutes.
 
-use super::matching;
-use super::ports::{Frame, LocalOcr, OcrEngine, OcrError};
-use super::schema::{MatchSpec, Roi};
+use super::matching::{self, Found};
+use super::nodes::{self, UiNode};
+use super::ports::{search_picture, Frame, LocalOcr, OcrEngine, OcrError};
+use super::schema::{FindBy, MatchSpec, NodeSpec, Roi, Target, TemplateSpec};
+use super::template;
 use crate::device_manager::AppState;
 use crate::ocr::{self, Area, RgbImage, TextLine};
 use adboard_protocol::{Device, DeviceStatus, Platform};
@@ -36,6 +38,8 @@ struct Kept {
     width: u32,
     height: u32,
     kind: Kind,
+    /// The app's elements, asked for when they are first needed.
+    nodes: Option<Vec<UiNode>>,
 }
 
 fn kept() -> std::sync::MutexGuard<'static, HashMap<String, Kept>> {
@@ -91,6 +95,41 @@ pub struct PreviewMatch {
 pub struct Preview {
     pub lines: Vec<PreviewLine>,
     pub matches: Vec<PreviewMatch>,
+    /// The app's elements in the area, for a step that looks for one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<UiNode>,
+}
+
+/// What to try on a snapshot.
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Look {
+    #[serde(default)]
+    pub roi: Option<Roi>,
+    #[serde(default)]
+    pub find: FindBy,
+    #[serde(default, rename = "match")]
+    pub matching: Option<MatchSpec>,
+    #[serde(default)]
+    pub template: Option<TemplateSpec>,
+    #[serde(default)]
+    pub node: Option<NodeSpec>,
+}
+
+impl Look {
+    pub fn target(&self) -> Target<'_> {
+        Target { find: self.find, matching: self.matching.as_ref(), template: self.template.as_ref(), node: self.node.as_ref() }
+    }
+}
+
+/// What is on a phone's screen now, for a flow another host runs: where a picture is, or the app's elements.
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Located {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found: Option<Found>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<UiNode>,
 }
 
 #[derive(Debug)]
@@ -207,35 +246,139 @@ pub async fn take(state: &AppState, device_id: &str) -> Result<Snapshot, Failed>
     let taken = Instant::now();
     let Shot { device_id, kind, width, height, png } = shoot(state, device_id).await?;
     let image = data_url(&png);
-    let snapshot_id = keep(Kept { device_id, taken, width, height, kind });
+    let snapshot_id = keep(Kept { device_id, taken, width, height, kind, nodes: None });
     Ok(Snapshot { snapshot_id, width, height, image })
 }
 
-/// The lines in `roi` of a snapshot, and where `spec` finds its texts.
-pub async fn preview(state: &AppState, snapshot_id: &str, roi: Option<Roi>, spec: Option<MatchSpec>) -> Result<Preview, Failed> {
-    let shot = kept().get(snapshot_id).filter(|k| k.taken.elapsed() < KEEP_FOR).cloned().ok_or(Failed::NoSnapshot)?;
-    if !state.list_devices().await.iter().any(|d| d.id == shot.device_id) {
-        return Err(Failed::NoPhone);
+fn find_kept(snapshot_id: &str) -> Result<Kept, Failed> {
+    kept().get(snapshot_id).filter(|k| k.taken.elapsed() < KEEP_FOR).cloned().ok_or(Failed::NoSnapshot)
+}
+
+/// The mock fleet's picture as pixels, so pictures can be cut from it and found on it.
+fn mock_pixels(width: u32, height: u32) -> Result<RgbImage, Failed> {
+    let shown = ((u64::from(MOCK_WIDTH) * u64::from(height.max(1)) / u64::from(width.max(1))) as u32).clamp(1, 4 * MOCK_WIDTH);
+    mock_picture(MOCK_WIDTH, shown).and_then(|png| ocr::decode_png(&png)).map_err(Failed::Other)
+}
+
+/// `roi` of a snapshot as the picture of a step.
+pub async fn cut(state: &AppState, snapshot_id: &str, roi: Roi) -> Result<TemplateSpec, Failed> {
+    let shot = find_kept(snapshot_id)?;
+    let pixels = match shot.kind {
+        Kind::Host { host, id } => return ask_host(state, &host, "/api/macro/template", serde_json::json!({ "snapshotId": id, "roi": roi })).await,
+        Kind::Mock => Arc::new(mock_pixels(shot.width, shot.height)?),
+        Kind::Picture(pixels) => pixels,
+    };
+    tokio::task::spawn_blocking(move || template::cut(&pixels, roi.into()).map(|(image, _, _)| TemplateSpec { image, screen_width: pixels.width, screen_height: pixels.height, ..TemplateSpec::blank() }))
+        .await
+        .map_err(|e| Failed::Other(e.to_string()))?
+        .map_err(Failed::Other)
+}
+
+/// Where a picture is on the screen now, or the app's elements when none is given.
+pub async fn locate(state: &AppState, device_id: &str, roi: Area, picture: Option<TemplateSpec>) -> Result<Located, Failed> {
+    let device: Device = state.list_devices().await.into_iter().find(|d| d.id == device_id).ok_or(Failed::NoPhone)?;
+    if device.status != DeviceStatus::Online {
+        return Err(Failed::Other(format!("{} is offline", device.name)));
     }
-    let area = roi.map(Area::from).unwrap_or(Area::FULL);
+    if !state.local_serial_set().await.contains(&device.serial) {
+        let host = device.effective_host_id().to_string();
+        return ask_host(state, &host, "/api/macro/locate", serde_json::json!({ "deviceId": device.id, "roi": roi, "template": picture })).await;
+    }
+    let Some(spec) = picture else {
+        return Ok(Located { nodes: elements(state, &device).await?, found: None });
+    };
+    let pixels = match shoot(state, device_id).await?.kind {
+        Kind::Picture(pixels) => pixels,
+        _ => Arc::new(mock_pixels(device.resolution.width, device.resolution.height)?),
+    };
+    let found = search_picture(Some(pixels), roi, spec).await.map_err(from_ocr)?;
+    Ok(Located { found, nodes: Vec::new() })
+}
+
+/// The elements on the screen of a phone this computer has.
+async fn elements(state: &AppState, device: &Device) -> Result<Vec<UiNode>, Failed> {
+    if crate::virtual_display::parse_display_key(&device.serial).is_some() {
+        return Err(Failed::Other("a virtual display has no list of elements: use text or a picture".into()));
+    }
+    let Some(adb) = state.inner.adb_path.clone() else { return Ok(nodes::mock()) };
+    if device.platform == Platform::Ios {
+        return Err(Failed::Other("UI elements can only be read on an Android phone".into()));
+    }
+    // The size of the picture, not of the panel: a changed screen size counts in the elements too.
+    let png = ocr::capture(&adb, &device.serial).await.map_err(Failed::Other)?;
+    let (width, height) = tokio::task::spawn_blocking(move || ocr::decode_png(&png).map(|image| (image.width, image.height)))
+        .await
+        .map_err(|e| Failed::Other(e.to_string()))?
+        .map_err(Failed::Other)?;
+    nodes::dump(&adb, &device.serial, (width, height)).await.map_err(Failed::Other)
+}
+
+fn from_ocr(error: OcrError) -> Failed {
+    match error {
+        OcrError::Unavailable(m) => Failed::Unavailable(m),
+        OcrError::Failed(m) => Failed::Other(m),
+    }
+}
+
+fn shown(found: Vec<Found>) -> Vec<PreviewMatch> {
+    found.into_iter().map(|m| PreviewMatch { text: m.text, similarity: m.similarity, confidence: m.confidence, area: m.area, line: m.line }).collect()
+}
+
+/// What is in the area of a snapshot (its lines, or the app's elements), and where `look` finds its target.
+pub async fn preview(state: &AppState, snapshot_id: &str, look: Look) -> Result<Preview, Failed> {
+    let shot = find_kept(snapshot_id)?;
+    let device = state.list_devices().await.into_iter().find(|d| d.id == shot.device_id).ok_or(Failed::NoPhone)?;
+    let area = look.roi.map(Area::from).unwrap_or(Area::FULL);
+    if let Kind::Host { host, id } = &shot.kind {
+        let mut body = serde_json::to_value(&look).map_err(|e| Failed::Other(e.to_string()))?;
+        body["snapshotId"] = serde_json::Value::from(id.as_str());
+        return ask_host(state, host, "/api/macro/preview", body).await;
+    }
+    match look.find {
+        FindBy::Ocr => {}
+        FindBy::TemplateMatch => {
+            let spec = look.template.ok_or_else(|| Failed::Other("there is no picture to look for".into()))?;
+            let pixels = match shot.kind {
+                Kind::Picture(pixels) => pixels,
+                _ => Arc::new(mock_pixels(shot.width, shot.height)?),
+            };
+            let found = search_picture(Some(pixels), area, spec).await.map_err(from_ocr)?;
+            return Ok(Preview { lines: Vec::new(), matches: shown(found.into_iter().collect()), nodes: Vec::new() });
+        }
+        FindBy::UiNode => {
+            let all = match shot.nodes {
+                Some(nodes) => nodes,
+                None => {
+                    let nodes = elements(state, &device).await?;
+                    if let Some(entry) = kept().get_mut(snapshot_id) {
+                        entry.nodes = Some(nodes.clone());
+                    }
+                    nodes
+                }
+            };
+            let matches = match look.node.filter(nodes::names_something) {
+                Some(spec) => nodes::find(&all, area, &spec).map_err(Failed::Other)?,
+                None => Vec::new(),
+            };
+            return Ok(Preview { lines: Vec::new(), matches: shown(matches), nodes: all });
+        }
+    }
     let lines: Vec<TextLine> = match shot.kind {
-        Kind::Host { host, id } => return ask_host(state, &host, "/api/macro/preview", serde_json::json!({ "snapshotId": id, "roi": roi, "match": spec })).await,
+        Kind::Host { .. } => Vec::new(),
         Kind::Mock => ocr::mock_lines(area),
         Kind::Picture(pixels) => {
             let engine = tokio::task::spawn_blocking(ocr::engine).await.map_err(|e| Failed::Other(e.to_string()))?.map_err(|e| Failed::Unavailable(e.message))?;
             let frame = Frame { pixels: Some(pixels), width: shot.width, height: shot.height, captured_at: shot.taken };
-            LocalOcr::shared(engine).read(&frame, area).await.map_err(|e| match e {
-                OcrError::Unavailable(m) => Failed::Unavailable(m),
-                OcrError::Failed(m) => Failed::Other(m),
-            })?
+            LocalOcr::shared(engine).read(&frame, area).await.map_err(from_ocr)?
         }
     };
-    let matches = match &spec {
-        Some(spec) => matching::find(&lines, spec).map_err(Failed::Other)?,
+    let matches = match look.matching.filter(MatchSpec::has_text) {
+        Some(spec) => matching::find(&lines, &spec).map_err(Failed::Other)?,
         None => Vec::new(),
     };
     Ok(Preview {
         lines: lines.into_iter().map(|l| PreviewLine { text: l.text, area: l.area, confidence: l.confidence }).collect(),
-        matches: matches.into_iter().map(|m| PreviewMatch { text: m.text, similarity: m.similarity, confidence: m.confidence, area: m.area, line: m.line }).collect(),
+        matches: shown(matches),
+        nodes: Vec::new(),
     })
 }

@@ -123,14 +123,6 @@ impl Convert<'_> {
             self.refused.push(format!("Step {n}: the text step has no settings"));
             return None;
         };
-        if text.action == "read" {
-            self.refused.push(format!("Step {n}: Read text stores a value, which flows do not have"));
-            return None;
-        }
-        if text.query.texts.iter().any(|t| uses_variable(t)) {
-            self.refused.push(format!("Step {n}: the text uses a stored value ({{name}}), which flows do not have"));
-            return None;
-        }
         let mode = match text.query.mode.as_str() {
             "exact" => MatchMode::Exact,
             "regex" => MatchMode::Regex,
@@ -152,6 +144,20 @@ impl Convert<'_> {
                 s.action = Some(Action::None);
                 s
             }
+            "read" => {
+                let mut s = Step::blank(&step.id, StepKind::Act);
+                let variable = text.variable.trim();
+                // Without a name the value was only shown, so finding the text is all that is left of it.
+                s.action = Some(if variable.is_empty() { Action::None } else { Action::SaveText { variable: variable.into() } });
+                if variable.is_empty() {
+                    self.warnings.push(format!("Step {n}: Read text had no name to keep the value under, so the flow only waits for the text."));
+                    if !spec.has_text() {
+                        // Any text will do.
+                        (spec.texts, spec.mode) = (vec![r"\S".into()], MatchMode::Regex);
+                    }
+                }
+                s
+            }
             "gone" | "check" => {
                 let mut s = Step::blank(&step.id, StepKind::Assert);
                 s.expect = Some(if text.action == "gone" { Expect::Absent } else { Expect::Present });
@@ -162,7 +168,7 @@ impl Convert<'_> {
                 return None;
             }
         };
-        out.matching = Some(spec);
+        out.matching = Some(spec).filter(|s| s.has_text() || !out.reads_all());
         out.roi = self.area(text);
         out.timeout_ms = (text.timeout_ms.max(0.0).round() as u64).min(MAX_TIMEOUT_MS);
         out.poll_ms = (text.interval_ms.max(0.0).round() as u64).clamp(MIN_POLL_MS, MAX_POLL_MS);
@@ -213,14 +219,6 @@ fn outcome(o: &Outcome) -> Transition {
     }
 }
 
-/// `{name}` of a value a Read step stored (not a regex repeat like `{2,3}`).
-fn uses_variable(text: &str) -> bool {
-    text.match_indices('{').any(|(at, _)| {
-        let rest = &text[at + 1..];
-        rest.find('}').is_some_and(|end| crate::ocr::valid_variable(&rest[..end]))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,14 +263,35 @@ mod tests {
     fn what_a_flow_cannot_express_is_listed_and_nothing_is_converted() {
         let old = tab(json!([
             { "id": "a", "fingers": [{ "x": 1, "y": 1 }, { "x": 2, "y": 2 }] },
-            { "id": "b", "kind": "text", "text": { "action": "read", "texts": [], "variable": "v" } },
-            { "id": "c", "kind": "text", "text": { "action": "tap", "texts": ["Code {code}"] } },
+            { "id": "b", "kind": "text", "text": { "action": "shout", "texts": ["x"] } },
             { "id": "d", "fingers": [{ "x": 1, "y": 1 }] }
         ]));
         let refused = convert(&old).unwrap_err();
-        assert_eq!(refused.len(), 3, "{refused:?}");
-        assert!(refused[0].starts_with("Step 1") && refused[1].starts_with("Step 2") && refused[2].starts_with("Step 3"));
-        assert!(!uses_variable(r"\d{2,3}") && uses_variable("{a_1}"));
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(refused[0].starts_with("Step 1") && refused[1].starts_with("Step 2"));
+    }
+
+    #[test]
+    fn read_text_and_its_value_come_along() {
+        let old = tab(json!([
+            { "id": "a", "kind": "text", "text": { "action": "read", "match": "regex", "texts": ["code: (\\d+)"], "variable": "code", "timeoutMs": 4000, "onFailure": { "go": "end" } } },
+            { "id": "b", "kind": "text", "text": { "action": "read", "texts": [], "variable": "all", "area": { "x": 0, "y": 0, "width": 1000, "height": 400 } } },
+            { "id": "c", "kind": "text", "text": { "action": "tap", "texts": ["Use {code}"] } },
+            { "id": "d", "kind": "text", "text": { "action": "read", "texts": ["Balance"], "variable": "" } },
+            { "id": "e", "kind": "text", "text": { "action": "read", "texts": [""], "variable": "" } }
+        ]));
+        let done = convert(&old).unwrap();
+        let s = &done.flow.steps;
+        assert_eq!((s[0].kind, &s[0].action), (StepKind::Act, &Some(Action::SaveText { variable: "code".into() })));
+        assert_eq!((s[0].timeout_ms, s[0].on_timeout.clone(), s[0].matching.as_ref().unwrap().texts[0].as_str()), (4000, Transition::end(), r"code: (\d+)"));
+        assert!(s[1].reads_all() && s[1].matching.is_none() && s[1].roi.is_some(), "without a text the whole area is read, as before");
+        assert_eq!(s[2].matching.as_ref().unwrap().texts, ["Use {code}"]);
+        assert_eq!(s[3].action, Some(Action::None));
+        assert!(s[4].matching.as_ref().unwrap().has_text());
+        assert_eq!(done.warnings.iter().filter(|w| w.contains("no name")).count(), 2, "{:?}", done.warnings);
+        // A name the flow cannot use is reported with its step.
+        let odd = tab(json!([{ "id": "a", "kind": "text", "text": { "action": "read", "texts": ["x"], "variable": "2 words" } }]));
+        assert!(convert(&odd).unwrap_err()[0].starts_with("Step 1: a name has letters"));
     }
 
     #[test]

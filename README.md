@@ -121,7 +121,7 @@ Each tab has a page in the [user guide](docs/guide/README.md), with screenshots 
 | **Manage** | One-phone information, actions on ticked phones (reconnect, restart ADB, reboot), Wi-Fi pairing, tweaks and Shizuku install | [manage.md](docs/guide/manage.md) |
 | **Apps** | Saved app buttons, APK install, package scan, and per-app controls (permissions, app ops, battery, network, intents) | [apps.md](docs/guide/apps.md) |
 | **Files** | The PC and the phone side by side; upload and drag files between them | [files.md](docs/guide/files.md) |
-| **Macros** | Finger-touch macros, one saved file each, run per phone; optional text steps read the screen with offline OCR | [macros.md](docs/guide/macros.md) |
+| **Macros** | Finger-touch macros, one saved file each, run per phone; flows wait for text, pictures or app elements on the screen (offline OCR) | [macros.md](docs/guide/macros.md) |
 | **Shell Automation** | Jobs of app, file, key, shell-command and touch steps run on many phones, built next to a live preview | [shell-automation.md](docs/guide/shell-automation.md) |
 | **Developer** | ADB shell, live logcat, logs and runtime diagnostics | [developer.md](docs/guide/developer.md) |
 | **Hosts** | The computers that run ADB and their phones; a second PC or an LXC joins as an agent | [hosts.md](docs/guide/hosts.md) |

@@ -519,7 +519,7 @@ pub struct FlowEvent {
     /// The macro (tab) and the flow revision it runs.
     pub macro_id: String,
     pub revision: u64,
-    /// step | looking | matched | action | retrying | finished
+    /// step | looking | matched | saved | action | retrying | finished
     pub state: String,
     pub dry_run: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -559,6 +559,9 @@ pub struct FlowEvent {
     pub reason: Option<FlowReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Set on `saved`: every value the run keeps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vars: Option<std::collections::BTreeMap<String, String>>,
 }
 
 /// UI → server WebSocket frames (reserved; HTTP is primary for input today).

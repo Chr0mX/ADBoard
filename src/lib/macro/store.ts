@@ -106,7 +106,12 @@ function store(next: MacroWorkspace) {
   try {
     localStorage.setItem(KEY, raw);
   } catch {
-    // Storage full or blocked: keep working in memory for this visit.
+    // Storage full or blocked: keep working in memory for this visit. What is stored is older: do not read it back.
+    try {
+      cachedRaw = localStorage.getItem(KEY);
+    } catch {
+      cachedRaw = null;
+    }
   }
   listeners.forEach((listener) => listener());
 }

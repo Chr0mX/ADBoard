@@ -10,11 +10,13 @@
 
 use super::coords;
 use super::matching::{self, Found};
+use super::nodes::{self, UiNode};
 use super::ports::*;
 use super::schema::*;
 use crate::macro_runner::RunControl;
-use crate::ocr::{Area, RgbImage, TextLine};
+use crate::ocr::{self, Area, RgbImage, TextLine};
 use adboard_protocol::{FlowEvent, FlowReason, NormalizedBox, NormalizedPoint};
+use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +26,10 @@ use tokio::time::Instant;
 const MAX_READ_ERRORS: u32 = 3;
 /// Times an action goes back for a new picture because the screen kept moving.
 const MAX_REFRESHES: u32 = 3;
+/// Longest value a step saves, in characters.
+const MAX_VALUE_CHARS: usize = 200;
+/// Picture searches remembered, for screens that do not change.
+const MAX_SEARCHES: usize = 16;
 
 /// What a run talks to.
 pub struct Io {
@@ -118,6 +124,12 @@ struct Engine {
     retry: u32,
     /// Per area: the picture's hash and what was read from it.
     reads: Vec<(Area, u64, Vec<TextLine>)>,
+    /// Per area and picture looked for: the screen's hash and where it was.
+    searches: Vec<(Area, u64, u64, Option<Found>)>,
+    /// The screen's hash and the app's elements on it.
+    elements: Option<(u64, Vec<UiNode>)>,
+    /// Values saved by name.
+    vars: BTreeMap<String, String>,
     /// Did the last evaluation reuse an earlier read?
     reused: bool,
 }
@@ -129,7 +141,7 @@ pub async fn run(spec: RunSpec, io: Io, control: Arc<RunControl>) -> Finished {
         Repeat::For(time) => Some(started + time),
         _ => None,
     };
-    let mut engine = Engine { io, control, spec, started, runtime_end, repeat_end, executed: 0, cycle: 1, step_number: 0, retry: 0, reads: Vec::new(), reused: false };
+    let mut engine = Engine { io, control, spec, started, runtime_end, repeat_end, executed: 0, cycle: 1, step_number: 0, retry: 0, reads: Vec::new(), searches: Vec::new(), elements: None, vars: BTreeMap::new(), reused: false };
     let Halt(reason, message) = engine.play_all().await;
     let finished = Finished { reason, message: message.clone(), executed: engine.executed };
     engine.emit(FlowEvent { state: "finished".into(), reason: Some(reason), detail: Some(message), ..Default::default() });
@@ -152,11 +164,11 @@ fn name_of(step: &Step) -> String {
     if !step.label.trim().is_empty() {
         return format!("“{}”", step.label.trim());
     }
-    let texts = step.matching.as_ref().map(|m| m.texts.iter().filter(|t| !t.trim().is_empty()).map(|t| format!("“{t}”")).collect::<Vec<_>>().join(" or "));
-    match (step.kind, texts) {
-        (_, Some(texts)) => texts,
+    match (step.kind, step.target().name()) {
         (StepKind::Branch, _) => "branch".into(),
-        _ => "action".into(),
+        (StepKind::Action, _) => "action".into(),
+        (_, Some(name)) => name,
+        (_, None) => "any text".into(),
     }
 }
 
@@ -309,11 +321,102 @@ impl Engine {
     }
 
     /// The best match of one rule or step in `roi`.
-    async fn find(&mut self, frame: &Frame, roi: Area, spec: &MatchSpec, force: bool) -> Result<Result<Option<Found>, OcrError>, Halt> {
-        match self.lines(frame, roi, force).await? {
-            Err(error) => Ok(Err(error)),
-            Ok(lines) => Ok(matching::find(&lines, spec).map(|f| f.into_iter().next()).map_err(OcrError::Unavailable)),
+    async fn find(&mut self, frame: &Frame, roi: Area, target: Target<'_>, force: bool) -> Result<Result<Option<Found>, OcrError>, Halt> {
+        match target.find {
+            FindBy::Ocr => self.find_text(frame, roi, target.matching, force).await,
+            FindBy::TemplateMatch => match target.template {
+                Some(spec) => self.find_picture(frame, roi, spec, force).await,
+                None => Ok(Err(OcrError::Unavailable("the step has no picture to look for".into()))),
+            },
+            FindBy::UiNode => {
+                let Some(spec) = target.node else { return Ok(Err(OcrError::Unavailable("the step names no element".into()))) };
+                let found = self.find_element(frame, roi, spec, force).await?;
+                match target.matching.filter(|m| m.has_text()) {
+                    // The element is not there, or this screen has none: read the picture instead.
+                    Some(texts) if !matches!(found, Ok(Some(_))) => self.find_text(frame, roi, Some(texts), force).await,
+                    _ => Ok(found),
+                }
+            }
         }
+    }
+
+    /// `None`: whatever text there is.
+    async fn find_text(&mut self, frame: &Frame, roi: Area, spec: Option<&MatchSpec>, force: bool) -> Result<Result<Option<Found>, OcrError>, Halt> {
+        let lines = match self.lines(frame, roi, force).await? {
+            Err(error) => return Ok(Err(error)),
+            Ok(lines) => lines,
+        };
+        let Some(spec) = spec.filter(|s| s.has_text()) else { return Ok(Ok(matching::everything(&lines))) };
+        let regex = spec.mode == MatchMode::Regex;
+        let spec = MatchSpec { texts: spec.texts.iter().map(|t| ocr::substitute(t, &self.vars, regex)).collect(), ..spec.clone() };
+        // A text that is only a saved value, and that value is empty: nothing to look for.
+        if !spec.has_text() {
+            return Ok(Ok(None));
+        }
+        Ok(matching::find(&lines, &spec).map(|f| f.into_iter().next()).map_err(OcrError::Unavailable))
+    }
+
+    async fn find_picture(&mut self, frame: &Frame, roi: Area, spec: &TemplateSpec, force: bool) -> Result<Result<Option<Found>, OcrError>, Halt> {
+        let hash = self.bounded(hash_of(frame, roi)).await?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (&spec.image, spec.min_similarity.to_bits(), spec.scale_tolerance.to_bits()).hash(&mut hasher);
+        let wanted = hasher.finish();
+        if !force {
+            if let Some((_, _, _, found)) = self.searches.iter().find(|(a, w, h, _)| *a == roi && *w == wanted && Some(*h) == hash) {
+                self.reused = true;
+                return Ok(Ok(found.clone()));
+            }
+        }
+        let found = self.bounded(self.io.ocr.find_picture(frame, roi, spec)).await?;
+        if let (Ok(found), Some(hash)) = (&found, hash) {
+            self.searches.retain(|(a, w, _, _)| !(*a == roi && *w == wanted));
+            if self.searches.len() >= MAX_SEARCHES {
+                self.searches.remove(0);
+            }
+            self.searches.push((roi, wanted, hash, found.clone()));
+        }
+        Ok(found)
+    }
+
+    async fn find_element(&mut self, frame: &Frame, roi: Area, spec: &NodeSpec, force: bool) -> Result<Result<Option<Found>, OcrError>, Halt> {
+        let hash = self.bounded(hash_of(frame, Area::FULL)).await?;
+        let known = self.elements.as_ref().filter(|(seen, _)| !force && Some(*seen) == hash).map(|(_, nodes)| nodes.clone());
+        let nodes = match known {
+            Some(nodes) => {
+                self.reused = true;
+                nodes
+            }
+            None => match self.bounded(self.io.ocr.elements(frame)).await? {
+                Err(error) => return Ok(Err(error)),
+                Ok(nodes) => {
+                    self.elements = hash.map(|hash| (hash, nodes.clone()));
+                    nodes
+                }
+            },
+        };
+        let regex = spec.mode == MatchMode::Regex;
+        let fill = |text: &str, regex: bool| ocr::substitute(text, &self.vars, regex);
+        let filled = NodeSpec { text: fill(&spec.text, regex), content_desc: fill(&spec.content_desc, regex), resource_id: fill(&spec.resource_id, false), ..spec.clone() };
+        if !nodes::names_something(&filled) {
+            return Ok(Ok(None));
+        }
+        Ok(nodes::find(&nodes, roi, &filled).map(|f| f.into_iter().next()).map_err(OcrError::Unavailable))
+    }
+
+    /// Keep a value under a name, without control characters and not too long.
+    fn save(&mut self, step: &Step, variable: &str, value: &str) {
+        let value: String = value.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(MAX_VALUE_CHARS).collect();
+        if self.vars.len() >= MAX_VARIABLES && !self.vars.contains_key(variable) {
+            return;
+        }
+        self.vars.insert(variable.to_string(), value.clone());
+        self.emit(FlowEvent {
+            state: "saved".into(),
+            step_id: Some(step.id.clone()),
+            detail: Some(format!("{variable} = “{value}”")),
+            vars: Some(self.vars.clone()),
+            ..Default::default()
+        });
     }
 
     /// One look at a frame: `Some` when the step's condition holds.
@@ -322,7 +425,7 @@ impl Engine {
         if step.kind == StepKind::Branch {
             for (index, rule) in step.rules.iter().enumerate() {
                 let roi = rule.roi.map(Area::from).unwrap_or(Area::FULL);
-                match self.find(frame, roi, &rule.matching, force).await? {
+                match self.find(frame, roi, rule.target(), force).await? {
                     Err(error) => return Ok(Err(error)),
                     Ok(Some(found)) => return Ok(Ok(Some(Hit { rule: Some(index), found: Some(found), roi }))),
                     Ok(None) => {}
@@ -331,9 +434,11 @@ impl Engine {
             return Ok(Ok(None));
         }
         let roi = step.roi.map(Area::from).unwrap_or(Area::FULL);
-        let Some(spec) = step.matching.as_ref() else { return Ok(Err(OcrError::Unavailable("the step has nothing to look for".into()))) };
+        if step.target().name().is_none() && !step.reads_all() {
+            return Ok(Err(OcrError::Unavailable("the step has nothing to look for".into())));
+        }
         let absent = step.expect == Some(Expect::Absent);
-        Ok(match self.find(frame, roi, spec, force).await? {
+        Ok(match self.find(frame, roi, step.target(), force).await? {
             Err(error) => Err(error),
             Ok(None) if absent => Ok(Some(Hit { rule: None, found: None, roi })),
             Ok(Some(found)) if !absent => Ok(Some(Hit { rule: None, found: Some(found), roi })),
@@ -416,18 +521,19 @@ impl Engine {
         }
     }
 
-    /// The device action a step's action becomes, at the match's position.
-    fn build(action: &Action, found: Option<&Found>) -> Option<DeviceAction> {
+    /// The device action a step's action becomes, at the match's position. Saved values are filled in, for typing only:
+    /// typed text goes to the phone's keyboard input, never to a shell.
+    fn build(&self, action: &Action, found: Option<&Found>) -> Option<DeviceAction> {
         let anchor = |offset: Point| found.map(|f| coords::anchored(f.area, offset));
         Some(match action {
             Action::TapMatch { offset } => DeviceAction::Press { point: anchor(*offset)?, duration_ms: 50 },
             Action::LongPressMatch { offset, duration_ms } => DeviceAction::Press { point: anchor(*offset)?, duration_ms: *duration_ms },
             Action::Tap { point, duration_ms } => DeviceAction::Press { point: coords::clamp_point(*point), duration_ms: *duration_ms },
             Action::Swipe { from, to, duration_ms } => DeviceAction::Swipe { from: coords::clamp_point(*from), to: coords::clamp_point(*to), duration_ms: *duration_ms },
-            Action::Text { value } => DeviceAction::Text(value.clone()),
+            Action::Text { value } => DeviceAction::Text(ocr::substitute(value, &self.vars, false)),
             Action::Key { key } => DeviceAction::Key { name: key.clone(), code: key_code(key)? },
             Action::OpenApp { package_name, activity, restart } => DeviceAction::OpenApp { package_name: package_name.clone(), activity: activity.clone(), restart: *restart },
-            Action::Wait { .. } | Action::None => return None,
+            Action::Wait { .. } | Action::SaveText { .. } | Action::None => return None,
         })
     }
 
@@ -462,7 +568,15 @@ impl Engine {
             frame = next;
         }
         let found = hit.as_ref().and_then(|h| h.found.as_ref());
-        let Some(device) = Self::build(action, found) else { return Ok(Acted::Done) };
+        let Some(device) = self.build(action, found) else { return Ok(Acted::Done) };
+        if let DeviceAction::Text(text) = &device {
+            if text.is_empty() {
+                return Ok(Acted::Error("there is nothing to type: the saved value is empty".into()));
+            }
+            if text.len() > MAX_TYPED_BYTES {
+                return Ok(Acted::Error(format!("the text is over {MAX_TYPED_BYTES} bytes with the saved values filled in")));
+            }
+        }
         self.check()?;
         self.connected().await?;
         let (target, target_to) = match &device {
@@ -535,7 +649,13 @@ impl Engine {
                 for _ in 0..=MAX_REFRESHES {
                     let (frame, hit) = match self.look(step).await? {
                         Look::Met(frame, hit) => (frame, hit),
-                        Look::TimedOut(message) => return Ok(Ran::Timeout(message)),
+                        Look::TimedOut(message) => {
+                            // An older value must not pass for the one that was not found.
+                            if let Some(Action::SaveText { variable }) = &step.action {
+                                self.save(step, variable, "");
+                            }
+                            return Ok(Ran::Timeout(message));
+                        }
                         Look::Failed(reason, message) => return Ok(Ran::Error(reason, message)),
                     };
                     self.report_match(step, &hit, frame.captured_at.elapsed().as_millis() as u64);
@@ -546,6 +666,10 @@ impl Engine {
                     if let Action::Wait { ms } = action {
                         self.sleep(Duration::from_millis(ms)).await?;
                         return Ok(Ran::Success);
+                    }
+                    if let Action::SaveText { variable } = &action {
+                        let value = hit.found.as_ref().map(|f| f.value.clone()).unwrap_or_default();
+                        self.save(step, variable, &value);
                     }
                     if !action.touches_phone() {
                         return Ok(Ran::Success);

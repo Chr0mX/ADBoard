@@ -96,7 +96,7 @@ export function NumField({
             }
           }}
           className={cn(
-            "h-11 min-h-11 w-full min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-xs text-[var(--pc-ink)] outline-none focus-visible:border-[var(--pc-accent)]",
+            "h-11 min-h-11 w-full min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-xs text-[var(--pc-ink)] outline-none focus-visible:border-[var(--pc-accent)] disabled:opacity-50",
             suffix && "pr-9",
           )}
         />

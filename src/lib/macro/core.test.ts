@@ -614,6 +614,13 @@ describe("text steps", () => {
     assert.throws(() => parseMacroFile('{"format":"adboard-macros","version":4,"tabs":[]}'), /reads up to 3/);
   });
 
+  it("resumes after a restart only where that was turned on", () => {
+    const tab = newTab("Farm");
+    assert.equal("resumeOnRestart" in sanitizeTab({ ...tab }, 0, []), false);
+    assert.equal("resumeOnRestart" in sanitizeTab({ ...tab, resumeOnRestart: "yes" }, 0, []), false);
+    assert.equal(sanitizeTab({ ...tab, resumeOnRestart: true }, 0, []).resumeOnRestart, true);
+  });
+
   it("keeps a flow exactly, as format 3, and never drops or repairs it", () => {
     const flow = { ...newFlow(), steps: [newFlowStep("act", { match: { texts: ["Sign in"], mode: "fuzzy" as const, caseSensitive: false, minConfidence: 0, minSimilarity: 0.85 } }), newFlowStep("branch")] };
     const tab = newTab("Login", { flow });

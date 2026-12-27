@@ -9,6 +9,7 @@ import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { HealthBody } from "@/components/adboard/desk/health-limits";
 import { AutoRulesBody } from "@/components/adboard/desk/auto-rules";
+import { TextReadingBody } from "@/components/adboard/desk/text-reading";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
 import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody } from "@/components/adboard/desk/settings-panel";
@@ -46,6 +47,7 @@ export function SettingsDesktop() {
     { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "Quality, audio and screen-off for the target phones. Size on all phones and Quiet Mode change every online Android phone.", body: <StreamBody /> },
     { id: "virtual", label: "Virtual displays", group: "Phones", title: "Virtual displays", blurb: "Extra Android screens that run their own apps.", body: <VirtualDisplayCard bare /> },
     { id: "ios", label: "iPhone tools", group: "Phones", title: "iPhone tools", blurb: "What iPhones need on this computer, with a download for the parts ADBoard can fetch.", body: <IosToolsCard bare /> },
+    { id: "text", label: "Text reading", group: "Phones", title: "Text reading", blurb: "The engine that reads text on phone screens for macros and AI clients.", body: <TextReadingBody /> },
     { id: "control", label: "Control", group: "Controls", title: "Control", blurb: "Keyboard, touch, cursor, stats and the phone Tools layout.", body: <ControlBody /> },
     { id: "grid", label: "Grid view", group: "Controls", title: "Grid view", blurb: "How the phone tiles are arranged.", body: <GridBody /> },
     { id: "taskbar", label: "Phone taskbar", group: "Controls", title: "Phone taskbar", blurb: "Which tools sit beside Back, Home and Recent.", action: <TaskbarReset />, body: <TaskbarEditor /> },

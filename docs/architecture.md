@@ -30,7 +30,8 @@ Application
 │   └── adb.rs / device_ops.rs / device_info.rs / host_files.rs / app_controls.rs / logcat.rs
 ├── Automation
 │   ├── macro_runner/ + macro_automation.rs   touch macros, queue, schedules
-│   ├── flow/ + ocr.rs      macros that react to the screen
+│   ├── macro_triggers.rs / macro_resume.rs   schedules that wait for an event; macros resumed after a restart
+│   ├── flow/ + ocr/        macros that react to the screen: text, pictures, the app's elements
 │   └── quiet_cycle/        the Quiet Mode Loop
 ├── Services
 │   ├── api/mod.rs          HTTP + WS router, CORS; api/auth.rs checks the token, api/guard.rs who may use a route

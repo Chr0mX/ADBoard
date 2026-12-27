@@ -23,6 +23,7 @@ fn tab_with(stop: (&str, f64, f64), steps: usize, delay: f64) -> MacroTab {
             })
             .collect(),
         target_ids: vec![],
+        resume_on_restart: false,
         flow: None,
     }
 }

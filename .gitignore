@@ -71,6 +71,9 @@ next-env.d.ts
 /tools/ocr/**
 !/tools/ocr/README.md
 !/tools/ocr/.gitkeep
+/tools/ocr-paddle/**
+!/tools/ocr-paddle/README.md
+/dist/windows/vendor/ocr-paddle/**
 /dist/windows/vendor/ocr/**
 !/dist/windows/vendor/ocr/README.md
 !/dist/windows/vendor/ocr/.gitkeep

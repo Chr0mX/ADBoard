@@ -203,9 +203,86 @@ pub(super) async fn macro_cron_preview(Query(query): Query<CronQuery>) -> Respon
     }
 }
 
+/// GET /api/macro/hooks — the schedules that have a webhook address (never the address itself).
+pub(super) async fn macro_hooks() -> Response {
+    Json(serde_json::json!({ "ids": crate::macro_triggers::hook_ids() })).into_response()
+}
+
+/// POST /api/macro/hooks/{schedule} — a new webhook address for a schedule. Its key is shown this once.
+pub(super) async fn macro_hook_new(ctx: Ctx, Path(id): Path<String>) -> Response {
+    match crate::macro_triggers::new_hook(&id) {
+        Ok(key) => {
+            ctx.audit(crate::auth_log::SETTINGS_CHANGED, &id, "macro webhook", "new address");
+            Json(serde_json::json!({ "path": format!("/hooks/macro/{id}"), "key": key })).into_response()
+        }
+        Err(error) => auth_error(StatusCode::BAD_REQUEST, &error),
+    }
+}
+
+/// DELETE /api/macro/hooks/{schedule} — the address stops working.
+pub(super) async fn macro_hook_remove(ctx: Ctx, Path(id): Path<String>) -> Response {
+    match crate::macro_triggers::remove_hook(&id) {
+        Ok(()) => {
+            ctx.audit(crate::auth_log::SETTINGS_CHANGED, &id, "macro webhook", "removed");
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(error) => auth_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct HookQuery {
+    key: Option<String>,
+}
+
+/// POST /hooks/macro/{schedule} — start what the schedule plays. Not under `/api`: the caller is a program with this
+/// one address, not somebody signed in. The key comes as `Authorization: Bearer …` or as `?key=`; the body is ignored.
+pub(super) async fn macro_hook_called(
+    State((state, auth)): State<(AppState, Arc<WebAuth>)>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    Path(id): Path<String>,
+    Query(query): Query<HookQuery>,
+    headers: HeaderMap,
+) -> Response {
+    use crate::auth_log::{self, Entry};
+    let answer = |status: StatusCode, ok: bool, message: &str| (status, [(header::CACHE_CONTROL, "no-store")], Json(serde_json::json!({ "ok": ok, "message": message }))).into_response();
+    if auth.proxy_blocked(&headers) {
+        return answer(StatusCode::FORBIDDEN, false, "Set a password before reaching ADBoard through a proxy.");
+    }
+    let client = auth.proxy().resolve(peer.map(|Extension(c)| c.0), &headers);
+    // Wrong keys count against the address, as wrong passwords do.
+    let failures = format!("macro-hook:{}", client.ip_text());
+    if auth.limiter.check(&failures).retry_after_secs().is_some() || auth.limiter.burst(&format!("{failures}:calls"), 60, std::time::Duration::from_secs(60)).retry_after_secs().is_some() {
+        return answer(StatusCode::TOO_MANY_REQUESTS, false, "Too many requests. Wait a moment.");
+    }
+    let bearer = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).map(|k| k.trim().to_string());
+    match crate::macro_triggers::call(&state, &id, &bearer.or(query.key).unwrap_or_default()).await {
+        crate::macro_triggers::Called::Started(done) => answer(StatusCode::OK, true, &done),
+        crate::macro_triggers::Called::Skipped(why) => answer(StatusCode::CONFLICT, false, &why),
+        crate::macro_triggers::Called::Refused => {
+            auth.limiter.failure(&failures);
+            auth.log.record_denied(Entry::new(auth_log::ACCESS_DENIED, "webhook", "macro webhook", &client).agent(&headers).doing("macro webhook").why("unknown address or wrong key"));
+            answer(StatusCode::NOT_FOUND, false, "There is no such webhook.")
+        }
+    }
+}
+
 /// GET /api/ocr/status — can this ADBoard read text (models installed)?
 pub(super) async fn ocr_status(State(state): State<AppState>) -> Response {
     Json(crate::ocr::status(&state).await).into_response()
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub(super) struct OcrSettingsBody {
+    engine: crate::ocr::EngineId,
+}
+
+/// PUT /api/ocr/settings — which text engine reads screens on this ADBoard.
+pub(super) async fn ocr_settings(State(state): State<AppState>, Json(body): Json<OcrSettingsBody>) -> Response {
+    match crate::ocr::choose(body.engine) {
+        Ok(()) => Json(crate::ocr::status(&state).await).into_response(),
+        Err(error) => auth_error(StatusCode::BAD_REQUEST, &error),
+    }
 }
 
 #[derive(Debug, serde::Deserialize)]

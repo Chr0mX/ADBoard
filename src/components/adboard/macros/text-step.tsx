@@ -16,7 +16,7 @@ import {
   type TextAction,
   type TextStep,
 } from "@/lib/macro/core";
-import { areaOnScreen, ocrStatus, readScreen, setTextPreview, type OcrStatus, type ScreenText } from "@/lib/macro/ocr";
+import { areaOnScreen, readScreen, setTextPreview, useOcrStatus, type ScreenText } from "@/lib/macro/ocr";
 import type { Device } from "@/lib/devices/types";
 import { cn } from "@/lib/utils";
 import { GhostButton, NumField, Segmented, formatMs } from "@/components/adboard/macros/fields";
@@ -130,17 +130,10 @@ export function TextStepEditor({
   const patch = (change: Partial<TextStep>) => onChange({ ...step, text: { ...text, ...change } });
   const { width: w, height: h } = tab.reference;
   const [success, failure] = OUTCOME_LABELS[text.action];
-  const [status, setStatus] = useState<OcrStatus | null>(null);
+  const status = useOcrStatus();
   const [reading, setReading] = useState(false);
   const [result, setResult] = useState<{ screen: ScreenText } | { error: string } | null>(null);
 
-  useEffect(() => {
-    let live = true;
-    void ocrStatus().then((s) => live && setStatus(s));
-    return () => {
-      live = false;
-    };
-  }, []);
   // The highlight belongs to this step's last read; drop it when the editor closes.
   useEffect(() => () => setTextPreview(null), []);
 

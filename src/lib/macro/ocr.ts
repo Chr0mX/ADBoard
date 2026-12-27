@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
 import { toNormalized, type MacroTab, type RefArea, type Size, type TextStep } from "@/lib/macro/core";
 
@@ -41,11 +41,19 @@ export interface ScreenText {
   matches?: ScreenMatch[];
 }
 
+export type OcrEngineId = "ocrs" | "paddle";
+
 export interface OcrStatus {
   available: boolean;
   engine: string;
   models?: string;
   detail?: string;
+  /** The engine in use reports a confidence for each line. */
+  confidence?: boolean;
+  /** Chosen in Settings, or by the environment (then `locked`). Older agents send none of these. */
+  chosen?: OcrEngineId;
+  locked?: boolean;
+  engines?: Array<{ id: OcrEngineId; installed: boolean; confidence: boolean; install?: string }>;
 }
 
 /** A step's area (reference pixels) → 0–1 of a screen, scaled the way the run scales it. */
@@ -77,19 +85,44 @@ export async function readScreen(deviceId: string, area?: TextBox, step?: Pick<T
   return (await res.json()) as ScreenText;
 }
 
-let statusRequest: Promise<OcrStatus | null> | null = null;
+let statusRequest: Promise<void> | null = null;
+let statusNow: OcrStatus | null = null;
 
-/** Whether this ADBoard can read text (null without an agent). Asked once per page. */
-export function ocrStatus(): Promise<OcrStatus | null> {
+/** Ask once per page; again with `force`, or after a failed try. */
+function loadStatus(force = false) {
   const base = agentBaseUrl();
-  if (base === null) return Promise.resolve(null);
-  statusRequest ??= agentFetch(`${base}/api/ocr/status`, { cache: "no-store" })
-    .then((res) => (res.ok ? (res.json() as Promise<OcrStatus>) : null))
+  if (base === null || (statusRequest && !force)) return;
+  statusRequest = agentFetch(`${base}/api/ocr/status`, { cache: "no-store" })
+    .then(async (res) => {
+      if (!res.ok) return;
+      statusNow = (await res.json()) as OcrStatus;
+      listeners.forEach((listener) => listener());
+    })
     .catch(() => {
       statusRequest = null;
-      return null;
     });
-  return statusRequest;
+}
+
+/** Whether and with what this ADBoard reads text (null without an agent, or until it answered). */
+export function useOcrStatus({ fresh = false }: { fresh?: boolean } = {}): OcrStatus | null {
+  // `fresh`: models may have been installed since the page asked.
+  useEffect(() => loadStatus(fresh), [fresh]);
+  return useSyncExternalStore(subscribe, () => statusNow, () => null);
+}
+
+/** Choose the engine that reads text on this ADBoard. Returns why not, or null. */
+export async function chooseOcrEngine(engine: OcrEngineId): Promise<string | null> {
+  const base = agentBaseUrl();
+  if (base === null) return "Reading text needs the ADBoard agent";
+  try {
+    const res = await agentFetch(`${base}/api/ocr/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ engine }) });
+    if (!res.ok) return await errorOf(res);
+    statusNow = (await res.json()) as OcrStatus;
+    listeners.forEach((listener) => listener());
+    return null;
+  } catch {
+    return "ADBoard is not reachable";
+  }
 }
 
 /* The last "Read screen" result, drawn over that phone's preview. */

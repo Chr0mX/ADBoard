@@ -225,15 +225,23 @@ The queue runs on the ADBoard agent, so it keeps going when the browser closes.
 
 ## Schedule
 
-The **Schedule** card starts a macro or the queue at a set time, even when no browser is open. It runs on the ADBoard agent, so ADBoard itself must be running at that time.
+The **Schedule** card starts a macro or the queue at a set time or when something happens, even when no browser is open. It runs on the ADBoard agent, so ADBoard itself must be running at that time.
 
 To add a schedule:
 
 1. **Play**: pick one of your macros, or "The queue".
-2. **Repeat**: **Once** or **Every...**.
+2. **When**: **Once**, **Every...**, a **Cron expression**, or one of the events below.
 3. **At** (for Once) or **Starting** (for Every...): the date and time. It starts five minutes from now.
 4. **Minutes** (only for Every...): the gap between runs, from 1 to 1440 minutes. It starts at 30.
 5. Click **Add**.
+
+To start a macro when something happens, choose one of these under **When**:
+
+- **A phone connects**: plays on that phone once it has stayed connected for a moment.
+- **An app crashes**: plays on that phone; name an app to react to that one only.
+- **A web address is called**: ADBoard shows an address for another program, such as Home Assistant, Tasker or a script. Copy it at once, it is not shown again.
+
+**Not again for** is the shortest time between two starts. Phone events play only on a phone that is ticked in the macro. More in [Queue and schedules](../macros.md#when-something-happens).
 
 **Once** runs at that moment one time. **Every...** runs at the starting time and then again every N minutes after it.
 
