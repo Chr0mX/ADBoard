@@ -46,6 +46,9 @@ ADBoard\
 │                    auth.users.json              accounts: name, role, status, Argon2id hash, last sign-in
 │                    auth.access.json             groups, who has which level on which phone or group, phone names and notes
 │                    auth.passkeys.json           registered passkeys per account (public keys only)
+│                    auth.sessions.json           signed-in browsers, as hashes only, so a restart signs nobody out
+│                    auth.totp.json               two-step sign-in: sealed secrets and hashed recovery codes per account
+│                    auth.totp.key                the key those secrets are sealed with
 │                    auth.settings.json           proxy and skip-sign-in settings saved from the web page
 │                    monitoring.json              Discord webhook and notification rules, history limits (agent only, never sent to browsers)
 │                    migration.json               what was moved in from older versions
@@ -59,7 +62,7 @@ ADBoard\
 ├── backups\         history\     the last 20 saved versions of each store (Macros → Versions)
 │                    deleted\     files of deleted or renamed macros and scripts
 │                    corrupt\     copies of files that could not be read
-│                    backup-<date>\   made by Back up and before a library import
+│                    backup-<date>\   made by Back up and before a library import (config without auth.sessions.json and auth.totp.key)
 │                    legacy-<date>\   originals moved in from older versions
 ├── cache\           app-icons\<package>.png and .json: the icon and name read from your phone the first time an app is shown in a scan or without an icon (the phone must be connected; safe to delete)
 ├── device\          device-models.json            phone model names (Phone Models), downloaded at most once a day; safe to delete (it downloads again)
@@ -103,8 +106,9 @@ stay where they were; nothing is copied.
   (`config\virtual-display.json` there).
 - **Not saved:** passwords, session cookies and API tokens never go into these
   files. Accounts are in `config\auth.users.json`, each password only as a salted
-  Argon2id hash; access levels, passkeys and the saved proxy settings are in the
-  other `auth.*.json` files beside it. `config\auth.json` is only the account file
+  Argon2id hash; access levels, passkeys, signed-in browsers (only a hash of each
+  cookie), two-step sign-in and the saved proxy settings are in the other `auth.*`
+  files beside it ([auth.md](auth.md)). `config\auth.json` is only the account file
   of versions before users: it is read once to create the first account and then
   left as it is.
 - **Temporary:** `temp`, live runs, and whether the phone Tools are folded (per tab).
@@ -194,7 +198,7 @@ Browser storage from older versions (`phonecontrol-*` keys) moves to the new
 | `ADBOARD_APP_DATA_DIR` | The app folder: the default data location and the target of the Switch button. The Windows pack sets it to the `ADBoard` folder in the repository root. |
 | `ADBOARD_FILES` | Files area, if not `files` |
 | `ADBOARD_TEMP` | Temp folder, if not `temp` |
-| `ADBOARD_AUTH_FILE` | Path that decides where the sign-in files live, if not `config\auth.json`. The others (`auth.users.json`, `auth.access.json`, `auth.passkeys.json`, `auth.settings.json`) sit beside it and take its name |
+| `ADBOARD_AUTH_FILE` | Path that decides where the sign-in files live, if not `config\auth.json`. The others (`auth.users.json`, `auth.access.json`, `auth.passkeys.json`, `auth.sessions.json`, `auth.totp.json`, `auth.totp.key`, `auth.settings.json`) sit beside it and take its name |
 | `ADBOARD_WIRELESS` | Saved Wi-Fi phones file, if not `config\wireless_devices.json` |
 
 Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set.

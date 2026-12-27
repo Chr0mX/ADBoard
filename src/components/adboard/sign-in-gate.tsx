@@ -13,7 +13,8 @@ import { KeyRound } from "lucide-react";
 import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { Button } from "@/components/ui/button";
-import { SESSION_ENDED_EVENT, changePassword, fetchAgentSession, signIn, signInWithPasskey, signOut, type AgentSession } from "@/lib/api/auth";
+import { codeReady } from "@/lib/access/two-step";
+import { SESSION_ENDED_EVENT, SignInExpiredError, changePassword, fetchAgentSession, signIn, signInWithCode, signInWithPasskey, signOut, type AgentSession } from "@/lib/api/auth";
 import { setGlobalAdminSession } from "@/lib/access/session-flags";
 import { loginUrl } from "@/lib/api/next-url";
 import { passkeyError, passkeyUnavailableReason } from "@/lib/api/passkeys";
@@ -253,7 +254,7 @@ function SignedOutNotice() {
           You were signed out
         </h2>
         <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
-          The sign-in for this browser has ended (ADBoard restarted, the session timed out, or an admin ended it).
+          The sign-in for this browser has ended (it timed out, somebody ended it, or ADBoard restarted without its saved sign-ins).
           What is on the page is still here; macros that were running keep going on the ADBoard computer.
         </p>
         <button
@@ -359,6 +360,8 @@ export function SignInForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [passkeyNote, setPasskeyNote] = useState<string | null>(null);
+  /** The password was right; the code comes next. */
+  const [challenge, setChallenge] = useState<string | null>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
   const supported = usePasskeysSupported();
@@ -370,7 +373,13 @@ export function SignInForm({
     setBusy(true);
     setError(null);
     try {
-      await signIn(username.trim(), password);
+      const answer = await signIn(username.trim(), password);
+      if ("challenge" in answer) {
+        setPassword("");
+        setBusy(false);
+        setChallenge(answer.challenge);
+        return;
+      }
       onSignedIn(username.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed.");
@@ -400,6 +409,19 @@ export function SignInForm({
       passwordRef.current?.focus();
     }
   };
+
+  if (challenge) {
+    return (
+      <CodeForm
+        challenge={challenge}
+        onSignedIn={() => onSignedIn(username.trim())}
+        onBack={(reason) => {
+          setChallenge(null);
+          setError(reason);
+        }}
+      />
+    );
+  }
 
   return (
     <Screen>
@@ -461,6 +483,89 @@ export function SignInForm({
           <Button type="submit" disabled={busy || !username.trim() || !password} className={passkeyAvailable && supported ? "h-11 rounded-xl border border-[var(--pc-line)] bg-transparent text-[var(--pc-ink)] hover:bg-[var(--pc-line)]/40" : primaryClass}>
             {busy ? "Signing in…" : "Sign in"}
           </Button>
+        </form>
+      </Card>
+    </Screen>
+  );
+}
+
+/** Two-step sign-in, after the password: the code from the app, or a recovery code in the same field. */
+export function CodeForm({ challenge, onSignedIn, onBack }: { challenge: string; onSignedIn: () => void; onBack: (reason: string | null) => void }) {
+  const [code, setCode] = useState("");
+  const [recovery, setRecovery] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !codeReady(code)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithCode(challenge, code);
+      onSignedIn();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Sign-in failed.";
+      if (err instanceof SignInExpiredError) {
+        onBack(message);
+        return;
+      }
+      setError(message);
+      setBusy(false);
+      setCode("");
+      field.current?.focus();
+    }
+  };
+
+  return (
+    <Screen>
+      <Card title={recovery ? "Enter a recovery code" : "Enter your code"}>
+        <p className="text-sm leading-relaxed text-[var(--pc-muted)]">
+          {recovery ? "One of the codes you saved when you set up two-step sign-in. Each one works once." : "Open your authenticator app and type the 6-digit code it shows for ADBoard."}
+        </p>
+        <form onSubmit={submit} className="flex flex-col gap-3" data-sign-in-code>
+          <Field id="adboard-code" label={recovery ? "Recovery code" : "Code"}>
+            <input
+              key={recovery ? "recovery" : "app"}
+              id="adboard-code"
+              ref={field}
+              name="code"
+              inputMode={recovery ? "text" : "numeric"}
+              autoComplete={recovery ? "off" : "one-time-code"}
+              autoCapitalize="none"
+              spellCheck={false}
+              autoFocus
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+              className={`${inputClass} font-mono`}
+            />
+          </Field>
+          {error && (
+            <p role="alert" className="text-sm text-[var(--pc-warn)]">
+              {error}
+            </p>
+          )}
+          <Button type="submit" disabled={busy || !codeReady(code)} className={primaryClass}>
+            {busy ? "Signing in…" : "Sign in"}
+          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-11 flex-1 rounded-xl text-[var(--pc-ink)]"
+              onClick={() => {
+                setRecovery(!recovery);
+                setCode("");
+                setError(null);
+              }}
+            >
+              {recovery ? "Use the app instead" : "Use a recovery code"}
+            </Button>
+            <Button type="button" variant="ghost" className="h-11 flex-1 rounded-xl text-[var(--pc-ink)]" onClick={() => onBack(null)}>
+              Back
+            </Button>
+          </div>
         </form>
       </Card>
     </Screen>
@@ -640,7 +745,7 @@ function AccountDialog({
         {hasAccount && !forced && (
           // Everyone manages their own passkeys here (Settings is for Global Admins).
           <div className="flex flex-col gap-3 border-t border-[var(--pc-line)] pt-4">
-            <h3 className="font-display text-base font-semibold text-[var(--pc-ink)]">Passkeys and browsers</h3>
+            <h3 className="font-display text-base font-semibold text-[var(--pc-ink)]">Other ways to sign in, and browsers</h3>
             <SecurityBody />
           </div>
         )}

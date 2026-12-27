@@ -33,6 +33,7 @@ mod ocr;
 mod passkeys;
 mod paths;
 mod principal;
+mod private_file;
 mod proxy;
 mod quiet_cycle;
 mod rate_limit;
@@ -44,7 +45,9 @@ mod macro_automation;
 mod macro_runner;
 mod mcp;
 mod shared_store;
+mod session_file;
 mod system_api;
+mod totp;
 mod uploads;
 mod video;
 // Virtual displays: see docs/virtual-display.md. Some helpers are not used yet.
@@ -188,6 +191,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         _ = stop_signal() => info!("stopping"),
     }
     mcp::shutdown();
+    web_auth::shutdown();
     events::shutdown();
     Ok(())
 }

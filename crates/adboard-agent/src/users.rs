@@ -65,8 +65,8 @@ pub(crate) fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn from_hex(hex: &str) -> Option<Vec<u8>> {
-    if hex.len() % 2 != 0 {
+pub(crate) fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    if hex.len() % 2 != 0 || !hex.is_ascii() {
         return None;
     }
     (0..hex.len())
@@ -155,9 +155,17 @@ pub struct User {
     pub last_login: Option<LastLogin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub setup: Option<SetupToken>,
+    /// Two-step sign-in is on. Kept here as well as in `auth.totp.json`, so losing that file never turns it off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub two_step: bool,
 }
 
 impl User {
+    /// Changes with the password and says nothing about it. A saved session or a waiting sign-in is good only while it fits.
+    pub fn password_stamp(&self) -> String {
+        sha256_hex(&format!("adboard-stamp:{}:{}:{}:{}", self.id, self.password.phc, self.password.salt, self.password.hash))[..32].to_string()
+    }
+
     pub fn is_active(&self) -> bool {
         self.status == Status::Active
     }
@@ -267,6 +275,7 @@ impl UserStore {
                 created: now_text(),
                 last_login: None,
                 setup: None,
+                two_step: false,
             };
             tracing::info!(username = %user.username, "migrated the existing account to a Global Admin");
             store.users.write().unwrap_or_else(|e| e.into_inner()).push(user);
@@ -367,6 +376,7 @@ impl UserStore {
             created: now_text(),
             last_login: None,
             setup,
+            two_step: false,
         };
         {
             let mut users = self.users.write().unwrap_or_else(|e| e.into_inner());
@@ -447,6 +457,17 @@ impl UserStore {
             user.password = record;
             user.must_change_password = must_change;
             user.setup = None;
+            user.clone()
+        };
+        self.persist()?;
+        Ok(updated)
+    }
+
+    pub fn set_two_step(&self, id: &str, on: bool) -> Result<User, String> {
+        let updated = {
+            let mut users = self.users.write().unwrap_or_else(|e| e.into_inner());
+            let user = users.iter_mut().find(|u| u.id == id).ok_or("No such user.")?;
+            user.two_step = on;
             user.clone()
         };
         self.persist()?;

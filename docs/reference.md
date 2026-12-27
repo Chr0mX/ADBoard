@@ -47,12 +47,13 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 | `ADBOARD_SESSION_IDLE_HOURS` | `168` | A sign-in nobody uses for this long ends |
 | `ADBOARD_PASSWORD` / `ADBOARD_USERNAME` | unset / `admin` | First account; see [Remote access](remote-access.md) |
 | `ADBOARD_RESET_PASSWORD` | unset | `1` with `ADBOARD_PASSWORD` replaces a forgotten password |
-| `ADBOARD_AUTH_FILE` | `config\auth.json` in the data folder | Where the accounts are stored. `auth.users.json`, `auth.access.json` and `auth.passkeys.json` sit next to it and move with it |
+| `ADBOARD_AUTH_FILE` | `config\auth.json` in the data folder | Where the accounts are stored. The other `auth.*` files sit next to it and move with it |
 | `ADBOARD_ALLOW_PROXY_WITHOUT_PASSWORD` | unset | `1` skips the password requirement behind a proxy (for example Cloudflare Access) |
 | `ADBOARD_PUBLIC_ORIGIN` / `ADBOARD_WEBAUTHN_RP_ID` | unset | The public address (passkey origin and RP ID, `Secure` cookies, redirects); see [Sign-in](auth.md) |
 | `ADBOARD_TRUST_PROXY` | `off` | Whose `X-Forwarded-*` headers are believed: `off`, a number of proxies, or IPs/CIDRs (`loopback`) |
 | `ADBOARD_AUTH_BYPASS_LOCALHOST` | on (off when a public origin or trusted proxy is set) | No sign-in for direct visits from the ADBoard computer |
 | `ADBOARD_SESSION_TTL_HOURS` | `720` | Sign-in lifetime |
+| `ADBOARD_PERSIST_SESSIONS` | `1` | `0` keeps sign-ins in memory only, so every restart signs everyone out ([auth.md](auth.md#sessions-and-cookies)) |
 | `ADBOARD_BASE_PATH` | unset | Prefix for the login redirect and cookie path |
 | `ADBOARD_AUTH_LOG_FILE` / `_MAX_MB` / `_KEEP` / `_BYPASS_WINDOW_SECS` | `logs/auth.jsonl` / `5` / `5` / `600` | The sign-in log and its rotation |
 | `ADBOARD_DEV_ORIGINS` | `http://127.0.0.1:3847,http://localhost:3847` | Comma-separated origins allowed by CORS (the dev UI) |
@@ -194,7 +195,8 @@ Details are in [auth.md](auth.md).
 |---|---|---|---|
 | GET | `/api/bootstrap` | *open* | The page's token: only for a signed-in browser or a direct visit from this computer |
 | GET | `/api/session` | *open* | Who is signed in, what they may open, the CSRF value |
-| POST | `/api/login` | *open* | `{username, password}` |
+| POST | `/api/login` | *open* | `{username, password}`. With two-step sign-in on: `401` with `codeRequired` and a `challenge` |
+| POST | `/api/login/code` | *open* | `{challenge, code}`: the second step, with a code from the app or a recovery code |
 | POST | `/api/login/passkey/options` · `/api/login/passkey/verify` | *open* | Sign in with a passkey: the challenge, then the answer |
 | POST | `/api/login/setup` | *open* | A new person's one-time link: `{token, password}` |
 | POST | `/api/logout` | *open* | Ends this browser's session |
@@ -202,6 +204,9 @@ Details are in [auth.md](auth.md).
 | POST | `/api/account/sessions/revoke-others` | own account | Sign out the person's other browsers |
 | GET / POST | `/api/account/passkeys` | own account | List; add one, after `POST /api/account/passkeys/options` |
 | PATCH / DELETE | `/api/account/passkeys/{id}` | own account | Rename or remove one |
+| GET | `/api/account/two-step` | own account | Whether two-step sign-in is on, since when, and how many recovery codes are left |
+| POST | `/api/account/two-step/setup` · `/api/account/two-step/enable` | own account | `{currentPassword}` gives a key and QR code; `{setupId, code}` turns it on and answers with the recovery codes, once |
+| POST | `/api/account/two-step/disable` · `/api/account/two-step/recovery-codes` | own account | `{currentPassword}`: turn it off, or make new recovery codes |
 | GET | `/api/auth/log` | Global Admin | The sign-in log |
 | GET / PUT | `/api/auth/settings` · `/api/auth/mcp` | Global Admin | Access and proxy; the MCP server |
 | POST | `/api/auth/mcp/token` | Global Admin | A new MCP token, shown once |
@@ -210,6 +215,7 @@ Details are in [auth.md](auth.md).
 | POST | `/api/users/{id}/password` · `/api/users/{id}/setup-link` | Global Admin | Set a password, or make a new one-time link |
 | GET | `/api/users/{id}/access` | Global Admin | The person's level on every phone, and where it comes from |
 | GET | `/api/users/{id}/passkeys` | Global Admin | Their passkeys; `DELETE /api/users/{id}/passkeys/{passkey}` revokes one |
+| DELETE | `/api/users/{id}/two-step` | Global Admin | Turn two-step sign-in off for somebody who is locked out |
 | GET | `/api/users/directory` | Full Admin of a phone or group | Names for building an access list. Nothing in ADBoard calls it |
 | GET / POST | `/api/groups` | signed in / Global Admin | The groups the person administers; add one |
 | PATCH / DELETE | `/api/groups/{id}` | Full Admin of the group / Global Admin | Name and colour; delete |

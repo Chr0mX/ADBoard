@@ -8,13 +8,15 @@
 //!
 //! Accounts live in `config/auth.users.json` (see `users.rs`); `auth.json` of an older install is migrated into the first
 //! Global Admin once and left untouched. `ADBOARD_PASSWORD` creates the first account; `ADBOARD_RESET_PASSWORD=1` sets that
-//! account's password again and makes it an active Global Admin (the recovery path). Sessions and API tokens are kept in
-//! memory under a SHA-256 of their value.
+//! account's password again and makes it an active Global Admin (the recovery path). Sessions and API tokens are kept
+//! under a SHA-256 of their value: tokens in memory, sessions also in `config/auth.sessions.json` (`session_file.rs`) so a
+//! restart signs nobody out.
 
 use axum::http::{header, HeaderMap, HeaderValue};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::access_settings::{self, AccessSettings, EnvSettings, Resolved};
@@ -24,6 +26,8 @@ use crate::passkeys::PasskeyStore;
 use crate::principal::{Principal, UserRef};
 use crate::proxy::ProxyConfig;
 use crate::rate_limit::RateLimiter;
+use crate::session_file::{self, StoredSession};
+use crate::totp::TotpStore;
 use crate::users::{self, User, UserPatch, UserStore};
 #[cfg(test)]
 use crate::users::{NewUser, Role, Status};
@@ -53,7 +57,9 @@ struct SessionRec {
     expires: Instant,
     /// Ends the session when it has not been used for the idle time; every use pushes it forward.
     idle_until: Instant,
-    csrf: String,
+    /// The same two moments on the wall clock (ms since 1970), for the file: when it began and when it was last used.
+    created_ms: u64,
+    used_ms: u64,
     method: &'static str,
     user_id: String,
 }
@@ -86,6 +92,12 @@ pub struct WebAuth {
     allow_open_lan: bool,
     /// Keyed by the SHA-256 of the cookie value.
     sessions: Mutex<HashMap<String, SessionRec>>,
+    /// Where sessions are saved; `None` keeps them in memory only.
+    session_file: Option<PathBuf>,
+    /// Held while the file is written, so the newest state is always the last one on disk.
+    session_write: Mutex<()>,
+    /// Sessions were used since the file was written.
+    session_unsaved: AtomicBool,
     /// Keyed by the SHA-256 of the API token handed to a browser.
     tokens: Mutex<HashMap<String, TokenRec>>,
     session_ttl: Duration,
@@ -102,6 +114,7 @@ pub struct WebAuth {
     pub(crate) limiter: RateLimiter,
     pub(crate) log: AuthLog,
     pub(crate) passkeys: PasskeyStore,
+    pub(crate) totp: TotpStore,
     /// Groups, grants and per-phone details (who may do what to which phone).
     pub(crate) access: AccessStore,
     /// Bumped whenever a user's access may have changed (disable, delete, role, grants, groups). Live sockets watch it.
@@ -119,13 +132,52 @@ fn session_key(id: &str) -> String {
     users::sha256_hex(id)
 }
 
+/// The value account changes carry in `x-adboard-csrf`. Made from the cookie value, so it need not be stored and a page
+/// left open across a restart still has the right one; the cookie cannot be worked out from it.
+fn csrf_for(id: &str) -> String {
+    users::sha256_hex(&format!("adboard-csrf:{id}"))[..32].to_string()
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// How often ended sessions are dropped and the last-used times are written.
+const SESSION_CARE: Duration = Duration::from_secs(5 * 60);
+
+/// The one this process serves with, for a last write when it stops.
+static RUNNING: OnceLock<Arc<WebAuth>> = OnceLock::new();
+
+/// Keep the saved sessions tidy while ADBoard runs.
+pub fn start(auth: &Arc<WebAuth>) {
+    let _ = RUNNING.set(Arc::clone(auth));
+    let auth = Arc::downgrade(auth);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(SESSION_CARE).await;
+            let Some(auth) = auth.upgrade() else { return };
+            let _ = tokio::task::spawn_blocking(move || auth.tidy_sessions()).await;
+        }
+    });
+}
+
+/// A clean stop: write down when each session was last used.
+pub fn shutdown() {
+    if let Some(auth) = RUNNING.get() {
+        auth.tidy_sessions();
+    }
+}
+
 impl WebAuth {
-    fn build(users: UserStore, passkeys: PasskeyStore, access: AccessStore, allow_proxy_without_password: bool) -> Self {
+    fn build(users: UserStore, passkeys: PasskeyStore, totp: TotpStore, access: AccessStore, allow_proxy_without_password: bool) -> Self {
         Self {
             users,
             allow_proxy_without_password,
             allow_open_lan: false,
             sessions: Mutex::new(HashMap::new()),
+            session_file: None,
+            session_write: Mutex::new(()),
+            session_unsaved: AtomicBool::new(false),
             tokens: Mutex::new(HashMap::new()),
             session_ttl: DEFAULT_SESSION_TTL,
             session_idle: DEFAULT_SESSION_IDLE,
@@ -138,6 +190,7 @@ impl WebAuth {
             limiter: RateLimiter::default(),
             log: AuthLog::memory(),
             passkeys,
+            totp,
             access,
             access_version: tokio::sync::watch::channel(0).0,
         }
@@ -150,7 +203,7 @@ impl WebAuth {
         if let Some(password) = password.filter(|p| !p.is_empty()) {
             users.ensure_admin(DEFAULT_USERNAME, &password).expect("first account");
         }
-        Self::build(users, PasskeyStore::with(None, None), AccessStore::memory(), allow_proxy_without_password)
+        Self::build(users, PasskeyStore::with(None, None), TotpStore::with(None), AccessStore::memory(), allow_proxy_without_password)
     }
 
     /// A fixed proxy configuration (tests). The web UI settings are not consulted.
@@ -236,6 +289,7 @@ impl WebAuth {
         let owner = users.primary_admin().map(|u| u.id);
         let passkeys = PasskeyStore::with(Some(file.with_extension("passkeys.json")), owner.as_deref());
         let env_password = env_password.filter(|p| !p.is_empty());
+        let had_password = env_password.is_some();
         let username = env_username.filter(|u| !u.trim().is_empty()).unwrap_or_else(|| DEFAULT_USERNAME.to_string());
         match env_password {
             Some(password) if users.is_empty() => {
@@ -255,7 +309,18 @@ impl WebAuth {
             None => {}
         }
         let access = AccessStore::open(file.with_extension("access.json"));
-        Self::build(users, passkeys, access, allow_proxy_without_password)
+        let totp = TotpStore::with(Some(file.with_extension("totp.json")));
+        if reset {
+            // The way back in for somebody who lost the password and the phone: whoever sets these variables owns the computer.
+            if let Some(user) = users.find(&username).filter(|_| had_password) {
+                match totp.remove(&user.id).and_then(|on| users.set_two_step(&user.id, false).map(|_| on || user.two_step)) {
+                    Ok(true) => tracing::warn!("two-step sign-in of \"{username}\" was turned off by ADBOARD_RESET_PASSWORD=1"),
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%error, "two-step sign-in could not be turned off"),
+                }
+            }
+        }
+        Self::build(users, passkeys, totp, access, allow_proxy_without_password)
     }
 
     pub fn from_env() -> Self {
@@ -294,6 +359,15 @@ impl WebAuth {
         }
         if let Some(hours) = crate::env::var("SESSION_IDLE_HOURS").ok().and_then(|v| v.trim().parse::<u64>().ok()).filter(|h| (1..=24 * 365).contains(h)) {
             auth.session_idle = Duration::from_secs(hours * 3600);
+        }
+        let sessions = auth_file_path().with_extension("sessions.json");
+        let persist = crate::env::var("PERSIST_SESSIONS").map_or(true, |v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"));
+        if persist {
+            auth = auth.with_saved_sessions(sessions);
+        } else if let Err(error) = std::fs::remove_file(&sessions) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(path = %sessions.display(), %error, "ADBOARD_PERSIST_SESSIONS=0, but the saved sessions could not be removed");
+            }
         }
         if auth.password_required() {
             tracing::info!("ADBoard accounts configured — the browser UI requires sign-in");
@@ -426,8 +500,8 @@ impl WebAuth {
     /// Start a session for a user and return (cookie value, csrf token). The cookie value is shown once; only its hash is kept.
     pub fn create_session_for(&self, user_id: &str, method: &'static str) -> (String, String) {
         let id = format!("{}{}", uuid::Uuid::new_v4().simple(), users::random_hex(16));
-        let csrf = users::random_hex(16);
-        let now = Instant::now();
+        let csrf = csrf_for(&id);
+        let (now, now_ms) = (Instant::now(), unix_ms());
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         sessions.retain(|_, rec| rec.expires > now && rec.idle_until > now);
         if sessions.len() >= MAX_SESSIONS {
@@ -437,8 +511,10 @@ impl WebAuth {
         }
         sessions.insert(
             session_key(&id),
-            SessionRec { expires: now + self.session_ttl, idle_until: now + self.session_idle.min(self.session_ttl), csrf: csrf.clone(), method, user_id: user_id.to_string() },
+            SessionRec { expires: now + self.session_ttl, idle_until: now + self.session_idle.min(self.session_ttl), created_ms: now_ms, used_ms: now_ms, method, user_id: user_id.to_string() },
         );
+        drop(sessions);
+        self.save_sessions();
         (id, csrf)
     }
 
@@ -450,7 +526,9 @@ impl WebAuth {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let rec = sessions.get_mut(&key).filter(|rec| rec.expires > now && rec.idle_until > now)?;
         rec.idle_until = (now + self.session_idle).min(rec.expires);
-        Some(SessionView { key, csrf: rec.csrf.clone(), method: rec.method, user_id: rec.user_id.clone() })
+        rec.used_ms = unix_ms();
+        self.session_unsaved.store(true, Ordering::Relaxed);
+        Some(SessionView { key, csrf: csrf_for(&id), method: rec.method, user_id: rec.user_id.clone() })
     }
 
     #[cfg(test)]
@@ -462,6 +540,7 @@ impl WebAuth {
         if let Some(id) = session_cookie(headers) {
             let key = session_key(&id);
             self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+            self.save_sessions();
             self.tokens.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, rec| rec.session_key.as_deref() != Some(&key));
             self.bump_access();
         }
@@ -479,6 +558,7 @@ impl WebAuth {
             !owned && rec.session_key.as_ref().is_none_or(|k| live.contains(k))
         });
         drop(sessions);
+        self.save_sessions();
         self.bump_access();
         ended
     }
@@ -492,6 +572,7 @@ impl WebAuth {
         self.tokens.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, rec| rec.session_key.as_ref().is_none_or(|k| live.contains(k)));
         let ended = before - sessions.len();
         drop(sessions);
+        self.save_sessions();
         self.bump_access();
         ended
     }
@@ -499,6 +580,101 @@ impl WebAuth {
     pub fn session_count_of(&self, user_id: &str) -> usize {
         let now = Instant::now();
         self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().filter(|r| r.expires > now && r.idle_until > now && r.user_id == user_id).count()
+    }
+
+    // ---- sessions on disk ----
+
+    /// Save sessions in `file` from now on, and take up the ones it holds that are still good.
+    pub fn with_saved_sessions(mut self, file: PathBuf) -> Self {
+        let (now, now_ms) = (Instant::now(), unix_ms());
+        let mut dropped = 0;
+        let mut sessions = HashMap::new();
+        for (key, saved) in session_file::read(&file) {
+            // The account may be gone, disabled or have another password since (also through ADBOARD_RESET_PASSWORD or a
+            // restored user file), and the time limits may be shorter now.
+            let owner = self.users.get(&saved.user).filter(|u| u.is_active() && u.password_stamp() == saved.stamp);
+            let left = |limit: Duration, since_ms: u64| limit.checked_sub(Duration::from_millis(now_ms.saturating_sub(since_ms))).filter(|d| !d.is_zero());
+            let (Some(owner), Some(life), Some(idle)) = (owner, left(self.session_ttl, saved.created), left(self.session_idle, saved.used)) else {
+                dropped += 1;
+                continue;
+            };
+            if sessions.len() >= MAX_SESSIONS {
+                break;
+            }
+            let method = if saved.method == "passkey" { "passkey" } else { "password" };
+            sessions.insert(key, SessionRec { expires: now + life, idle_until: now + idle.min(life), created_ms: saved.created, used_ms: saved.used, method, user_id: owner.id });
+        }
+        if !sessions.is_empty() || dropped > 0 {
+            tracing::info!(kept = sessions.len(), dropped, "signed-in browsers taken over from before the restart");
+        }
+        self.sessions = Mutex::new(sessions);
+        self.session_file = Some(file);
+        if dropped > 0 {
+            self.save_sessions();
+        }
+        self
+    }
+
+    /// Write the sessions as they are now. When that fails the file is removed instead: signing in again is better than
+    /// an old file bringing back a session that was ended.
+    fn save_sessions(&self) {
+        let Some(file) = &self.session_file else { return };
+        let _writing = self.session_write.lock().unwrap_or_else(|e| e.into_inner());
+        self.session_unsaved.store(false, Ordering::Relaxed);
+        let now = Instant::now();
+        let live: Vec<(String, StoredSession)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            sessions
+                .iter()
+                .filter(|(_, rec)| rec.expires > now && rec.idle_until > now)
+                .map(|(key, rec)| (key.clone(), StoredSession { user: rec.user_id.clone(), stamp: String::new(), method: rec.method.into(), created: rec.created_ms, used: rec.used_ms }))
+                .collect()
+        };
+        let mut stamps: HashMap<String, Option<String>> = HashMap::new();
+        let saved = live
+            .into_iter()
+            .filter_map(|(key, mut session)| {
+                let stamp = stamps.entry(session.user.clone()).or_insert_with(|| self.users.get(&session.user).map(|u| u.password_stamp()));
+                session.stamp = stamp.clone()?;
+                Some((key, session))
+            })
+            .collect();
+        if let Err(error) = session_file::write(file, saved) {
+            let removed = std::fs::remove_file(file);
+            tracing::warn!(path = %file.display(), %error, removed = removed.is_ok(), "could not save the signed-in browsers; they have to sign in again after a restart");
+        }
+    }
+
+    /// Drop sessions that have ended, and write down the last-used times when there are new ones.
+    pub fn tidy_sessions(&self) {
+        let now = Instant::now();
+        let ended = {
+            let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let before = sessions.len();
+            sessions.retain(|_, rec| rec.expires > now && rec.idle_until > now);
+            before != sessions.len()
+        };
+        self.tokens.lock().unwrap_or_else(|e| e.into_inner()).retain(|_, rec| rec.expires > now);
+        if ended || self.session_unsaved.load(Ordering::Relaxed) {
+            self.save_sessions();
+        }
+    }
+
+    // ---- two-step sign-in ----
+
+    /// Does this account need a code after the password? Either record is enough, so losing one never opens the account.
+    pub fn needs_code(&self, user: &User) -> bool {
+        user.two_step || self.totp.has(&user.id)
+    }
+
+    /// Turn two-step sign-in off for an account. `false` when it was not on.
+    pub fn end_two_step(&self, user_id: &str) -> Result<bool, String> {
+        let on = self.users.get(user_id).is_some_and(|u| self.needs_code(&u));
+        self.totp.remove(user_id)?;
+        if on {
+            self.users.set_two_step(user_id, false)?;
+        }
+        Ok(on)
     }
 
     // ---- API tokens ----
@@ -554,6 +730,8 @@ impl WebAuth {
         match sessions.get_mut(key).filter(|rec| rec.expires > now && rec.idle_until > now) {
             Some(rec) => {
                 rec.idle_until = (now + self.session_idle).min(rec.expires);
+                rec.used_ms = unix_ms();
+                self.session_unsaved.store(true, Ordering::Relaxed);
                 true
             }
             None => false,
@@ -592,6 +770,9 @@ impl WebAuth {
     /// Passkeys, grants and sessions of a user who no longer exists.
     pub fn forget_user(&self, user_id: &str) {
         self.passkeys.remove_user(user_id);
+        if let Err(error) = self.totp.remove(user_id) {
+            tracing::warn!(%error, "could not remove a deleted account's two-step sign-in");
+        }
         self.access.forget_user(user_id);
         self.revoke_user(user_id);
     }
@@ -840,6 +1021,144 @@ mod tests {
             assert!(auth.session_valid(&cookie(&busy)), "use keeps it alive");
         }
         assert!(!auth.session_valid(&cookie(&idle)), "160 ms without use is over the 80 ms idle time");
+    }
+
+    /// The same accounts and session file in a fresh process.
+    fn restarted(file: &Path) -> WebAuth {
+        WebAuth::with_file(file.to_path_buf(), None, None, false, false).with_saved_sessions(file.with_extension("sessions.json"))
+    }
+
+    fn account_dir() -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("adboard-sessions-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("auth.json");
+        WebAuth::with_file(file.clone(), None, Some("first-pass".into()), false, false);
+        (dir, file)
+    }
+
+    #[test]
+    fn a_restart_keeps_browsers_signed_in_and_the_file_holds_no_cookie() {
+        let (dir, file) = account_dir();
+        let auth = restarted(&file);
+        let admin = auth.users().primary_admin().unwrap();
+        let (id, csrf) = auth.create_session_for(&admin.id, "passkey");
+        let path = file.with_extension("sessions.json");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains(&id) && !text.contains(&csrf) && text.contains(&session_key(&id)), "{text}");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+
+        let again = restarted(&file);
+        let view = again.session_lookup(&cookie(&id)).expect("still signed in");
+        assert_eq!((view.csrf, view.method, view.user_id), (csrf, "passkey", admin.id), "an open page's security token still fits");
+
+        // Signing out is on disk at once.
+        again.end_session(&cookie(&id));
+        assert!(!restarted(&file).session_valid(&cookie(&id)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn ended_sessions_do_not_come_back_after_a_restart() {
+        let (dir, file) = account_dir();
+        let auth = restarted(&file);
+        let (alice, _) = auth.create_user(standard("alice")).unwrap();
+        let (bob, _) = auth.create_user(standard("bob")).unwrap();
+        let (kept, _) = auth.create_session_for(&alice.id, "password");
+        let (other, _) = auth.create_session_for(&alice.id, "password");
+        let (bobs, _) = auth.create_session_for(&bob.id, "password");
+        auth.revoke_others(&alice.id, &session_key(&kept));
+        auth.revoke_user(&bob.id);
+        let after = restarted(&file);
+        assert!(after.session_valid(&cookie(&kept)) && !after.session_valid(&cookie(&other)) && !after.session_valid(&cookie(&bobs)));
+
+        // Changes made while ADBoard was off, or by hand in the user file, count as well.
+        let (again, _) = after.create_session_for(&bob.id, "password");
+        let offline = UserStore::open(file.with_extension("users.json"), None);
+        offline.update(&bob.id, UserPatch { status: Some(Status::Disabled), ..UserPatch::default() }).unwrap();
+        offline.set_password(&alice.id, "another password", false).unwrap();
+        let last = restarted(&file);
+        assert!(!last.session_valid(&cookie(&again)), "disabled");
+        assert!(!last.session_valid(&cookie(&kept)), "the password is another one now");
+        assert_eq!(session_file::read(&file.with_extension("sessions.json")).len(), 0, "and they are gone from the file");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn saved_sessions_keep_their_time_limits() {
+        let (dir, file) = account_dir();
+        let auth = restarted(&file);
+        let admin = auth.users().primary_admin().unwrap();
+        let path = file.with_extension("sessions.json");
+        let hour = 3_600_000;
+        let entry = |created: u64, used: u64| StoredSession { user: admin.id.clone(), stamp: admin.password_stamp(), method: "password".into(), created: unix_ms() - created * hour, used: unix_ms() - used * hour };
+        let ids = ["fresh", "too-old", "idle-too-long", "from-tomorrow"];
+        let saved = [entry(100, 1), entry(721, 1), entry(200, 169), StoredSession { created: unix_ms() + 24 * hour, used: unix_ms() + 24 * hour, ..entry(0, 0) }];
+        session_file::write(&path, ids.iter().map(|id| session_key(id)).zip(saved).collect()).unwrap();
+        let auth = restarted(&file);
+        assert!(auth.session_valid(&cookie("fresh")));
+        assert!(!auth.session_valid(&cookie("too-old")), "30 days are the most a session lasts, restarts or not");
+        assert!(!auth.session_valid(&cookie("idle-too-long")), "7 days without use end it");
+        assert!(auth.session_valid(&cookie("from-tomorrow")), "a clock that was set back does not sign people out");
+        assert_eq!(session_file::read(&path).len(), 2);
+
+        // A shorter limit applies to the sessions that are already there.
+        let strict = WebAuth::with_file(file.clone(), None, None, false, false).with_session_ttl(Duration::from_secs(3600)).with_saved_sessions(path.clone());
+        assert!(!strict.session_valid(&cookie("fresh")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_damaged_session_file_starts_empty_and_a_reset_password_ends_what_was_saved() {
+        let (dir, file) = account_dir();
+        let path = file.with_extension("sessions.json");
+        for junk in ["", "{", "[]", r#"{"version":1,"sessions":{"zz":{"user":"x","stamp":"","method":"password","created":1,"used":1}}}"#] {
+            std::fs::write(&path, junk).unwrap();
+            let auth = restarted(&file);
+            assert_eq!(auth.sessions.lock().unwrap().len(), 0, "{junk}");
+            assert!(auth.session_valid(&cookie(&auth.create_session())), "and signing in works");
+        }
+        let id = restarted(&file).create_session();
+        assert!(restarted(&file).session_valid(&cookie(&id)));
+        let reset = WebAuth::with_file(file.clone(), None, Some("first-pass".into()), true, false).with_saved_sessions(path);
+        assert!(!reset.session_valid(&cookie(&id)), "even when the reset sets the same password");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn using_a_session_is_written_down_by_the_housekeeping_not_by_every_request() {
+        let (dir, file) = account_dir();
+        let auth = restarted(&file);
+        let id = auth.create_session();
+        let path = file.with_extension("sessions.json");
+        let saved = || session_file::read(&path).into_values().next().unwrap().used;
+        let first = saved();
+        std::thread::sleep(Duration::from_millis(15));
+        assert!(auth.session_valid(&cookie(&id)));
+        assert_eq!(saved(), first);
+        auth.tidy_sessions();
+        assert!(saved() > first);
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(Duration::from_millis(15));
+        auth.tidy_sessions();
+        assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), written, "nothing new, nothing written");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_password_reset_also_turns_two_step_sign_in_off() {
+        let (dir, file) = account_dir();
+        let auth = restarted(&file);
+        let admin = auth.users().primary_admin().unwrap();
+        auth.users().set_two_step(&admin.id, true).unwrap();
+        assert!(auth.needs_code(&auth.users().primary_admin().unwrap()), "the account alone is enough, with or without its secret");
+        assert!(restarted(&file).needs_code(&restarted(&file).users().primary_admin().unwrap()));
+        let reset = WebAuth::with_file(file.clone(), None, Some("another-pass".into()), true, false);
+        assert!(!reset.needs_code(&reset.users().primary_admin().unwrap()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

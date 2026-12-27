@@ -1,4 +1,4 @@
-//! Passkey sign-in, passkey management, "sign out other sessions" and the auth log.
+//! Passkey sign-in, passkey management, two-step sign-in settings, "sign out other sessions" and the auth log.
 use super::auth::*;
 use super::*;
 use crate::access_settings::{self, AccessSettings, Bypass, FieldError, Source};
@@ -262,6 +262,144 @@ pub(super) async fn passkey_remove(
     }
 }
 
+// ---- two-step sign-in (the sign-in itself is in `auth.rs`) ----
+
+pub(super) async fn two_step_status(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+) -> Response {
+    let actor = match require_actor(&auth, &ra, &headers, false) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let Some(account) = acting_user(&auth, &actor) else {
+        return auth_error(StatusCode::UNAUTHORIZED, "Sign in to ADBoard.");
+    };
+    let mut view = auth.totp.view(&account.id);
+    // On in the account but not in its file: codes cannot work any more, and only turning it off helps.
+    let damaged = account.two_step && !view.enabled;
+    view.enabled |= damaged;
+    let mut body = serde_json::json!(view);
+    body["damaged"] = serde_json::json!(damaged);
+    Json(body).into_response()
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PasswordBody {
+    #[serde(default)]
+    current_password: String,
+}
+
+/// Signed in, same origin, CSRF header, and the account's password again.
+async fn proven_account(auth: &Arc<WebAuth>, ra: &RequestAuth, headers: &HeaderMap, password: &str, what: &str) -> Result<(Actor, crate::users::User), Response> {
+    let actor = require_actor(auth, ra, headers, true)?;
+    let account = acting_user(auth, &actor).ok_or_else(|| auth_error(StatusCode::BAD_REQUEST, "Set a password first; two-step sign-in belongs to an account."))?;
+    verify_current_password(auth, ra, headers, &account, password, what).await?;
+    Ok((actor, account))
+}
+
+pub(super) async fn two_step_setup(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<PasswordBody>,
+) -> Response {
+    let (actor, account) = match proven_account(&auth, &ra, &headers, &body.current_password, "two-step sign-in").await {
+        Ok(proven) => proven,
+        Err(denied) => return denied,
+    };
+    if auth.needs_code(&account) {
+        return auth_error(StatusCode::CONFLICT, "Two-step sign-in is already on. Turn it off first to set it up again.");
+    }
+    let (setup_id, secret) = auth.totp.start_setup(&account.id, &actor.owner());
+    let uri = crate::totp::setup_uri(&account.username, &secret);
+    match crate::adb::qr_svg(&uri) {
+        Ok(svg) => no_store(Json(serde_json::json!({ "setupId": setup_id, "secret": secret, "uri": uri, "svg": svg })).into_response()),
+        Err(message) => auth_error(StatusCode::INTERNAL_SERVER_ERROR, &message),
+    }
+}
+
+/// A secret or a set of recovery codes, shown this once.
+fn no_store(mut response: Response) -> Response {
+    response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TwoStepEnableBody {
+    setup_id: String,
+    code: String,
+}
+
+/// The set-up was started with the password, in this session, a few minutes ago; a code from the app finishes it.
+pub(super) async fn two_step_enable(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<TwoStepEnableBody>,
+) -> Response {
+    let actor = match require_actor(&auth, &ra, &headers, true) {
+        Ok(actor) => actor,
+        Err(denied) => return denied,
+    };
+    let (user_id, codes) = match auth.totp.enable(&body.setup_id, &actor.owner(), &body.code) {
+        Ok(done) => done,
+        Err(message) => return auth_error(StatusCode::BAD_REQUEST, &message),
+    };
+    let user = match auth.users().set_two_step(&user_id, true) {
+        Ok(user) => user,
+        Err(message) => {
+            let _ = auth.totp.remove(&user_id);
+            return auth_error(StatusCode::INTERNAL_SERVER_ERROR, &message);
+        }
+    };
+    auth.log.record(Entry::new(auth_log::TWO_STEP_ENABLED, "code", &user.username, &ra.client).agent(&headers));
+    no_store(Json(serde_json::json!({ "recoveryCodes": codes })).into_response())
+}
+
+pub(super) async fn two_step_disable(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<PasswordBody>,
+) -> Response {
+    let (_, account) = match proven_account(&auth, &ra, &headers, &body.current_password, "two-step sign-in").await {
+        Ok(proven) => proven,
+        Err(denied) => return denied,
+    };
+    match auth.end_two_step(&account.id) {
+        Ok(on) => {
+            if on {
+                auth.log.record(Entry::new(auth_log::TWO_STEP_DISABLED, "password", &account.username, &ra.client).agent(&headers));
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(message) => auth_error(StatusCode::INTERNAL_SERVER_ERROR, &message),
+    }
+}
+
+pub(super) async fn two_step_recovery_codes(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<PasswordBody>,
+) -> Response {
+    let (_, account) = match proven_account(&auth, &ra, &headers, &body.current_password, "recovery codes").await {
+        Ok(proven) => proven,
+        Err(denied) => return denied,
+    };
+    match auth.totp.renew_recovery(&account.id) {
+        Ok(codes) => {
+            auth.log.record(Entry::new(auth_log::RECOVERY_CODES_RENEWED, "password", &account.username, &ra.client).agent(&headers));
+            no_store(Json(serde_json::json!({ "recoveryCodes": codes })).into_response())
+        }
+        Err(message) => auth_error(StatusCode::BAD_REQUEST, &message),
+    }
+}
+
 pub(super) async fn revoke_other_sessions(
     Extension(auth): Extension<Arc<WebAuth>>,
     Extension(ra): Extension<RequestAuth>,
@@ -311,7 +449,7 @@ pub(super) async fn auth_log_list(
         page: query.page,
         size: query.size,
     });
-    Json(serde_json::json!({ "events": auth_log::EVENTS, "page": page })).into_response()
+    Json(serde_json::json!({ "events": &auth_log::EVENTS[..], "page": page })).into_response()
 }
 
 // ---- Access and proxy settings ----

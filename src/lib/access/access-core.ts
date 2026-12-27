@@ -207,6 +207,8 @@ export interface UserRow {
   created: string;
   lastLogin: LastLogin | null;
   passkeys: number;
+  /** Two-step sign-in is on. Absent from older agents. */
+  twoStep?: boolean;
   sessions: number;
   hasPassword: boolean;
   setupPending: boolean;

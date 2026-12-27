@@ -44,6 +44,7 @@ fn user_json(auth: &WebAuth, user: &User) -> serde_json::Value {
         "created": user.created,
         "lastLogin": user.last_login,
         "passkeys": auth.passkeys.count(&user.id),
+        "twoStep": auth.needs_code(user),
         "sessions": auth.session_count_of(&user.id),
         "hasPassword": user.password.has_password(),
         "setupPending": setup_pending,
@@ -269,6 +270,24 @@ pub(super) async fn user_passkey_revoke(ctx: Ctx, Path((id, passkey)): Path<(Str
             ok_empty()
         }
         Err(message) => err(StatusCode::NOT_FOUND, &message),
+    }
+}
+
+/// For somebody who lost the phone and the recovery codes: the password alone signs them in again.
+pub(super) async fn user_two_step_reset(ctx: Ctx, Path(id): Path<String>) -> Response {
+    if let Err(denied) = ctx.require_admin("turn off two-step sign-in") {
+        return denied;
+    }
+    let Some(user) = ctx.auth.users().get(&id) else {
+        return err(StatusCode::NOT_FOUND, "No such user.");
+    };
+    match ctx.auth.end_two_step(&id) {
+        Ok(true) => {
+            log(&ctx, auth_log::TWO_STEP_RESET, &user.username, &user.username, "two-step sign-in turned off");
+            ok_empty()
+        }
+        Ok(false) => ok_empty(),
+        Err(message) => err(StatusCode::INTERNAL_SERVER_ERROR, &message),
     }
 }
 

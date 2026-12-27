@@ -65,6 +65,11 @@ impl RateLimiter {
         self.burst_at(key, max, window, Instant::now())
     }
 
+    /// Forget a `burst` count, after the thing it guards went well.
+    pub fn forget_burst(&self, key: &str) {
+        self.bursts.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    }
+
     pub fn check_at(&self, key: &str, now: Instant) -> Verdict {
         let map = self.failures.lock().unwrap_or_else(|e| e.into_inner());
         match map.get(key).and_then(|b| b.blocked_until) {

@@ -154,7 +154,9 @@ A password is required to reach ADBoard from outside your home network. See [Rem
 
 ## Security, access and the sign-in log
 
-These appear once a password is set: **Security** (your passkeys, and signing out your other browsers), **Access and proxy** (skipping sign-in on this computer, the public address, trusted proxies) and **Sign-in log** (who signed in, how and from where). They are explained in [Sign-in](../auth.md).
+These appear once a password is set: **Security** (your passkeys, two-step sign-in, and signing out your other browsers), **Access and proxy** (skipping sign-in on this computer, the public address, trusted proxies) and **Sign-in log** (who signed in, how and from where). They are explained in [Sign-in](../auth.md).
+
+**Two-step sign-in** asks for a 6-digit code from an authenticator app after your password. Unlike a passkey it also works on a plain `http://` address. Choose **Set up two-step sign-in**, enter your password, scan the QR code with the app and type the code it shows. Then save the ten **recovery codes** somewhere other than your phone: each signs you in once if the phone is lost. If both are lost, a Global Admin can turn it off for you under **Users**.
 
 ## MCP server
 

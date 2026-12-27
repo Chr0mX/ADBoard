@@ -79,6 +79,11 @@ export async function revokeUserPasskey(id: string, passkeyId: string): Promise<
   await call("DELETE", `/api/users/${encodeURIComponent(id)}/passkeys/${encodeURIComponent(passkeyId)}`);
 }
 
+/** Turn two-step sign-in off for somebody who lost the phone and the recovery codes. */
+export async function resetUserTwoStep(id: string): Promise<void> {
+  await call("DELETE", `/api/users/${encodeURIComponent(id)}/two-step`);
+}
+
 export interface UserAccessPhone {
   id: string;
   name: string;

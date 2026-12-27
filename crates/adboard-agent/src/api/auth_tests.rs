@@ -1051,3 +1051,264 @@ async fn mcp_settings_are_for_global_admins_and_the_environment_wins() {
     let write = rig.send(request("POST", "/api/auth/mcp/token", "192.168.1.9", &headers, Some(&serde_json::json!({ "currentPassword": PASSWORD }).to_string()))).await;
     assert_eq!(write.status(), StatusCode::FORBIDDEN);
 }
+
+// ---- two-step sign-in ----
+
+/// Accounts in a folder of their own, so the same ones can be opened again as after a restart.
+struct TwoStepRig {
+    dir: std::path::PathBuf,
+    auth: Arc<WebAuth>,
+    app: Router,
+}
+
+const LAN: &str = "192.168.1.20";
+const LAN_HEADERS: [(&str, &str); 2] = [("host", "192.168.1.5:3848"), ("origin", "http://192.168.1.5:3848")];
+
+impl TwoStepRig {
+    fn open(dir: std::path::PathBuf) -> Self {
+        let file = dir.join("auth.json");
+        let auth = Arc::new(
+            WebAuth::with_file(file.clone(), None, Some(PASSWORD.into()), false, false)
+                .with_saved_sessions(file.with_extension("sessions.json"))
+                .with_log(AuthLog::with(Some(dir.join("auth.jsonl")), 1 << 20, 3, Duration::from_secs(600))),
+        );
+        let app = router_with_shared_auth(state(), Arc::clone(&auth));
+        Self { dir, auth, app }
+    }
+
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("adboard-two-step-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self::open(dir)
+    }
+
+    fn admin(&self) -> crate::users::User {
+        self.auth.users().primary_admin().unwrap()
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("auth.jsonl")).unwrap_or_default()
+    }
+
+    async fn post(&self, path: &str, extra: &[(&str, &str)], body: serde_json::Value) -> Response {
+        let mut headers = LAN_HEADERS.to_vec();
+        headers.extend_from_slice(extra);
+        self.app.clone().oneshot(request("POST", path, LAN, &headers, Some(&body.to_string()))).await.unwrap()
+    }
+
+    async fn password(&self) -> Response {
+        self.post("/api/login", &[], serde_json::json!({ "username": "admin", "password": PASSWORD })).await
+    }
+
+    /// Password accepted, code wanted: the challenge.
+    async fn challenge(&self) -> String {
+        let response = self.password().await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert!(response.headers().get(header::SET_COOKIE).is_none(), "no session before the code");
+        let body = json(response).await;
+        assert_eq!(body["codeRequired"], true);
+        body["challenge"].as_str().unwrap().to_string()
+    }
+
+    async fn code(&self, challenge: &str, code: &str) -> Response {
+        self.post("/api/login/code", &[], serde_json::json!({ "challenge": challenge, "code": code })).await
+    }
+
+    /// Turn it on through the routes. Returns the session it was done in (cookie, csrf) and the recovery codes.
+    async fn turn_on(&self) -> (String, String, Vec<String>) {
+        let response = self.password().await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let cookie = cookie_of(&response);
+        let csrf = json(response).await["csrf"].as_str().unwrap().to_string();
+        let mine = [("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+        let started = self.post("/api/account/two-step/setup", &mine, serde_json::json!({ "currentPassword": PASSWORD })).await;
+        assert_eq!(started.status(), StatusCode::OK);
+        assert_eq!(started.headers()[header::CACHE_CONTROL], "no-store");
+        let started = json(started).await;
+        assert!(started["svg"].as_str().unwrap().contains("<svg") && started["uri"].as_str().unwrap().starts_with("otpauth://totp/ADBoard:admin?secret="));
+        assert!(!self.auth.needs_code(&self.admin()), "nothing is on before a code proves it");
+        let secret = base32_decode(started["secret"].as_str().unwrap());
+        let code = crate::totp::code_at(&secret, chrono::Utc::now().timestamp() as u64);
+        let enabled = self.post("/api/account/two-step/enable", &mine, serde_json::json!({ "setupId": started["setupId"], "code": code })).await;
+        assert_eq!(enabled.status(), StatusCode::OK);
+        let codes = json(enabled).await["recoveryCodes"].as_array().unwrap().iter().map(|c| c.as_str().unwrap().to_string()).collect();
+        (cookie, csrf, codes)
+    }
+}
+
+impl Drop for TwoStepRig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn base32_decode(text: &str) -> Vec<u8> {
+    let (mut out, mut buffer, mut bits) = (Vec::new(), 0u32, 0);
+    for c in text.bytes() {
+        let value = if c.is_ascii_uppercase() { c - b'A' } else { c - b'2' + 26 };
+        buffer = (buffer << 5) | u32::from(value);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn with_two_step_sign_in_the_password_alone_opens_nothing() {
+    let rig = TwoStepRig::new();
+    let (cookie, _, codes) = rig.turn_on().await;
+    assert_eq!(codes.len(), 10);
+    let admin = rig.admin().id;
+
+    let challenge = rig.challenge().await;
+    // The code that finished the set-up is used up, and so is one that signed somebody in.
+    rig.auth.totp.forget_last_step(&admin);
+    let code = rig.auth.totp.code_now(&admin, 0);
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    let refused = rig.code(&challenge, wrong).await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert!(refused.headers().get(header::SET_COOKIE).is_none());
+    assert_eq!(rig.code("made-up", &code).await.status(), StatusCode::UNAUTHORIZED);
+    let good = rig.code(&challenge, &code).await;
+    assert_eq!(good.status(), StatusCode::OK, "a typing mistake does not end the sign-in");
+    let session = cookie_of(&good);
+    let status = json(rig.app.clone().oneshot(request("GET", "/api/session", LAN, &[("cookie", &session)], None)).await.unwrap()).await;
+    assert_eq!(status["authenticated"], true);
+
+    // The same challenge and the same code do not work twice.
+    let again = rig.code(&challenge, &code).await;
+    assert_eq!((again.status(), json(again).await["expired"].clone()), (StatusCode::UNAUTHORIZED, serde_json::json!(true)));
+    let second = rig.challenge().await;
+    let replayed = rig.code(&second, &code).await;
+    assert_eq!(replayed.status(), StatusCode::UNAUTHORIZED);
+    assert!(text(replayed).await.contains("already used"));
+
+    // A recovery code gets in once.
+    let recovered = rig.code(&second, &codes[0].to_uppercase()).await;
+    assert_eq!(json(recovered).await["recoveryCodesLeft"], 9);
+    let third = rig.challenge().await;
+    assert_eq!(rig.code(&third, &codes[0]).await.status(), StatusCode::UNAUTHORIZED);
+
+    // What the page may know, and what never leaves: no secret, no code, no hash.
+    let view = text(rig.app.clone().oneshot(request("GET", "/api/account/two-step", LAN, &[("cookie", &cookie)], None)).await.unwrap()).await;
+    assert!(view.contains(r#""enabled":true"#) && view.contains(r#""recoveryCodesLeft":9"#) && !view.contains("secret"), "{view}");
+    let log = rig.log();
+    for event in ["two_step_enabled", "code_asked", "code_failed", "recovery_code_used", "login_success"] {
+        assert!(log.contains(event), "{event}");
+    }
+    for private in [code.as_str(), codes[0].as_str(), codes[1].as_str(), PASSWORD, challenge.as_str()] {
+        assert!(!log.contains(private), "the log holds no {private}");
+    }
+}
+
+#[tokio::test]
+async fn guessing_codes_is_held_back_like_guessing_passwords() {
+    let rig = TwoStepRig::new();
+    rig.turn_on().await;
+    let admin = rig.admin().id;
+    let challenge = rig.challenge().await;
+    let real: Vec<String> = (0..2).map(|n| rig.auth.totp.code_now(&admin, n)).collect();
+    let guesses = (0..).map(|n| format!("{n:06}")).filter(|g| !real.contains(g));
+    let mut statuses = Vec::new();
+    for guess in guesses.take(6) {
+        // Knowing the password must not wipe the count between guesses.
+        if statuses.len() == 3 {
+            rig.challenge().await;
+        }
+        statuses.push(rig.code(&challenge, &guess).await.status().as_u16());
+    }
+    assert_eq!(statuses, [401, 401, 401, 401, 401, 429]);
+    let blocked = rig.password().await;
+    assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS, "the account waits, whichever step is tried");
+    assert!(rig.log().contains("rate_limited"));
+}
+
+#[tokio::test]
+async fn turning_two_step_sign_in_on_or_off_needs_the_password_the_token_and_this_site() {
+    let rig = TwoStepRig::new();
+    let (cookie, csrf, _) = rig.turn_on().await;
+    let password = || serde_json::json!({ "currentPassword": PASSWORD });
+    for path in ["/api/account/two-step/setup", "/api/account/two-step/disable", "/api/account/two-step/recovery-codes"] {
+        assert_eq!(rig.post(path, &[], password()).await.status(), StatusCode::UNAUTHORIZED, "{path} signed out");
+        assert_eq!(rig.post(path, &[("cookie", &cookie)], password()).await.status(), StatusCode::FORBIDDEN, "{path} without the token");
+        let foreign = [("host", "192.168.1.5:3848"), ("origin", "https://evil.example"), ("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+        let sent = rig.app.clone().oneshot(request("POST", path, LAN, &foreign, Some(&password().to_string()))).await.unwrap();
+        assert_eq!(sent.status(), StatusCode::FORBIDDEN, "{path} from another site");
+        let mine = [("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+        assert_eq!(rig.post(path, &mine, serde_json::json!({ "currentPassword": "not it" })).await.status(), StatusCode::UNAUTHORIZED, "{path} with a wrong password");
+        rig.auth.limiter.success("user:admin");
+        rig.auth.limiter.success(&format!("ip:{LAN}"));
+    }
+    let mine = [("cookie", cookie.as_str()), ("x-adboard-csrf", csrf.as_str())];
+    assert_eq!(rig.post("/api/account/two-step/setup", &mine, password()).await.status(), StatusCode::CONFLICT, "already on");
+    let renewed = json(rig.post("/api/account/two-step/recovery-codes", &mine, password()).await).await;
+    assert_eq!(renewed["recoveryCodes"].as_array().unwrap().len(), 10);
+    assert_eq!(rig.post("/api/account/two-step/disable", &mine, password()).await.status(), StatusCode::NO_CONTENT);
+    assert_eq!(rig.password().await.status(), StatusCode::OK, "the password is enough again");
+}
+
+#[tokio::test]
+async fn sessions_and_two_step_sign_in_survive_a_restart_and_an_admin_can_let_somebody_back_in() {
+    let rig = TwoStepRig::new();
+    let (cookie, _, _) = rig.turn_on().await;
+    let dir = rig.dir.clone();
+    let restarted = TwoStepRig::open(dir.clone());
+    std::mem::forget(rig); // its folder is still in use
+    let session = |app: Router, cookie: String| async move {
+        json(app.oneshot(request("GET", "/api/session", LAN, &[("cookie", &cookie)], None)).await.unwrap()).await["authenticated"].clone()
+    };
+    assert_eq!(session(restarted.app.clone(), cookie.clone()).await, true, "still signed in");
+    let bootstrap = restarted.app.clone().oneshot(request("GET", "/api/bootstrap", LAN, &[("cookie", &cookie)], None)).await.unwrap();
+    assert_eq!(bootstrap.status(), StatusCode::OK, "and the page gets a new API token");
+    let token = json(bootstrap).await["token"].as_str().unwrap().to_string();
+
+    // Somebody with two-step sign-in who lost the phone.
+    let (ana, _) = restarted.auth.create_user(crate::users::NewUser {
+        username: "ana".into(), display_name: String::new(), notes: String::new(), role: crate::users::Role::Standard,
+        status: crate::users::Status::Active, password: Some(PASSWORD.into()), must_change_password: false,
+    }).unwrap();
+    restarted.auth.users().set_two_step(&ana.id, true).unwrap();
+    let as_ana = serde_json::json!({ "username": "ana", "password": PASSWORD });
+    assert_eq!(restarted.post("/api/login", &[], as_ana.clone()).await.status(), StatusCode::UNAUTHORIZED);
+    let path = format!("/api/users/{}/two-step", ana.id);
+    let reset = |token: String| {
+        let (app, path) = (restarted.app.clone(), path.clone());
+        async move { app.oneshot(request("DELETE", &path, LAN, &[("x-adboard-token", &token)], None)).await.unwrap().status() }
+    };
+    assert_eq!(reset(restarted.auth.token_for(&ana.id)).await, StatusCode::FORBIDDEN, "not by a Standard User");
+    let listed = json(restarted.app.clone().oneshot(request("GET", "/api/users", LAN, &[("x-adboard-token", &token)], None)).await.unwrap()).await;
+    assert!(listed["users"].as_array().unwrap().iter().all(|u| u["twoStep"] == true), "{listed}");
+    assert_eq!(reset(token).await, StatusCode::NO_CONTENT);
+    assert_eq!(restarted.post("/api/login", &[], as_ana).await.status(), StatusCode::OK);
+    assert!(restarted.log().contains("two_step_reset"));
+
+    // Disabling ends the saved session too.
+    let admin = restarted.admin();
+    restarted.auth.revoke_user(&admin.id);
+    let last = TwoStepRig::open(dir);
+    assert_eq!(session(last.app.clone(), cookie).await, false);
+    drop(restarted);
+}
+
+#[tokio::test]
+async fn a_setup_link_does_not_get_around_the_code_and_ends_older_sessions() {
+    let rig = TwoStepRig::new();
+    let (cookie, _, codes) = rig.turn_on().await;
+    let link = rig.auth.users().issue_setup_token(&rig.admin().id).unwrap();
+    let response = rig.post("/api/login/setup", &[], serde_json::json!({ "token": link, "password": "a brand new password" })).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(response.headers().get(header::SET_COOKIE).is_none());
+    let challenge = json(response).await["challenge"].as_str().unwrap().to_string();
+    let status = json(rig.app.clone().oneshot(request("GET", "/api/session", LAN, &[("cookie", &cookie)], None)).await.unwrap()).await;
+    assert_eq!(status["authenticated"], false, "a browser signed in with the old password is out");
+    assert_eq!(rig.code(&challenge, &codes[4]).await.status(), StatusCode::OK);
+
+    // A password change while a sign-in waits for its code ends that sign-in.
+    let waiting = json(rig.post("/api/login", &[], serde_json::json!({ "username": "admin", "password": "a brand new password" })).await).await;
+    rig.auth.users().set_password(&rig.admin().id, "yet another password", false).unwrap();
+    let late = rig.code(waiting["challenge"].as_str().unwrap(), &codes[5]).await;
+    assert_eq!(json(late).await["expired"], true);
+}

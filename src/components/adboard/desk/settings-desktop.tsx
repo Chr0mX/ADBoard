@@ -54,7 +54,7 @@ export function SettingsDesktop() {
       : []),
     ...(session.authRequired
       ? [
-          { id: "security", label: "Security", group: "Alerts and account", title: "Security", blurb: "Passkeys, and the browsers that are signed in.", body: <SecurityBody /> } satisfies Entry,
+          { id: "security", label: "Security", group: "Alerts and account", title: "Security", blurb: "Passkeys, two-step sign-in, and the browsers that are signed in.", body: <SecurityBody /> } satisfies Entry,
           { id: "access", label: "Access and proxy", group: "Alerts and account", title: "Access and proxy", blurb: "Skip sign-in on this computer, and tell ADBoard about your reverse proxy.", body: <AccessBody /> } satisfies Entry,
           { id: "auth-log", label: "Sign-in log", group: "Alerts and account", title: "Sign-in log", blurb: "Who signed in, how, and from which address.", body: <AuthLogBody /> } satisfies Entry,
         ]

@@ -16,6 +16,7 @@ import {
 import { passkeyError, passkeyUnavailableReason } from "@/lib/api/passkeys";
 import { usePasskeysSupported } from "@/hooks/use-passkeys-supported";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
+import { TwoStepSection } from "@/components/adboard/desk/two-step-section";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 
 const fieldClass =
@@ -27,7 +28,7 @@ function when(text: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? text : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-/** Passkeys and other signed-in browsers. The password itself is in the Account block. */
+/** Passkeys, two-step sign-in and other signed-in browsers. The password itself is in the Account block. */
 export function SecurityBody() {
   const session = useAgentSessionInfo();
   const [tick, setTick] = useState(0);
@@ -161,6 +162,8 @@ export function SecurityBody() {
         </form>
       </section>
 
+      <TwoStepSection fieldClass={fieldClass} />
+
       <section className="flex flex-col gap-2" aria-labelledby="adboard-sessions-title">
         <h4 id="adboard-sessions-title" className="text-sm font-medium text-[var(--pc-ink)]">
           Signed-in browsers
@@ -221,6 +224,13 @@ const EVENT_LABELS: Record<string, string> = {
   passkey_login_success: "Passkey sign-in",
   passkey_login_failed: "Passkey failed",
   password_changed: "Password changed",
+  code_asked: "Code asked for",
+  code_failed: "Code failed",
+  recovery_code_used: "Recovery code used",
+  recovery_codes_renewed: "New recovery codes",
+  two_step_enabled: "Two-step sign-in on",
+  two_step_disabled: "Two-step sign-in off",
+  two_step_reset: "Two-step sign-in reset",
   rate_limited: "Blocked (too many tries)",
   localhost_bypass: "Local visit",
   settings_changed: "Settings changed",

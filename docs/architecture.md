@@ -34,7 +34,7 @@ Application
 │   └── quiet_cycle/        the Quiet Mode Loop
 ├── Services
 │   ├── api/mod.rs          HTTP + WS router, CORS; api/auth.rs checks the token, api/guard.rs who may use a route
-│   ├── web_auth.rs / users.rs / access.rs / passkeys.rs   accounts, sessions, access levels
+│   ├── web_auth.rs / users.rs / access.rs / passkeys.rs / totp.rs / session_file.rs   accounts, sessions, access levels
 │   ├── mcp/                MCP server at /mcp (its own token)
 │   ├── events.rs / notify.rs   event history, Discord
 │   └── mesh.rs / mesh_client.rs / node.rs / controllers.rs

@@ -20,6 +20,15 @@ pub const PASSKEY_REMOVED: &str = "passkey_removed";
 pub const PASSKEY_LOGIN_SUCCESS: &str = "passkey_login_success";
 pub const PASSKEY_LOGIN_FAILED: &str = "passkey_login_failed";
 pub const PASSWORD_CHANGED: &str = "password_changed";
+/// The password was right and a code is needed next.
+pub const CODE_ASKED: &str = "code_asked";
+pub const CODE_FAILED: &str = "code_failed";
+pub const RECOVERY_CODE_USED: &str = "recovery_code_used";
+pub const RECOVERY_CODES_RENEWED: &str = "recovery_codes_renewed";
+pub const TWO_STEP_ENABLED: &str = "two_step_enabled";
+pub const TWO_STEP_DISABLED: &str = "two_step_disabled";
+/// An admin turned it off for somebody.
+pub const TWO_STEP_RESET: &str = "two_step_reset";
 pub const RATE_LIMITED: &str = "rate_limited";
 pub const LOCALHOST_BYPASS: &str = "localhost_bypass";
 pub const SETTINGS_CHANGED: &str = "settings_changed";
@@ -45,7 +54,7 @@ pub const DEVICE_ACTION: &str = "device_action";
 /// Somebody moved, saved, downloaded or deleted a file (phone or Files folder).
 pub const FILE_ACTION: &str = "file_action";
 
-pub const EVENTS: [&str; 30] = [
+pub const EVENTS: [&str; 37] = [
     LOGIN_SUCCESS,
     LOGIN_FAILED,
     LOGOUT,
@@ -54,6 +63,13 @@ pub const EVENTS: [&str; 30] = [
     PASSKEY_LOGIN_SUCCESS,
     PASSKEY_LOGIN_FAILED,
     PASSWORD_CHANGED,
+    CODE_ASKED,
+    CODE_FAILED,
+    RECOVERY_CODE_USED,
+    RECOVERY_CODES_RENEWED,
+    TWO_STEP_ENABLED,
+    TWO_STEP_DISABLED,
+    TWO_STEP_RESET,
     RATE_LIMITED,
     LOCALHOST_BYPASS,
     SETTINGS_CHANGED,

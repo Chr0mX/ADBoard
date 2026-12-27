@@ -711,6 +711,7 @@ pub(super) async fn login(
         return too_many(wait);
     }
     match auth.authenticate(&username, &body.password).await {
+        Login::Ok(user) if auth.needs_code(&user) => ask_for_code(&auth, &ra, &headers, &user, "the password was right"),
         Login::Ok(user) => {
             auth.limiter.success(&keys[1]);
             auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &user.username, &ra.client).agent(&headers));
@@ -727,6 +728,99 @@ pub(super) async fn login(
             auth_error(StatusCode::UNAUTHORIZED, "Wrong username or password.")
         }
     }
+}
+
+/// Two-step sign-in, first half: nobody is signed in yet, and failures so far still count (somebody who knows the
+/// password must not clear them between guesses at the code).
+fn ask_for_code(auth: &WebAuth, ra: &RequestAuth, headers: &HeaderMap, user: &User, why: &str) -> Response {
+    auth.log.record(Entry::new(auth_log::CODE_ASKED, "password", &user.username, &ra.client).agent(headers).why(why));
+    let challenge = auth.totp.start_challenge(&user.id, &user.password_stamp());
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({
+            "error": "Enter the code from your authenticator app.",
+            "codeRequired": true,
+            "challenge": challenge,
+            "expiresIn": crate::totp::CHALLENGE_TTL.as_secs(),
+        })),
+    )
+        .into_response()
+}
+
+/// Codes tried for one account since the last good one, per day. The failure count alone would let somebody who has the
+/// password try a few hundred a day; recovery codes are far too long to guess and are not held back.
+const CODES_PER_DAY: u32 = 30;
+
+#[derive(serde::Deserialize)]
+pub(super) struct LoginCodeBody {
+    challenge: String,
+    code: String,
+}
+
+/// Two-step sign-in, second half: the code from the app, or a recovery code.
+pub(super) async fn login_code(
+    Extension(auth): Extension<Arc<WebAuth>>,
+    Extension(ra): Extension<RequestAuth>,
+    headers: HeaderMap,
+    Json(body): Json<LoginCodeBody>,
+) -> Response {
+    use crate::totp::Check;
+    if !same_origin_ok(&auth, &ra, &headers) {
+        return auth_error(StatusCode::FORBIDDEN, "This page's origin may not use ADBoard.");
+    }
+    // The account may have been disabled, or its password changed, while the person looked for the phone.
+    let user = auth
+        .totp
+        .challenge(&body.challenge)
+        .and_then(|(id, stamp)| auth.users().get(&id).filter(|u| u.is_active() && u.password_stamp() == stamp && auth.needs_code(u)));
+    let Some(user) = user else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "This sign-in took too long. Enter your password again.", "expired": true })),
+        )
+            .into_response();
+    };
+    let keys = rate_keys(&auth, &ra, &user.username);
+    let day_key = format!("code:{}", user.id);
+    let wait = blocked(&auth, &keys).or_else(|| {
+        crate::totp::is_app_code(&body.code)
+            .then(|| auth.limiter.burst(&day_key, CODES_PER_DAY, std::time::Duration::from_secs(24 * 3600)).retry_after_secs())
+            .flatten()
+    });
+    if let Some(wait) = wait {
+        auth.log.record(
+            Entry::new(auth_log::RATE_LIMITED, "code", &user.username, &ra.client)
+                .agent(&headers)
+                .why(&format!("blocked for another {wait} s")),
+        );
+        return too_many(wait);
+    }
+    let check = auth.totp.verify(&user.id, &body.code);
+    let refusal = match check {
+        Check::Code | Check::Recovery(_) => None,
+        Check::Reused => Some(("a code that was already used", "That code was already used. Wait for the next one.")),
+        Check::Wrong => Some(("wrong code", "That code is not right. Type the one your app shows now, or a recovery code.")),
+    };
+    if let Some((reason, message)) = refusal {
+        for key in &keys {
+            auth.limiter.failure(key);
+        }
+        auth.log.record(Entry::new(auth_log::CODE_FAILED, "code", &user.username, &ra.client).agent(&headers).why(reason));
+        return auth_error(StatusCode::UNAUTHORIZED, message);
+    }
+    auth.totp.end_challenge(&body.challenge);
+    auth.limiter.success(&keys[1]);
+    auth.limiter.forget_burst(&day_key);
+    let extra = if let Check::Recovery(left) = check {
+        auth.log.record(
+            Entry::new(auth_log::RECOVERY_CODE_USED, "code", &user.username, &ra.client).agent(&headers).why(&format!("{left} left")),
+        );
+        serde_json::json!({ "recoveryCodesLeft": left })
+    } else {
+        serde_json::Value::Null
+    };
+    auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &user.username, &ra.client).agent(&headers).why("password and code"));
+    signed_in_response(&auth, &ra, &user, "password", extra)
 }
 
 #[derive(serde::Deserialize)]
@@ -759,6 +853,11 @@ pub(super) async fn login_setup(
         Ok(user) => user,
         Err(message) => return auth_error(StatusCode::BAD_REQUEST, &message),
     };
+    // Whoever was signed in with an earlier password is signed out.
+    auth.end_sessions_of(&user.id);
+    if auth.needs_code(&user) {
+        return ask_for_code(&auth, &ra, &headers, &user, "chose a password from a setup link");
+    }
     auth.log.record(Entry::new(auth_log::LOGIN_SUCCESS, "password", &user.username, &ra.client).agent(&headers).why("chose a password from a setup link"));
     signed_in_response(&auth, &ra, &user, "password", serde_json::Value::Null)
 }

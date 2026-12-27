@@ -168,9 +168,12 @@ pub fn router(state: AppState) -> Router {
             "ADBoard is listening on every network interface with no password set. Only this computer may use it until a password is set (Settings, Account, or ADBOARD_PASSWORD); ADBOARD_ALLOW_OPEN_LAN=1 opens it to the network"
         );
     }
-    router_with_auth(state, auth)
+    let auth = Arc::new(auth);
+    web_auth::start(&auth);
+    router_with_shared_auth(state, auth)
 }
 
+#[cfg(test)]
 pub fn router_with_auth(state: AppState, auth: WebAuth) -> Router {
     router_with_shared_auth(state, Arc::new(auth))
 }
@@ -197,6 +200,12 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         )
         .route("/api/account/sessions/revoke-others", post(revoke_other_sessions))
         .route("/api/login/setup", post(login_setup))
+        .route("/api/login/code", post(login_code))
+        .route("/api/account/two-step", get(two_step_status))
+        .route("/api/account/two-step/setup", post(two_step_setup))
+        .route("/api/account/two-step/enable", post(two_step_enable))
+        .route("/api/account/two-step/disable", post(two_step_disable))
+        .route("/api/account/two-step/recovery-codes", post(two_step_recovery_codes))
         .route("/api/auth/log", get(auth_log_list))
         .route("/api/users", get(admin::users_list).post(admin::user_create))
         .route("/api/users/directory", get(admin::users_directory))
@@ -211,6 +220,7 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
             "/api/users/{id}/passkeys/{passkey}",
             axum::routing::delete(admin::user_passkey_revoke),
         )
+        .route("/api/users/{id}/two-step", axum::routing::delete(admin::user_two_step_reset))
         .route("/api/users/{id}/access", get(admin::user_access))
         .route("/api/groups", get(admin::groups_list).post(admin::group_create))
         .route(

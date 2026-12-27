@@ -772,6 +772,10 @@ impl SharedStore {
 
 /* ------------------------------ backups ------------------------------ */
 
+fn is_session_or_key(name: &str) -> bool {
+    name.contains(".sessions.json") || name.ends_with(".totp.key") || name.contains(".totp.key.")
+}
+
 /// Copy a folder tree (files only; existing targets are kept).
 pub fn copy_tree(from: &Path, to: &Path) -> Result<u64, String> {
     let mut count = 0;
@@ -790,7 +794,8 @@ pub fn copy_tree(from: &Path, to: &Path) -> Result<u64, String> {
 }
 
 impl SharedStore {
-    /// Back up macros, scripts, settings and logs to `backups/backup-<date>/`.
+    /// Back up macros, scripts, settings and logs to `backups/backup-<date>/`. Not the signed-in browsers (an old copy
+    /// could bring back a session that was ended) nor the key of the two-step sign-in secrets (which are copied, sealed).
     pub fn backup_now(&self) -> Result<(PathBuf, u64), String> {
         let _guard = self.lock();
         let target = self.sub("backups").join(format!("backup-{}", stamp()));
@@ -799,6 +804,12 @@ impl SharedStore {
             let from = self.sub(dir);
             if from.is_dir() {
                 count += copy_tree(&from, &target.join(dir))?;
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(target.join("config")) {
+            for entry in entries.flatten().filter(|e| is_session_or_key(&e.file_name().to_string_lossy())) {
+                std::fs::remove_file(entry.path()).map_err(|e| format!("cannot leave {} out: {e}", entry.path().display()))?;
+                count -= 1;
             }
         }
         Ok((target, count))
@@ -1020,8 +1031,13 @@ mod tests {
         let (store, dir) = temp_store();
         store.put("macros", workspace(vec![tab("t1", "A")]), 0).unwrap();
         store.put("user-config", json!({ "a": 1 }), 0).unwrap();
+        for name in ["auth.sessions.json", "auth.totp.json", "auth.totp.key"] {
+            std::fs::write(dir.join("config").join(name), "x").unwrap();
+        }
         let (target, count) = store.backup_now().unwrap();
         assert!(count >= 3, "{count}");
+        let config = files_in(&target.join("config"));
+        assert_eq!(config.iter().filter(|n| n.starts_with("auth.")).collect::<Vec<_>>(), ["auth.totp.json"], "no session and no key");
         assert!(target.join("macros/A.json").is_file());
         assert!(target.join("config/user_config.json").is_file());
         let _ = std::fs::remove_dir_all(dir);

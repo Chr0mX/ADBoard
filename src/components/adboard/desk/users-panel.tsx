@@ -12,6 +12,7 @@ import {
   listUserPasskeys,
   listUsers,
   resetUserPassword,
+  resetUserTwoStep,
   revokeUserPasskey,
   setGroupAccess,
   setPhoneAccess,
@@ -136,7 +137,7 @@ export function UsersPanel() {
                 <RoleBadge role={user.role} />
                 <StatusBadge status={user.status} />
               </span>
-              {(user.mustChangePassword || user.setupPending || !user.hasPassword || user.passkeys > 0) && (
+              {(user.mustChangePassword || user.setupPending || !user.hasPassword || user.passkeys > 0 || user.twoStep) && (
                 <span className="flex flex-wrap items-center gap-x-3 text-meta text-[var(--pc-muted)]">
                   {user.setupPending && <span>Setup link waiting</span>}
                   {!user.hasPassword && !user.setupPending && <span>No password set</span>}
@@ -147,6 +148,7 @@ export function UsersPanel() {
                       {user.passkeys} passkey{user.passkeys === 1 ? "" : "s"}
                     </span>
                   )}
+                  {user.twoStep && <span>Two-step sign-in</span>}
                 </span>
               )}
             </div>
@@ -376,7 +378,7 @@ function EditUserDialog({ user, users, onClose, onChanged }: { user: UserRow; us
   const [link, setLink] = useState<{ token: string; hours: number } | null>(null);
   const [passkeys, setPasskeys] = useState<UserPasskey[] | null>(null);
   const [passkeyTick, setPasskeyTick] = useState(0);
-  const [confirming, setConfirming] = useState<null | { kind: "delete" } | { kind: "passkey"; passkey: UserPasskey }>(null);
+  const [confirming, setConfirming] = useState<null | { kind: "delete" } | { kind: "two-step" } | { kind: "passkey"; passkey: UserPasskey }>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -550,6 +552,16 @@ function EditUserDialog({ user, users, onClose, onChanged }: { user: UserRow; us
         </ul>
       </Block>
 
+      {user.twoStep && (
+        <Block title="Two-step sign-in" help="On: a code from their app is asked for after the password. Turn it off only when they have lost the phone and the recovery codes.">
+          <div>
+            <button type="button" className="pc-toggle pc-toggle-md" disabled={busy} onClick={() => setConfirming({ kind: "two-step" })}>
+              Turn off for {personLabel(user)}
+            </button>
+          </div>
+        </Block>
+      )}
+
       <Note message={message} />
 
       <Block title="Delete" help="Removes the account, its passkeys and everything it was given access to. Their browsers are signed out at once.">
@@ -585,6 +597,22 @@ function EditUserDialog({ user, users, onClose, onChanged }: { user: UserRow; us
                 setMessage({ text: errorText(error, "Could not delete the user."), bad: true });
                 setBusy(false);
               });
+          }}
+        />
+      )}
+      {confirming?.kind === "two-step" && (
+        <ConfirmDialog
+          title={`Turn off two-step sign-in for ${personLabel(user)}?`}
+          body="Their password alone will sign them in until they set it up again. Make sure it is really them who asked."
+          confirmLabel="Turn off"
+          busy={busy}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            void run(async () => {
+              await resetUserTwoStep(user.id);
+              return "Two-step sign-in is off for them.";
+            });
           }}
         />
       )}

@@ -29,29 +29,13 @@ import type { Device } from "@/lib/devices/types";
 import { EmptyState, PrimaryButton } from "@/components/adboard/desk/bits";
 import { GroupBadges, Note, fieldClass } from "@/components/adboard/desk/access-ui";
 import { Checkbox } from "@/components/ui/checkbox";
+import { copyText } from "@/lib/ui/copy-text";
 import { cn, sentenceCase } from "@/lib/utils";
 
 /** The inspected phone is read again this often while the page is in front. */
 const POLL_MS = 15_000;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : "Request failed");
-
-async function copyText(text: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    // Plain http on a LAN has no clipboard API.
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const done = document.execCommand("copy");
-    area.remove();
-    if (!done) throw new Error("copy failed");
-  }
-}
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");

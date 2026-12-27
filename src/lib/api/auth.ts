@@ -179,37 +179,52 @@ export interface SignedIn {
   mustChangePassword: boolean;
 }
 
-export async function signIn(username: string, password: string): Promise<SignedIn> {
-  const base = agentBaseUrl() ?? "";
-  const res = await fetch(`${base}/api/login`, {
+/** The password was right and the account has two-step sign-in: nobody is signed in until `signInWithCode`. */
+export interface CodeNeeded {
+  challenge: string;
+}
+
+/** The sign-in waited too long for its code: back to the password. */
+export class SignInExpiredError extends Error {}
+
+/** Send a sign-in step and take what it answers: signed in, a code is needed, or an error to show. */
+async function signInStep(path: string, body: unknown, fallback: string): Promise<SignedIn | CodeNeeded> {
+  const res = await fetch(`${agentBaseUrl() ?? ""}${path}`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `sign-in failed: ${res.status}`));
-  const body = (await res.json().catch(() => ({}))) as { csrf?: string; mustChangePassword?: boolean };
-  csrfToken = body.csrf ?? null;
+  const text = await res.text();
+  let answer: { csrf?: string; mustChangePassword?: boolean; codeRequired?: boolean; challenge?: string; expired?: boolean } = {};
+  try {
+    answer = JSON.parse(text) as typeof answer;
+  } catch {
+    /* a proxy's own page, or nothing */
+  }
+  if (answer.codeRequired && answer.challenge) return { challenge: answer.challenge };
+  if (!res.ok) {
+    const message = httpErrorMessage(res.status, text, `${fallback}: ${res.status}`);
+    throw answer.expired ? new SignInExpiredError(message) : new Error(message);
+  }
+  csrfToken = answer.csrf ?? null;
   cachedToken = null;
   tokenPromise = null;
-  return { mustChangePassword: Boolean(body.mustChangePassword) };
+  return { mustChangePassword: Boolean(answer.mustChangePassword) };
+}
+
+export async function signIn(username: string, password: string): Promise<SignedIn | CodeNeeded> {
+  return signInStep("/api/login", { username, password }, "sign-in failed");
+}
+
+/** The second step: the code from the authenticator app, or a recovery code. */
+export async function signInWithCode(challenge: string, code: string): Promise<void> {
+  await signInStep("/api/login/code", { challenge, code }, "sign-in failed");
 }
 
 /** Choose a first password with the one-time link an admin gave out. Signs the person in. */
-export async function signInWithSetupLink(token: string, password: string): Promise<SignedIn> {
-  const base = agentBaseUrl() ?? "";
-  const res = await fetch(`${base}/api/login/setup`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, password }),
-  });
-  if (!res.ok) throw new Error(httpErrorMessage(res.status, await res.text(), `setup failed: ${res.status}`));
-  const body = (await res.json().catch(() => ({}))) as { csrf?: string; mustChangePassword?: boolean };
-  csrfToken = body.csrf ?? null;
-  cachedToken = null;
-  tokenPromise = null;
-  return { mustChangePassword: Boolean(body.mustChangePassword) };
+export async function signInWithSetupLink(token: string, password: string): Promise<SignedIn | CodeNeeded> {
+  return signInStep("/api/login/setup", { token, password }, "setup failed");
 }
 
 export async function signOut(): Promise<void> {
@@ -307,6 +322,48 @@ export async function signInWithPasskey(username?: string): Promise<void> {
   csrfToken = ((await verified.json().catch(() => ({}))) as { csrf?: string }).csrf ?? null;
   cachedToken = null;
   tokenPromise = null;
+}
+
+export interface TwoStepStatus {
+  enabled: boolean;
+  since: string | null;
+  recoveryCodesLeft: number;
+  /** On, but its data is lost: codes cannot be checked any more. */
+  damaged?: boolean;
+}
+
+export interface TwoStepSetup {
+  setupId: string;
+  secret: string;
+  uri: string;
+  svg: string;
+}
+
+/** Null when the agent is older than two-step sign-in. */
+export async function fetchTwoStep(): Promise<TwoStepStatus | null> {
+  try {
+    return await accountCall<TwoStepStatus>("GET", "/api/account/two-step");
+  } catch (error) {
+    if ((error as AccountCallError).status === 404) return null;
+    throw error;
+  }
+}
+
+export async function startTwoStepSetup(currentPassword: string): Promise<TwoStepSetup> {
+  return accountCall("POST", "/api/account/two-step/setup", { currentPassword });
+}
+
+/** Turn it on with a code from the app. Returns the recovery codes, which are never sent again. */
+export async function enableTwoStep(setupId: string, code: string): Promise<string[]> {
+  return (await accountCall<{ recoveryCodes: string[] }>("POST", "/api/account/two-step/enable", { setupId, code })).recoveryCodes;
+}
+
+export async function disableTwoStep(currentPassword: string): Promise<void> {
+  await accountCall("POST", "/api/account/two-step/disable", { currentPassword });
+}
+
+export async function renewRecoveryCodes(currentPassword: string): Promise<string[]> {
+  return (await accountCall<{ recoveryCodes: string[] }>("POST", "/api/account/two-step/recovery-codes", { currentPassword })).recoveryCodes;
 }
 
 /** Sign out every other browser. Returns how many ended. */

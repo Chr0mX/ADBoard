@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { fetchAgentSession, signInWithSetupLink } from "@/lib/api/auth";
 import { safeNext } from "@/lib/api/next-url";
 import { MIN_PASSWORD, passwordProblem, setupTokenFrom } from "@/lib/access/access-core";
-import { Card, Field, ProxyBlocked, Screen, SignInForm, inputClass, primaryClass } from "@/components/adboard/sign-in-gate";
+import { Card, CodeForm, Field, ProxyBlocked, Screen, SignInForm, inputClass, primaryClass } from "@/components/adboard/sign-in-gate";
 
 type State =
   | { kind: "checking" }
@@ -90,7 +90,12 @@ function SetupForm({ token }: { token: string }) {
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<string | null>(null);
   const problem = passwordProblem(password, confirm);
+  if (challenge) {
+    // The new password is saved. Going back means signing in with it.
+    return <CodeForm challenge={challenge} onSignedIn={() => window.location.replace("/")} onBack={() => window.location.replace("/login/")} />;
+  }
   return (
     <Screen>
       <Card title="Choose your password">
@@ -109,7 +114,7 @@ function SetupForm({ token }: { token: string }) {
             setBusy(true);
             setError(null);
             signInWithSetupLink(token, password)
-              .then(() => window.location.replace("/"))
+              .then((answer) => ("challenge" in answer ? setChallenge(answer.challenge) : window.location.replace("/")))
               .catch((err: unknown) => {
                 setError(err instanceof Error ? err.message : "Could not save the password.");
                 setBusy(false);
