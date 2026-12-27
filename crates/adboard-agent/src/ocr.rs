@@ -417,6 +417,9 @@ pub(crate) async fn capture(adb: &Path, serial: &str) -> Result<Vec<u8>, String>
     if crate::virtual_display::parse_display_key(serial).is_some() {
         return Err(crate::virtual_display::NO_SCREEN_TEXT.into());
     }
+    if crate::ios::is_ios_serial(serial) {
+        return Err("not available for iPhones: ADBoard reads the screen with adb".into());
+    }
     let child = tokio::process::Command::new(adb)
         .args(["-s", serial, "exec-out", "screencap", "-p"])
         .stdin(std::process::Stdio::null())
@@ -721,6 +724,15 @@ mod tests {
         // "password" is chars 7..15 of "Forgot password?".
         assert!((found[0].area.x - 0.27).abs() < 1e-9 && (found[0].area.width - 0.08).abs() < 1e-9);
         assert!(find_matches(&screen(), &query(&["PASSWORD"], "contains", true)).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_iphone_is_refused_before_adb_is_asked() {
+        crate::ios::register_serial("OCR-IPHONE");
+        let refused = capture(Path::new("no-such-adb"), "OCR-IPHONE").await;
+        crate::ios::unregister_serial("OCR-IPHONE");
+        assert_eq!(refused.unwrap_err(), "not available for iPhones: ADBoard reads the screen with adb");
+        assert!(capture(Path::new("no-such-adb"), "A-PHONE").await.unwrap_err().contains("spawn adb"), "any other phone is asked");
     }
 
     #[test]
