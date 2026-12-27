@@ -174,7 +174,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
           />
         </label>
         <p className={cn("text-meta", problem ? "text-[var(--pc-warn)]" : "text-[var(--pc-muted)]")}>
-          {problem ?? "Only for displays you add; the phones' own screens keep their size. Saved in this browser. The Add dialog also remembers what you used last."}
+          {problem ?? "Only for displays you add; the phones' own screens keep their size. The same in every browser. The Add dialog also remembers what you used last."}
         </p>
       </div>
 

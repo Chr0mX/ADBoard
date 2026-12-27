@@ -323,7 +323,7 @@ function AccessForm({ state, onSaved }: { state: AccessState; onSaved: (next: Ac
 
       <div className="flex min-w-0 flex-col gap-2">
         <label htmlFor={`${id}-password`} className="text-sm font-medium text-[var(--pc-ink)]">
-          Your password
+          Your password<span className="sr-only">, to save the access and proxy settings</span>
         </label>
         <input
           id={`${id}-password`}
@@ -345,6 +345,7 @@ function AccessForm({ state, onSaved }: { state: AccessState; onSaved: (next: Ac
         <div>
           <button type="submit" className="pc-toggle pc-toggle-md" disabled={!canSave} data-access-save>
             {busy ? "Saving…" : "Save changes"}
+            <span className="sr-only"> to the access and proxy settings</span>
           </button>
         </div>
       </div>

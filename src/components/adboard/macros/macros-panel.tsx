@@ -1,5 +1,6 @@
 "use client";
 
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch, SwitchRow } from "@/components/ui/switch";
 import { useEffect, useRef, useState } from "react";
@@ -203,7 +204,7 @@ function TabStrip({
   return (
     <div className="flex flex-col gap-2" data-macro-tabs>
       <div className="flex min-w-0 items-center gap-1.5">
-        <div role="tablist" aria-label="Macro tabs" className="flex min-w-0 flex-1 gap-1 overflow-x-auto pb-1">
+        <ChoiceGroup kind="tabs" label="Macro tabs" className="flex min-w-0 flex-1 gap-1 overflow-x-auto pb-1">
           {tabs.map((tab) => {
             const selected = tab.id === activeId;
             const running = isRunning(tab.id);
@@ -255,7 +256,7 @@ function TabStrip({
               </button>
             );
           })}
-        </div>
+        </ChoiceGroup>
         <IconButton
           label="New tab"
           disabled={tabs.length >= MAX_TABS}
@@ -335,7 +336,8 @@ export function ImportButton({ onImportFile, onNotice }: { onImportFile: (name: 
       ref={fileRef}
       type="file"
       accept=".json,.txt,application/json,text/plain"
-      className="sr-only"
+      // The button beside it opens this one.
+      hidden
       data-macro-file
       onChange={(event) => {
         const file = event.target.files?.[0];

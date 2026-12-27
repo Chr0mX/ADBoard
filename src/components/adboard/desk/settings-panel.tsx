@@ -14,6 +14,7 @@ import { DARK_THEMES, LIGHT_THEMES, themeFor, type ThemeMeta, type ThemeMode } f
 import { DEFAULT_MONO_FONT, MONO_FONTS, MONO_FONT_KEY, MONO_FONT_SAMPLE, parseMonoFont } from "@/lib/ui/mono-fonts";
 import { formatGridLayout, parseGridLayout } from "@/lib/ui/grid-layout";
 import { parseMobileStatsMode } from "@/lib/ui/mobile-stats-mode";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { SwitchRow } from "@/components/ui/switch";
 import { TaskbarEditor, TaskbarReset } from "@/components/adboard/taskbar-editor";
 import { useDesk } from "@/components/adboard/desk/desk-context";
@@ -22,6 +23,7 @@ import { PanelFrame } from "@/components/adboard/desk/bits";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { TOUCH_DIAGNOSTICS_KEY } from "@/components/adboard/touch-diagnostics";
+import { TOUCH_KEY } from "@/lib/prefs-keys";
 import { InstallOnIphone } from "@/components/adboard/desk/install-on-iphone";
 import { NotificationsCard } from "@/components/adboard/desk/notifications-card";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
@@ -63,6 +65,7 @@ export function ControlBody() {
   const [statsRaw, setStatsRaw] = useStoredString("adboard-mobile-stats-mode");
   const [cursorMode, setCursorMode] = useStoredFlag("adboard-cursor-mode", false);
   const [keyboardOn, setKeyboardOn] = useStoredFlag("adboard-keyboard", true);
+  const [touchOn, setTouchOn] = useStoredFlag(TOUCH_KEY, true);
   const [toolsLayout, setToolsLayout] = useToolsLayout();
   const [touchDiagnostics, setTouchDiagnostics] = useStoredFlag(TOUCH_DIAGNOSTICS_KEY, false);
   return (
@@ -73,6 +76,13 @@ export function ControlBody() {
         checked={keyboardOn}
         onChange={(event) => setKeyboardOn(event.target.checked)}
         data-settings-keyboard
+      />
+      <SwitchRow
+        label="Touch"
+        description="Clicks and taps on the picture go to the target phones. Off, the picture is only for watching. For this browser"
+        checked={touchOn}
+        onChange={(event) => setTouchOn(event.target.checked)}
+        data-settings-touch
       />
       <SwitchRow
         label="Touch diagnostics"
@@ -160,11 +170,11 @@ export function ThemeBody() {
     return (
       <div className="flex flex-col gap-1.5" data-settings-theme-list={list}>
         <p className="text-sm text-[var(--pc-ink)]">{label}</p>
-        <div role="radiogroup" aria-label={label} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <ChoiceGroup label={label} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {themes.map((theme) => (
             <ThemeSwatch key={theme.id} theme={theme} selected={theme.id === current} onSelect={() => pick(list, theme.id)} />
           ))}
-        </div>
+        </ChoiceGroup>
       </div>
     );
   };
@@ -175,7 +185,7 @@ export function ThemeBody() {
           <p className="text-sm text-[var(--pc-ink)]">Theme</p>
           <p className="text-xs text-[var(--pc-muted)]">Dark or light, or follow this device. The same on the desktop page and the phone app.</p>
         </div>
-        <div className="pc-segmented" role="radiogroup" aria-label="Theme mode">
+        <ChoiceGroup className="pc-segmented" label="Theme mode">
           {MODE_CHOICES.map((choice) => (
             <button
               key={choice.id}
@@ -189,7 +199,7 @@ export function ThemeBody() {
               {choice.label}
             </button>
           ))}
-        </div>
+        </ChoiceGroup>
       </div>
       {group("dark", DARK_THEMES, darkRaw, "Dark theme")}
       {group("light", LIGHT_THEMES, lightRaw, "Light theme")}

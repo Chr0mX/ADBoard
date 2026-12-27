@@ -145,11 +145,11 @@ export function AppsPanelMobile() {
               <section key={group} className="flex flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-3">
                 <h3 className="t-heading">{group}</h3>
                 <div className="grid grid-cols-2 gap-2">
-                  <button type="button" className={btn} onClick={() => setAdding({ group })} data-add-app-in={group}>
+                  <button type="button" className={btn} aria-label={`Add app to ${group}`} onClick={() => setAdding({ group })} data-add-app-in={group}>
                     Add app
                   </button>
                   {apps.length > 0 && (
-                    <button type="button" className={btn} onClick={() => void launchGroup(group)}>
+                    <button type="button" className={btn} aria-label={`Launch group ${group}`} onClick={() => void launchGroup(group)}>
                       Launch group
                     </button>
                   )}
@@ -164,12 +164,13 @@ export function AppsPanelMobile() {
                       <p className="truncate font-mono text-meta text-[var(--pc-muted)]">{app.packageName}</p>
                     </div>
                     <div className="grid grid-cols-4 gap-1.5">
-                      <button type="button" className={btn} onClick={() => void launch(app)}>Launch</button>
-                      <button type="button" className={btn} onClick={() => void launch(app, online)}>All</button>
-                      <button type="button" className={btn} onClick={() => setEditing(app)}>Edit</button>
+                      <button type="button" className={btn} aria-label={`Launch ${app.name}`} onClick={() => void launch(app)}>Launch</button>
+                      <button type="button" className={btn} aria-label={`Launch ${app.name} on all online phones`} onClick={() => void launch(app, online)}>All</button>
+                      <button type="button" className={btn} aria-label={`Edit ${app.name}`} onClick={() => setEditing(app)}>Edit</button>
                       <button
                         type="button"
                         className={btn}
+                        aria-label={`Delete ${app.name}`}
                         onClick={() => setDeleting(app)}
                       >
                         Delete
@@ -178,7 +179,7 @@ export function AppsPanelMobile() {
                   </article>
                 ))}
                 {group === "Custom" && (
-                  <button type="button" data-add-app className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--pc-line)] text-sm" onClick={() => setAdding({ group: "Custom" })}>
+                  <button type="button" data-add-app aria-label="Add app to Custom, at the end" className="flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-[var(--pc-line)] text-sm" onClick={() => setAdding({ group: "Custom" })}>
                     <Plus className="size-4" aria-hidden /> Add App
                   </button>
                 )}

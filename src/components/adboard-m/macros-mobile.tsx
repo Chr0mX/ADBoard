@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, Download, GitBranch, MoreHorizontal, Pencil, Play, Plus, Search, Square, Trash2, Undo2 } from "lucide-react";
 import { FLOW_TAB } from "@/lib/macro/flow-core";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { FlowStage } from "@/components/adboard/macros/flow-stage";
 import { FlowSteps } from "@/components/adboard/macros/flow-steps";
 import { makeFlowCopy } from "@/components/adboard/macros/flow-draft";
@@ -462,7 +463,7 @@ function Editor({
       )}
 
       {!runOnly && (
-      <div role="tablist" aria-label="Macro sections" className="-mx-3 flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--pc-line)] px-3" data-m-macro-sections>
+      <ChoiceGroup kind="tabs" label="Macro sections" className="-mx-3 flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--pc-line)] px-3" data-m-macro-sections="">
         {SECTIONS.map(([id, label]) => (
           <button
             key={id}
@@ -479,7 +480,7 @@ function Editor({
             {label}
           </button>
         ))}
-      </div>
+      </ChoiceGroup>
       )}
 
       {section === "steps" && <Steps tab={tab} devices={devices} activeDevice={activeDevice} />}
@@ -814,7 +815,7 @@ function PlaceEditor({
   return (
     <BottomSheet title={tab.name} full dataSheet="macro-place" onClose={onClose}>
       <div className="flex min-h-0 flex-1 flex-col gap-2" data-m-macro-place>
-        <div role="radiogroup" aria-label="What a tap on the screen adds" className="grid shrink-0 grid-cols-4 gap-1.5">
+        <ChoiceGroup label="What a tap on the screen adds" className="grid shrink-0 grid-cols-4 gap-1.5">
           {MODES.map(([id, label]) => (
             <button
               key={id}
@@ -831,7 +832,7 @@ function PlaceEditor({
               {label}
             </button>
           ))}
-        </div>
+        </ChoiceGroup>
         <div className="flex shrink-0 items-center gap-2 text-xs text-[var(--pc-muted)]">
           <label className="flex min-w-0 flex-1 items-center gap-1.5">
             Show on
@@ -868,7 +869,7 @@ function PlaceEditor({
             <span className="font-semibold text-[var(--pc-ink)]">Steps ({tab.steps.length})</span>
             <span className="truncate text-xs text-[var(--pc-muted)]">{selected ? `Selected: ${tab.steps.indexOf(selected) + 1} ${kindLabel(selected)}` : "No step selected"}</span>
           </div>
-          <div className="-mx-3 flex gap-1.5 overflow-x-auto px-3" role="listbox" aria-label="Steps">
+          <ChoiceGroup kind="list" className="-mx-3 flex gap-1.5 overflow-x-auto px-3" label="Steps">
             {tab.steps.length === 0 && <span className="py-2 text-xs text-[var(--pc-muted)]">No steps yet: tap the screen above.</span>}
             {tab.steps.map((step, i) => (
               <button
@@ -886,7 +887,7 @@ function PlaceEditor({
                 {i + 1} {kindLabel(step)}
               </button>
             ))}
-          </div>
+          </ChoiceGroup>
           <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"

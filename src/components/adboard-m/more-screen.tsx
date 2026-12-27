@@ -25,6 +25,7 @@ import {
   Wrench,
   type LucideIcon,
 } from "lucide-react";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { Switch } from "@/components/ui/switch";
 import { DisplayInfo } from "@/components/adboard-m/display-info";
 import type { DeskSection } from "@/components/adboard/desk/desk-context";
@@ -155,7 +156,7 @@ export function MoreScreen(props: MoreScreenProps) {
         <div className="m-row m-row-static" data-m-text-size>
           <RowIcon icon={Type} />
           <span className="m-row-label">Text size</span>
-          <div className="pc-segmented m-segmented" role="radiogroup" aria-label="Text size">
+          <ChoiceGroup className="pc-segmented m-segmented" label="Text size">
             {(["compact", "standard"] as const).map((size) => (
               <button
                 key={size}
@@ -168,7 +169,7 @@ export function MoreScreen(props: MoreScreenProps) {
                 {size === "compact" ? "Compact" : "Standard"}
               </button>
             ))}
-          </div>
+          </ChoiceGroup>
         </div>
       </Group>
 

@@ -279,9 +279,10 @@ function JobLibrary({
                         {macro.id === openId ? " · open in Builder" : ""}
                       </span>
                     </button>
-                    <Mini label="Open" onClick={() => onOpen(macro.id)} />
+                    <Mini label="Open" item={macro.name} onClick={() => onOpen(macro.id)} />
                     <Mini
                       label="Duplicate"
+                      item={macro.name}
                       onClick={() =>
                         updateLibrary((current) => ({
                           ...current,
@@ -299,6 +300,7 @@ function JobLibrary({
                     />
                     <Mini
                       label="Rename"
+                      item={macro.name}
                       onClick={() => {
                         const name = window.prompt("Rename job", macro.name);
                         if (!name?.trim()) return;
@@ -310,8 +312,8 @@ function JobLibrary({
                         });
                       }}
                     />
-                    <Mini label="Export" onClick={() => void saveTextFile(exportShellScript(macro), shellFileName(macro.name))} />
-                    <Mini label="Delete" onClick={() => setDeleting(macro)} />
+                    <Mini label="Export" item={macro.name} onClick={() => void saveTextFile(exportShellScript(macro), shellFileName(macro.name))} />
+                    <Mini label="Delete" item={macro.name} onClick={() => setDeleting(macro)} />
                   </li>
                 ))}
             </ul>
@@ -350,6 +352,7 @@ function JobLibrary({
                     <button
                       type="button"
                       className="pc-toggle pc-toggle-sm self-start"
+                      aria-label={`Add${open ? ` to “${open.name}”` : " to a new job"}: ${action.label}`}
                       onClick={() => onAddAction(action.kind)}
                       data-shell-library-add={action.kind}
                     >
@@ -460,6 +463,7 @@ function GroupsEditor() {
           <button
             type="button"
             className="h-9 text-xs"
+            aria-label={`Delete group ${group.name}`}
             onClick={() =>
               updateLibrary((current) => ({
                 ...current,
@@ -610,9 +614,9 @@ function HistoryList() {
   );
 }
 
-function Mini({ label, onClick }: { label: string; onClick: () => void }) {
+function Mini({ label, item, onClick }: { label: string; item: string; onClick: () => void }) {
   return (
-    <button type="button" className="h-9 px-2 text-xs text-[var(--pc-accent)]" onClick={onClick}>
+    <button type="button" className="h-9 px-2 text-xs text-[var(--pc-accent)]" aria-label={`${label} ${item}`} onClick={onClick}>
       {label}
     </button>
   );

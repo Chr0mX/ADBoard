@@ -12,6 +12,7 @@ import { normalizePoint } from "@/lib/devices/coords";
 import { devicesClient } from "@/lib/api/client";
 import type { ControlMode, Device, NavAction, PointerPhase, PointerTool } from "@/lib/devices/types";
 import { ControlModes } from "@/components/adboard/control-modes";
+import { TouchOff } from "@/components/adboard/touch-off";
 import { StatsLine } from "@/components/adboard/status-bar";
 import { useStoredString } from "@/hooks/use-stored-flag";
 import {
@@ -33,6 +34,7 @@ interface TouchScreenGridProps {
   devices: Device[];
   activeId: string | null;
   mouseOn: boolean;
+  onTurnTouchOn: () => void;
   onFocusDevice: (deviceId: string) => void;
   /** Desktop uses a larger multi-column layout that fills the main stage. */
   layout?: "mobile" | "desktop";
@@ -125,6 +127,7 @@ export function TouchScreenGrid({
   devices,
   activeId,
   mouseOn,
+  onTurnTouchOn,
   onFocusDevice,
   layout = "mobile",
   showTitle = true,
@@ -467,6 +470,7 @@ export function TouchScreenGrid({
       )}
       {/* The bar has no room for it on a phone or tablet, and this touches several phones at once. */}
       {!barHidden && groupMode && onControlModeChange && <TouchHint className="-mt-2 px-1 2xl:hidden!">{touchNote}</TouchHint>}
+      {!mouseOn && <TouchOff onTurnOn={onTurnTouchOn} className="shrink-0 self-start" />}
       {!barHidden && optionsOpen && (
         <div
           id="pc-grid-options"

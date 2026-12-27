@@ -238,7 +238,8 @@ export function DataStorageCard() {
           ref={fileRef}
           type="file"
           accept="application/json,.json"
-          className="sr-only"
+          // The button beside it opens this one.
+          hidden
           data-settings-import-input
           onChange={(event) => {
             const file = event.target.files?.[0];
@@ -380,6 +381,7 @@ function PathRow({
       <button
         type="button"
         className="pc-toggle pc-toggle-sm"
+        aria-label={`Copy path of ${label}`}
         onClick={() => void copyText(path).then((ok) => onNotice(ok ? { tone: "ok", text: `Copied ${path}` } : { tone: "error", text: `Couldn't copy; the path is ${path}` }))}
       >
         Copy path

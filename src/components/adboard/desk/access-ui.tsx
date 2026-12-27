@@ -3,12 +3,14 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { phoneSheetProps } from "@/components/ui/body-portal";
 import { createPortal } from "react-dom";
 import { Check, Eye, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   GROUP_COLORS,
+  GROUP_COLOR_NAMES,
   LEVEL_LABEL,
   LEVELS,
   ROLE_LABEL,
@@ -225,14 +227,14 @@ export function Note({ message }: { message: { text: string; bad: boolean } | nu
 /** Pick one of a few colours for a group. */
 export function ColorPicker({ value, onChange }: { value: string; onChange: (color: string) => void }) {
   return (
-    <div role="radiogroup" aria-label="Group colour" className="flex flex-wrap gap-2">
+    <ChoiceGroup label="Group colour" className="flex flex-wrap gap-2">
       {GROUP_COLORS.map((color) => (
         <button
           key={color}
           type="button"
           role="radio"
           aria-checked={value.toLowerCase() === color}
-          aria-label={color}
+          aria-label={GROUP_COLOR_NAMES[color]}
           onClick={() => onChange(color)}
           className="flex size-9 items-center justify-center rounded-full border border-[var(--pc-line)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--pc-accent)]"
           style={{ backgroundColor: color }}
@@ -240,6 +242,6 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (col
           {value.toLowerCase() === color && <Check className="size-4" style={{ color: readableOn(color) }} aria-hidden />}
         </button>
       ))}
-    </div>
+    </ChoiceGroup>
   );
 }

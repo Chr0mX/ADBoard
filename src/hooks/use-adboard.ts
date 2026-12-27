@@ -31,7 +31,7 @@ import type {
   TapBroadcast,
 } from "@/lib/devices/types";
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
-import { CONTROL_MODE_KEY } from "@/lib/prefs-keys";
+import { CONTROL_MODE_KEY, TOUCH_KEY } from "@/lib/prefs-keys";
 import {
   inKeyboardSurface,
   isKeyboardRelease,
@@ -119,7 +119,7 @@ export function useADBoard({ keyboardScope = true }: ADBoardOptions = {}) {
     [writeControlMode],
   );
   const [keyboardOn, setKeyboardOn] = useStoredFlag("adboard-keyboard", true);
-  const [mouseOn, setMouseOn] = useState(true);
+  const [mouseOn, setMouseOn] = useStoredFlag(TOUCH_KEY, true);
   /** Cursor mode: every pointer is sent as a mouse (Android shows a cursor), even from touch. */
   const [cursorMode, setCursorMode] = useStoredFlag("adboard-cursor-mode", false);
   const [lastTap, setLastTap] = useState<TapBroadcast | null>(null);

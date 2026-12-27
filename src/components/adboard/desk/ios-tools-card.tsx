@@ -92,6 +92,7 @@ export function IosToolsCard({ bare = false }: { bare?: boolean } = {}) {
                   <button
                     type="button"
                     className="pc-toggle pc-toggle-sm shrink-0"
+                    aria-label={`${busy ? "Downloading…" : job?.state === "error" ? "Try again" : "Download"} ${check.label}`}
                     disabled={running}
                     onClick={() => void download(check.id)}
                     data-ios-tool-download={check.id}

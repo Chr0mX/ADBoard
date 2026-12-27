@@ -1,5 +1,6 @@
 "use client";
 
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { cn } from "@/lib/utils";
 import type { ControlMode } from "@/lib/devices/types";
 
@@ -41,9 +42,10 @@ export function ControlModes({
 
   return (
     <section className={stretch ? "min-w-0 flex-1 sm:flex-none" : undefined}>
-      <div
-        role="radiogroup"
-        aria-label="Control mode"
+      {/* "All" sends every touch to the whole fleet: the arrows only move, Space or Enter chooses. */}
+      <ChoiceGroup
+        label="Control mode"
+        confirm
         data-size={compact ? size : undefined}
         className={cn("pc-segmented", compact ? "flex-nowrap" : "grid grid-cols-3", stretch && "w-full sm:w-auto")}
       >
@@ -64,7 +66,7 @@ export function ControlModes({
             </button>
           );
         })}
-      </div>
+      </ChoiceGroup>
     </section>
   );
 }

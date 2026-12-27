@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, GitBranch, MoreHorizontal, Play, Plus, Search, Square, Trash2 } from "lucide-react";
 import { FLOW_TAB } from "@/lib/macro/flow-core";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { makeFlowCopy } from "@/components/adboard/macros/flow-draft";
 import { UNTITLED_MACRO, uniqueName } from "@/lib/adboard-files";
 import {
@@ -593,7 +594,7 @@ function Editor({
       </header>
 
       {!runOnly && (
-      <div role="tablist" aria-label="Macro sections" className="flex gap-1 border-b border-[var(--pc-line)]" data-macro-sections>
+      <ChoiceGroup kind="tabs" label="Macro sections" className="flex gap-1 border-b border-[var(--pc-line)]" data-macro-sections="">
         {SECTIONS.map(([id, label]) => (
           <button
             key={id}
@@ -612,7 +613,7 @@ function Editor({
             {label}
           </button>
         ))}
-      </div>
+      </ChoiceGroup>
       )}
 
       {section === "steps" && <TabWorkspace tab={tab} devices={devices} activeDevice={activeDevice} part="steps" />}

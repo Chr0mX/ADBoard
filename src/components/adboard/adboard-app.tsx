@@ -35,6 +35,7 @@ import { ManagePanel } from "@/components/adboard/desk/manage-panel";
 import { Button } from "@/components/ui/button";
 import { useADBoard } from "@/hooks/use-adboard";
 import { useDesktopShortcuts, useShortcutHint } from "@/hooks/use-desktop-shortcuts";
+import { isTopDialog, useFocusTrap } from "@/hooks/use-focus-trap";
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
 import { useVisualViewportLock } from "@/hooks/use-visual-viewport-lock";
 import { documentTitle } from "@/lib/ui/document-title";
@@ -150,17 +151,6 @@ export function ADBoardApp() {
     }
   }, [wide]);
 
-  useEffect(() => {
-    if (!devicesOpen && !screensOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setDevicesOpen(false);
-      setScreensOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [devicesOpen, screensOpen]);
-
   const open = (next: DeskSection, tool?: string, deviceId?: string) => {
     if (deviceId) {
       selectDevice({ deviceId, ctrlKey: false, shiftKey: false, metaKey: false });
@@ -194,6 +184,27 @@ export function ADBoardApp() {
   const dockedScreens = wide && !fillWindow && !gridView;
   const screenSheet = screensOpen && !dockedScreens && wide && !gridView;
   const mobileControl = !wide && section === "control";
+  const devicesSheet = showDevices && !wide;
+  // The sheets hold the keyboard while they are open, and Escape closes the one on top. A question or menu opened from
+  // one is on top of it, and takes Escape first.
+  const macroSheetRef = useRef<HTMLElement>(null);
+  const devicesSheetRef = useRef<HTMLElement>(null);
+  const screenSheetRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(macroSheetRef, macroSheet && section === "control");
+  useFocusTrap(devicesSheetRef, devicesSheet && section === "control");
+  useFocusTrap(screenSheetRef, screenSheet && section === "control");
+  const sheetOpen = macroSheet || devicesSheet || screenSheet;
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (isTopDialog(macroSheetRef.current)) setStoredMacroDock("closed");
+      else if (isTopDialog(devicesSheetRef.current)) setDevicesOpen(false);
+      else if (isTopDialog(screenSheetRef.current)) setScreensOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sheetOpen, setStoredMacroDock]);
   // Mobile Control collapses the desk header into the floating Desk menu.
   const showHeader = section !== "control" || (wide && !fillWindow);
   useVisualViewportLock(true);
@@ -401,6 +412,7 @@ export function ADBoardApp() {
               // Portal: sits above the mobile floating controls (fixed, z-20 on body).
               createPortal(
               <aside
+                ref={macroSheetRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Macros"
@@ -429,6 +441,7 @@ export function ADBoardApp() {
             )}
             {showDevices && !(wide && devicesCollapsed) && (
               <aside
+                ref={devicesSheetRef}
                 data-side-panel={wide ? "devices" : undefined}
                 role={!wide ? "dialog" : undefined}
                 aria-modal={!wide ? true : undefined}
@@ -532,6 +545,7 @@ export function ADBoardApp() {
             </div>
             {screenSheet && (
               <div
+                ref={screenSheetRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Screens"

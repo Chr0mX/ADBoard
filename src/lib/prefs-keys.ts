@@ -18,6 +18,8 @@ export const USER_KEYS = [
   "adboard-mobile-stats-mode",
   "adboard-touch-diagnostics",
   "adboard-shell-history",
+  // What the Add virtual display dialog starts from.
+  "adboard-virtual-display-defaults",
   "adboard-mono-font",
   "adboard-theme-mode",
   "adboard-theme-dark",
@@ -48,9 +50,17 @@ export const BROWSER_KEYS = [
 /** Editor state of one browser. */
 export const BUILDER_KEYS = ["adboard-automate-view", "adboard-shell-builder", "adboard-macro-view"] as const;
 
+/*
+ * Kept in this browser only, never saved for another one: they decide where touches from here go, and that must not
+ * change because somebody did something in another browser.
+ */
+
 /**
- * Kept in this browser only, never saved for another one. A synced (or copied) "All" made a second browser
- * send every touch to the whole fleet without anyone choosing it there. The name differs from the key that
- * used to be synced (`adboard-control-mode`), so a mode that came from another browser is not picked up again.
+ * A synced (or copied) "All" made a second browser send every touch to the whole fleet without anyone choosing it there.
+ * The name differs from the key that used to be synced (`adboard-control-mode`), so a mode that came from another browser
+ * is not picked up again.
  */
 export const CONTROL_MODE_KEY = "adboard-control-mode-local";
+
+/** Off is a guard against touching a phone by accident. Turning Touch on elsewhere must not lift it here. */
+export const TOUCH_KEY = "adboard-touch";

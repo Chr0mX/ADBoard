@@ -148,11 +148,11 @@ export function AppsPanel() {
                 <div className="mb-2 flex items-center justify-between gap-2">
                   <h3 className="t-heading">{group}</h3>
                   <div className="flex items-center gap-1">
-                    <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-sm" onClick={() => setAdding({ group })} data-add-app-in={group}>
+                    <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-sm" aria-label={`Add app to ${group}`} onClick={() => setAdding({ group })} data-add-app-in={group}>
                       Add app
                     </button>
                     {apps.length > 0 && (
-                      <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-sm" onClick={() => void launchGroup(group)}>
+                      <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-sm" aria-label={`Launch group ${group}`} onClick={() => void launchGroup(group)}>
                         Launch group
                       </button>
                     )}
@@ -167,10 +167,10 @@ export function AppsPanel() {
                       </p>
                       <p className="truncate font-mono text-meta text-[var(--pc-muted)]">{app.packageName}</p>
                       <div className="mt-2 flex flex-wrap gap-1">
-                        <Mini label="Launch" onClick={() => void launch(app)} />
-                        <Mini label="All" onClick={() => void launch(app, online)} />
-                        <Mini label="Edit" onClick={() => setEditing(app)} />
-                        <Mini label="Delete" onClick={() => setDeleting(app)} />
+                        <Mini label="Launch" name={`Launch ${app.name}`} onClick={() => void launch(app)} />
+                        <Mini label="All" name={`Launch ${app.name} on all online phones`} onClick={() => void launch(app, online)} />
+                        <Mini label="Edit" name={`Edit ${app.name}`} onClick={() => setEditing(app)} />
+                        <Mini label="Delete" name={`Delete ${app.name}`} onClick={() => setDeleting(app)} />
                       </div>
                     </article>
                   ))}
@@ -178,6 +178,7 @@ export function AppsPanel() {
                     <button
                       type="button"
                       data-add-app
+                      aria-label="Add app to Custom, at the end"
                       className="flex min-h-24 items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--pc-line)] text-sm"
                       onClick={() => setAdding({ group: "Custom" })}
                     >
@@ -226,9 +227,10 @@ export function AppsPanel() {
   );
 }
 
-function Mini({ label, onClick }: { label: string; onClick: () => void }) {
+/** `name`: what a screen reader says, with the app in it. */
+function Mini({ label, name, onClick }: { label: string; name: string; onClick: () => void }) {
   return (
-    <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-xs" onClick={onClick}>
+    <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-xs" aria-label={name} onClick={onClick}>
       {label}
     </button>
   );

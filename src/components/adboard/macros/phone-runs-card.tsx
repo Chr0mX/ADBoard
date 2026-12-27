@@ -130,6 +130,7 @@ function PhoneRow({
               type="button"
               className="pc-toggle pc-toggle-md flex-1 gap-2"
               aria-pressed={run!.paused}
+              aria-label={`${run!.paused ? "Resume" : "Pause"} on ${device.name}`}
               disabled={run!.status === "stopping"}
               onClick={() => (run!.paused ? resumePhone(device.id) : pausePhone(device.id))}
               data-macro-phone-pause={run!.paused ? "paused" : "running"}
@@ -139,6 +140,7 @@ function PhoneRow({
             </button>
             <button
               type="button"
+              aria-label={`${run!.status === "stopping" ? "Stopping…" : "Stop"} on ${device.name}`}
               onClick={() => stopPhone(device.id)}
               disabled={run!.status === "stopping"}
               className="inline-flex h-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--pc-warn)] px-4 text-sm font-semibold text-[var(--pc-on-warn)] disabled:opacity-70"
@@ -151,6 +153,7 @@ function PhoneRow({
         ) : (
           <button
             type="button"
+            aria-label={`${tab ? `Start “${tab.name}”` : "Start"} on ${device.name}`}
             disabled={!online || !playable(tab)}
             onClick={() => tab && void startPhone(device, tab)}
             className="inline-flex h-11 min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--pc-accent-fill)] px-4 text-sm font-semibold text-white disabled:opacity-50"

@@ -201,16 +201,20 @@ export function ManagePanel() {
 
 function Action({
   label,
+  on,
   onClick,
   disabled,
 }: {
   label: string;
+  /** The one phone it is for, said by a screen reader. */
+  on?: string;
   onClick: () => void;
   disabled?: boolean;
 }) {
   return (
     <button
       type="button"
+      aria-label={on ? `${label}: ${on}` : undefined}
       disabled={disabled}
       onClick={onClick}
       className="h-11 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] px-3 text-sm disabled:opacity-60"
@@ -256,11 +260,11 @@ function RecoveryList() {
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             {/* This phone is offline: there is nothing running on it to interrupt, so these do not ask. */}
-            <Action label={RECOVERY.reconnect.label} disabled={busyId === device.id} onClick={() => void recover(device, "reconnect")} />
+            <Action label={RECOVERY.reconnect.label} on={device.name} disabled={busyId === device.id} onClick={() => void recover(device, "reconnect")} />
             {canDo("restartAdb", device) && (
-              <Action label={RECOVERY.restartAdb.label} disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
+              <Action label={RECOVERY.restartAdb.label} on={device.name} disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
             )}
-            <Action label="View logs" onClick={() => desk.open("developer", "logs", device.id)} />
+            <Action label="View logs" on={device.name} onClick={() => desk.open("developer", "logs", device.id)} />
           </div>
           {notes[device.id] && <p className="mt-1 text-xs text-[var(--pc-muted)]">{notes[device.id]}</p>}
         </article>

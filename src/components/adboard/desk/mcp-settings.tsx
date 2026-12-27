@@ -263,7 +263,7 @@ function McpForm({ state, onState }: { state: McpState; onState: (next: McpState
 
       <div className="flex min-w-0 flex-col gap-2">
         <label htmlFor={`${id}-password`} className="text-sm font-medium text-[var(--pc-ink)]">
-          Your password
+          Your password<span className="sr-only">, to save the MCP server settings</span>
         </label>
         <input
           id={`${id}-password`}
@@ -285,6 +285,7 @@ function McpForm({ state, onState }: { state: McpState; onState: (next: McpState
         <div className="flex flex-wrap gap-2">
           <button type="submit" className="pc-toggle pc-toggle-md" disabled={!canSave} data-mcp-save>
             {busy ? "Saving…" : "Save changes"}
+            <span className="sr-only"> to the MCP server settings</span>
           </button>
           {state.token.set && !tokenLocked && (
             <button type="button" className="pc-toggle pc-toggle-md" disabled={busy || !password} onClick={() => setAsk({ kind: "replace" })} data-mcp-replace>

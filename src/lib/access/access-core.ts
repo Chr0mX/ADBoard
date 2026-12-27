@@ -107,6 +107,18 @@ export function readableOn(color: string): "#000000" | "#ffffff" {
 /** The colours offered when a group is made or recoloured. */
 export const GROUP_COLORS = ["#4aa3ff", "#35c28a", "#ff9f43", "#ff6b6b", "#b085f5", "#f2c94c", "#2dd4bf", "#94a3b8"] as const;
 
+/** What a screen reader says for each of them. */
+export const GROUP_COLOR_NAMES: Record<(typeof GROUP_COLORS)[number], string> = {
+  "#4aa3ff": "Blue",
+  "#35c28a": "Green",
+  "#ff9f43": "Orange",
+  "#ff6b6b": "Red",
+  "#b085f5": "Purple",
+  "#f2c94c": "Yellow",
+  "#2dd4bf": "Teal",
+  "#94a3b8": "Grey",
+};
+
 export function isHexColor(value: string): boolean {
   return /^#[0-9a-f]{6}$/i.test(value.trim());
 }

@@ -34,6 +34,7 @@ import {
   type UserRow,
   type UserStatus,
 } from "@/lib/access/access-core";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { ConfirmDialog, EmptyState, PanelFrame, PrimaryButton } from "@/components/adboard/desk/bits";
 import {
   Block,
@@ -308,7 +309,7 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
           </Labelled>
         </div>
         <Block title="First sign-in">
-          <div role="radiogroup" aria-label="First sign-in" className="flex flex-wrap gap-2">
+          <ChoiceGroup label="First sign-in" className="flex flex-wrap gap-2">
             {(
               [
                 ["password", "Set a password now"],
@@ -319,7 +320,7 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
                 {label}
               </button>
             ))}
-          </div>
+          </ChoiceGroup>
           {mode === "password" ? (
             <>
               <div className="grid gap-3 sm:grid-cols-2">

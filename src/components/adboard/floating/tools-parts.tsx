@@ -6,6 +6,7 @@ import { DESK_SECTIONS } from "@/components/adboard/desk/desk-context";
 import { SCRCPY_QUALITIES } from "@/hooks/use-scrcpy-options";
 import { TASKBAR_TOOL_LABELS } from "@/lib/ui/taskbar-pins";
 import { TOOL_CAPTIONS } from "@/lib/ui/tools-layout";
+import { ChoiceGroup } from "@/components/ui/choice-group";
 import { cn } from "@/lib/utils";
 
 /** A tool as a key (icon over caption) or a list row. In pin mode it only pins. */
@@ -98,9 +99,10 @@ const QUALITY_LABELS: Record<(typeof SCRCPY_QUALITIES)[number], string> = {
 
 export function QualityPicker({ stream, list = false }: { stream: StreamModel; list?: boolean }) {
   return (
-    <div
-      role="radiogroup"
-      aria-label="Stream quality"
+    // Each change restarts the picture on the phones, so the arrows only move: Space or Enter chooses.
+    <ChoiceGroup
+      label="Stream quality"
+      confirm
       data-size="sm"
       data-scrcpy-quality={stream.quality}
       className={cn("pc-segmented", list ? "flex-col" : "flex-nowrap")}
@@ -118,7 +120,7 @@ export function QualityPicker({ stream, list = false }: { stream: StreamModel; l
           {QUALITY_LABELS[quality]}
         </button>
       ))}
-    </div>
+    </ChoiceGroup>
   );
 }
 

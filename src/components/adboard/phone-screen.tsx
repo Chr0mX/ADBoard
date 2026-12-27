@@ -64,6 +64,7 @@ import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { AppShortcuts } from "@/components/adboard/app-shortcuts";
 import { DeviceNavBar } from "@/components/adboard/device-nav-bar";
 import { FloatingLayer } from "@/components/adboard/floating/floating-layer";
+import { TouchOff } from "@/components/adboard/touch-off";
 import { TouchScreenGrid } from "@/components/adboard/touch-screen-grid";
 import { StatusBar } from "@/components/adboard/status-bar";
 import type { MobileStatsMode } from "@/lib/ui/mobile-stats-mode";
@@ -1147,6 +1148,7 @@ export function PhoneScreen({
             mouseOn={mouseOn}
             layout={floatingChrome ? "mobile" : "desktop"}
             showTitle={floatingChrome || fillWindow}
+            onTurnTouchOn={() => onMouseChange(true)}
             onFocusDevice={(deviceId) => onFocusDevice?.(deviceId)}
             onExit={onToggleGrid}
             controlMode={controlMode}
@@ -1170,15 +1172,18 @@ export function PhoneScreen({
               sideControls && "gap-2",
             )}
           >
-          {controlGroup && (
-            <div
-              role="status"
-              data-control-group
-              className="pointer-events-none absolute left-2 top-2 z-10 rounded-full bg-[var(--pc-warn)] px-2.5 py-1 text-xs font-medium text-black shadow"
-            >
-              {controlGroup}
-            </div>
-          )}
+          <div className="pointer-events-none absolute left-2 top-2 z-30 flex flex-col items-start gap-1.5">
+            {controlGroup && (
+              <div
+                role="status"
+                data-control-group
+                className="rounded-full bg-[var(--pc-warn)] px-2.5 py-1 text-xs font-medium text-black shadow"
+              >
+                {controlGroup}
+              </div>
+            )}
+            {!mouseOn && !noInput && <TouchOff onTurnOn={() => onMouseChange(true)} />}
+          </div>
           {sideControls && (
             <div
               data-side-volume
@@ -1207,7 +1212,7 @@ export function PhoneScreen({
           <div
             ref={screenRef}
             role="application"
-            aria-label="Phone screen"
+            aria-label={device ? `${device.name} screen` : "Phone screen"}
             aria-describedby={keyboardHintId}
             tabIndex={0}
             data-keyboard-surface
