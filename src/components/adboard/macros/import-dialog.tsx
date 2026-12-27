@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import {
@@ -43,6 +44,7 @@ export function ImportDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef);
+  useBackCloses(onCancel);
   const [reference, setReference] = useState<Size | null>(null);
   const [mode, setMode] = useState<"add" | "replace">("add");
 

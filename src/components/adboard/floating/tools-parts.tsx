@@ -150,7 +150,7 @@ export function StreamReadout({ stream }: { stream: StreamModel }) {
       <span>
         <b>{custom.fps}</b> fps
       </span>
-      <button type="button" className="pc-readout-edit" aria-label="Edit custom quality in Settings" onClick={stream.editInSettings}>
+      <button type="button" className="pc-readout-edit pc-hit-area" aria-label="Edit custom quality in Settings" onClick={stream.editInSettings}>
         Edit
       </button>
     </div>
@@ -164,7 +164,7 @@ export function PinSummary({ pin, long = false }: { pin: PinModel; long?: boolea
       <p>
         <b>{pin.pins.length}</b> of {pin.max} {long ? "on your bottom bar. Tap to add or remove." : "pinned"}
       </p>
-      <button type="button" aria-label="Reset taskbar pins" data-taskbar-reset onClick={pin.reset}>
+      <button type="button" className="pc-hit-area" aria-label="Reset taskbar pins" data-taskbar-reset onClick={pin.reset}>
         Reset
       </button>
     </div>

@@ -24,8 +24,9 @@ import { readUiState, writeUiState } from "@/lib/ui-state";
 import { UNTITLED_SCRIPT, uniqueName } from "@/lib/adboard-files";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Switch } from "@/components/ui/switch";
+import { TouchHint } from "@/components/ui/touch-hint";
 import { useDesk } from "@/components/adboard/desk/desk-context";
-import { ConfirmDialog, PrimaryButton, TargetChecks, TextField, picked, useChecked } from "@/components/adboard/desk/bits";
+import { ConfirmDialog, PrimaryButton, TargetChecks, TextField, picked, useTargets } from "@/components/adboard/desk/bits";
 import { Card, GhostButton, IconButton, stepColor } from "@/components/adboard/macros/fields";
 import { ShellPreview, type PointEnd } from "@/components/adboard/desk/shell-preview";
 
@@ -146,7 +147,7 @@ function JobEditor({ macro, focusStepId }: { macro: SavedMacro; focusStepId: str
   const [placing, setPlacing] = useState<PointEnd | null>(null);
   const [previewId, setPreviewId] = useState<string | null>(savedJob?.previewId ?? null);
   const [live, setLive] = useState(savedJob?.live ?? true);
-  const [checked, setChecked] = useChecked(devices, desk.targets.length > 0 ? desk.targets : savedTargets);
+  const [checked, setChecked] = useTargets(savedTargets);
   const [parallel, setParallel] = useState(saved.parallel ?? true);
   useEffect(() => {
     const current = readUiState<BuilderView>(BUILDER_KEY, { jobs: {}, targets: [], parallel: true });
@@ -650,6 +651,7 @@ function StepRow({
               {step.delayAfterMs ? ` · then ${step.delayAfterMs} ms` : ""}
               {broken && !off ? " · needs fixing" : ""}
             </span>
+            {status?.detail && <TouchHint>{status.detail}</TouchHint>}
           </span>
         </button>
         <IconButton label={testOn ? `Test step ${index + 1} on ${testOn}` : "No phone to test on"} disabled={running || !testOn || off} onClick={onTest} tone="accent" data-shell-test={index + 1}>

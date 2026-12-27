@@ -1,8 +1,6 @@
 "use client";
 
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
-import { useTaskbarPins } from "@/hooks/use-taskbar-pins";
-import { useTaskbarHidden } from "@/hooks/use-taskbar-hidden";
 import { useToolsLayout } from "@/hooks/use-tools-layout";
 import {
   MODE_CHOICES,
@@ -16,16 +14,8 @@ import { DARK_THEMES, LIGHT_THEMES, themeFor, type ThemeMeta, type ThemeMode } f
 import { DEFAULT_MONO_FONT, MONO_FONTS, MONO_FONT_KEY, MONO_FONT_SAMPLE, parseMonoFont } from "@/lib/ui/mono-fonts";
 import { formatGridLayout, parseGridLayout } from "@/lib/ui/grid-layout";
 import { parseMobileStatsMode } from "@/lib/ui/mobile-stats-mode";
-import {
-  HIDEABLE_NAV_IDS,
-  HIDEABLE_NAV_LABELS,
-  moveTaskbarPin,
-  TASKBAR_TOOL_IDS,
-  TASKBAR_TOOL_LABELS,
-  type TaskbarToolId,
-} from "@/lib/ui/taskbar-pins";
-import { useSyncExternalStore } from "react";
-import { Switch, SwitchRow } from "@/components/ui/switch";
+import { SwitchRow } from "@/components/ui/switch";
+import { TaskbarEditor, TaskbarReset } from "@/components/adboard/taskbar-editor";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { PanelFrame } from "@/components/adboard/desk/bits";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
@@ -271,95 +261,6 @@ export function GridBody() {
   );
 }
 
-/** The taskbar's Reset button (beside the section title). */
-export function TaskbarReset() {
-  const { pins, resetPins } = useTaskbarPins();
-  return (
-    <button type="button" className="pc-toggle pc-toggle-sm" disabled={pins.length === 0} onClick={resetPins}>
-      Reset
-    </button>
-  );
-}
-
-/** Pinned tools, which bar buttons show, and their order. */
-export function TaskbarBody() {
-  const { pins, setPins, togglePin, atLimit } = useTaskbarPins();
-  const { hidden: hiddenNav, toggleHidden } = useTaskbarHidden();
-  const support = useBrowserSupport();
-  const unavailable = (id: TaskbarToolId) =>
-    (id === "fullscreen" && !support.fullscreen) || (id === "pip" && !support.pip);
-  return (
-    <>
-      <p className="text-xs text-[var(--pc-muted)]">Tools pinned beside Back / Home / Recent on phones.</p>
-      <div className="grid gap-x-3 sm:grid-cols-2">
-        {TASKBAR_TOOL_IDS.map((id) => {
-          const pinned = pins.includes(id);
-          return (
-            <label key={id} className="pc-choice-row justify-between" aria-disabled={(!pinned && atLimit) || undefined}>
-              <span>
-                {TASKBAR_TOOL_LABELS[id]}
-                {unavailable(id) && <span className="block text-xs text-[var(--pc-muted)]">Not available in this browser</span>}
-              </span>
-              <Switch
-                checked={pinned}
-                disabled={!pinned && atLimit}
-                onChange={() => togglePin(id)}
-                data-settings-pin={id}
-              />
-            </label>
-          );
-        })}
-      </div>
-      <p className="text-xs text-[var(--pc-muted)]">
-        Back, Home, Recent, Volume, Power and Minimize always stay. They are the phone&apos;s own controls and the Tools panel&apos;s fold button, so they can&apos;t be moved or removed.
-      </p>
-      <div className="flex flex-col gap-1" data-settings-hide-nav>
-        <h4 className="t-label text-[var(--pc-ink)]">Show on the bar</h4>
-        {HIDEABLE_NAV_IDS.map((id) => (
-          <label key={id} className="pc-choice-row justify-between">
-            <span>{HIDEABLE_NAV_LABELS[id]}</span>
-            <Switch
-              checked={!hiddenNav.includes(id)}
-              onChange={() => toggleHidden(id)}
-              data-settings-nav={id}
-            />
-          </label>
-        ))}
-      </div>
-      {pins.length > 1 && (
-        <div className="flex flex-col gap-1" data-settings-pin-order>
-          <h4 className="t-label text-[var(--pc-ink)]">Order (left to right)</h4>
-          {pins.map((id, index) => (
-            <div key={id} className="flex items-center justify-between gap-2 text-sm text-[var(--pc-ink)]" data-pin-order-row={id}>
-              <span>{index + 1}. {TASKBAR_TOOL_LABELS[id]}</span>
-              <span className="flex gap-1">
-                <button
-                  type="button"
-                  className="pc-toggle pc-toggle-sm"
-                  disabled={index === 0}
-                  aria-label={`Move ${TASKBAR_TOOL_LABELS[id]} earlier`}
-                  onClick={() => setPins(moveTaskbarPin(pins, id, -1))}
-                >
-                  Up
-                </button>
-                <button
-                  type="button"
-                  className="pc-toggle pc-toggle-sm"
-                  disabled={index === pins.length - 1}
-                  aria-label={`Move ${TASKBAR_TOOL_LABELS[id]} later`}
-                  onClick={() => setPins(moveTaskbarPin(pins, id, 1))}
-                >
-                  Down
-                </button>
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
 /** Password and sign-out. */
 export function AccountBody() {
   const session = useAgentSessionInfo();
@@ -419,7 +320,7 @@ export function SettingsPanel() {
             <h3 className={CARD_TITLE}>Phone taskbar</h3>
             <TaskbarReset />
           </div>
-          <TaskbarBody />
+          <TaskbarEditor />
         </section>
 
         <section className={CARD} data-settings-appearance>
@@ -479,15 +380,4 @@ export function SettingsPanel() {
       </div>
     </PanelFrame>
   );
-}
-
-/** What this browser can do. Read without a setState effect; safe during static prerender. */
-const noSubscribe = () => () => {};
-const readFullscreen = () => document.fullscreenEnabled === true;
-const readPip = () => "pictureInPictureEnabled" in document && document.pictureInPictureEnabled === true;
-
-function useBrowserSupport() {
-  const fullscreen = useSyncExternalStore(noSubscribe, readFullscreen, () => true);
-  const pip = useSyncExternalStore(noSubscribe, readPip, () => true);
-  return { fullscreen, pip };
 }

@@ -20,6 +20,7 @@ import {
   useMacroWorkspace,
 } from "@/lib/macro/store";
 import { forgetRun, isPaused, isRunning, runFor, runningTabIds, startRun, stopAllRuns, stopRun, useRunVersion } from "@/lib/macro/runs";
+import { TouchHint } from "@/components/ui/touch-hint";
 import { cn } from "@/lib/utils";
 import { useStoredString } from "@/hooks/use-stored-flag";
 import { useDesk } from "@/components/adboard/desk/desk-context";
@@ -471,6 +472,7 @@ function Editor({
   const targets = devices.filter((d) => tab.targetIds.includes(d.id));
   const onlineTargets = targets.filter((d) => d.status === "online");
   const enabled = enabledCount(tab);
+  const cannotRun = enabled === 0 ? "Add or enable a step to run." : onlineTargets.length === 0 ? "Tick at least one online phone (Run section)." : undefined;
   const snapshot = runFor(tab.id);
   const names = groupNames(tabs);
 
@@ -525,6 +527,7 @@ function Editor({
             {tab.flow ? "" : ` · cycle ≈ ${formatMs(cycleMs(tab))}`}
             {running && snapshot ? ` · ${snapshot.status}` : ""}
           </p>
+          {!running && cannotRun && <TouchHint className="px-1">{cannotRun}</TouchHint>}
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -544,7 +547,7 @@ function Editor({
               type="button"
               disabled={onlineTargets.length === 0 || enabled === 0}
               onClick={() => void startRun(tab, targets)}
-              title={enabled === 0 ? "Add or enable a step to run." : onlineTargets.length === 0 ? "Tick at least one online phone (Run section)." : undefined}
+              title={cannotRun}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--pc-accent-fill)] px-3 text-sm font-semibold text-white disabled:opacity-50"
               data-macro-quick-start
             >
@@ -555,7 +558,7 @@ function Editor({
           <details className="relative" data-macro-more>
             <summary
               aria-label="More actions"
-              className="inline-flex size-9 cursor-pointer list-none items-center justify-center rounded-lg border border-[var(--pc-line)] text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
+              className="inline-flex size-9 cursor-pointer list-none items-center justify-center rounded-lg border pointer-coarse:size-11 border-[var(--pc-line)] text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
             >
               <MoreHorizontal className="size-4" aria-hidden />
             </summary>

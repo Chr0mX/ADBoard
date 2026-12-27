@@ -19,7 +19,7 @@ import {
   TextField,
   picked,
   rowsFromCommand,
-  useChecked,
+  useTargets,
   type ResultRow,
 } from "@/components/adboard/desk/bits";
 
@@ -44,7 +44,7 @@ export function AppsPanelMobile() {
   const library = useLibrary();
   const initial: Tab = ["install", "packages", "controls"].includes(desk.focusTool ?? "") ? (desk.focusTool as Tab) : "launcher";
   const [tab, setTab] = useState<Tab>(initial);
-  const [checked, setChecked] = useChecked(desk.devices, desk.targets);
+  const [checked, setChecked] = useTargets();
   const [rows, setRows] = useState<ResultRow[]>([]);
   const [adding, setAdding] = useState<{ group?: string } | null>(null);
   const [editing, setEditing] = useState<AppShortcut | null>(null);

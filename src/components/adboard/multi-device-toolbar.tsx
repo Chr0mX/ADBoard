@@ -2,16 +2,20 @@
 
 import { useState } from "react";
 import { CheckCheck, RotateCw, Users, X } from "lucide-react";
+import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
 import { devicesClient } from "@/lib/api/client";
 import { useLibrary } from "@/lib/desk/store";
 import type { ControlMode, Device } from "@/lib/devices/types";
+import { failureText } from "@/lib/ui/op-results";
+import { RECOVERY } from "@/lib/ui/phone-recovery";
 
 /**
  * Multi-device toolbar under the control modes:
  * - Select all / Clear tick every online phone (Multi) or none.
  * - Groups apply a saved device group (Automate → Groups) as the Multi set.
- * - Reconnect restarts the video session on the targets; offline ticked
- *   phones get `adb reconnect` instead. Offline phones are never sent input.
+ * - Reconnect video restarts the video session on the targets; offline ticked
+ *   phones get Restart ADB instead. It asks first and says which phones get
+ *   which. Offline phones are never sent input.
  */
 export function MultiDeviceToolbar({
   devices,
@@ -37,6 +41,7 @@ export function MultiDeviceToolbar({
   const library = useLibrary();
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const online = devices.filter((d) => d.status === "online");
   const allTicked = online.length > 0 && online.every((d) => selectedIds.has(d.id)) && controlMode === "multi";
   // Ticked phones that dropped off: try to bring their ADB link back.
@@ -52,17 +57,13 @@ export function MultiDeviceToolbar({
       if (results.length === 0) {
         setNote("No phone to reconnect");
       } else {
-        const failed = results.filter((r) => !r.ok);
-        setNote(
-          failed.length === 0
-            ? `Reconnected ${results.length} phone${results.length === 1 ? "" : "s"}`
-            : failed.map((r) => `${r.deviceName}: ${r.error || "failed"}`).join(" · "),
-        );
+        setNote(failureText(results) || `Reconnected ${results.length} phone${results.length === 1 ? "" : "s"}`);
       }
     } catch (error) {
       setNote(error instanceof Error ? error.message : "Reconnect failed");
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   }
 
@@ -96,14 +97,22 @@ export function MultiDeviceToolbar({
           type="button"
           className={compact ? "pc-toggle pc-toggle-sm" : "pc-toggle pc-toggle-md col-span-2"}
           disabled={busy || reconnectCount === 0}
-          onClick={() => void reconnect()}
+          onClick={() => setAsking(true)}
           data-reconnect-targets
-          title="Restart the live screen on the target phones; offline ticked phones get adb reconnect"
         >
           <RotateCw className={busy ? "size-4 animate-spin" : "size-4"} />
-          Reconnect {reconnectCount > 0 ? (compact ? reconnectCount : `${reconnectCount} phone${reconnectCount === 1 ? "" : "s"}`) : ""}
+          {RECOVERY.reconnect.label} {reconnectCount > 0 ? (compact ? reconnectCount : `on ${reconnectCount} phone${reconnectCount === 1 ? "" : "s"}`) : ""}
         </button>
       </div>
+      {asking && (
+        <RecoveryDialog
+          reconnect={targets}
+          restartAdb={offlineTicked}
+          busy={busy}
+          onCancel={() => setAsking(false)}
+          onConfirm={() => void reconnect()}
+        />
+      )}
       {library.groups.length > 0 && (
         <div className="flex flex-col gap-1" data-device-groups>
  <p className="flex items-center gap-1.5 text-meta text-[var(--pc-muted)]">

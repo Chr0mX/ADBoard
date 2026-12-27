@@ -20,6 +20,7 @@ import {
 import type { MacroTab } from "@/lib/macro/core";
 import { cn, sentenceCase } from "@/lib/utils";
 import { Switch } from "@/components/ui/switch";
+import { TouchHint } from "@/components/ui/touch-hint";
 import { Card, GhostButton, IconButton } from "@/components/adboard/macros/fields";
 
 const STATE_TONE: Record<string, string> = {
@@ -60,7 +61,10 @@ export function QueueCard({ tabs, activeTab }: { tabs: MacroTab[]; activeTab: Ma
             return (
               <li key={item.id} className="flex items-center gap-2 rounded-xl border border-[var(--pc-line)] px-2 py-1" data-macro-queue-item={name(item.tabId)} data-state={state?.state ?? ""}>
                 <span className="w-5 text-meta text-[var(--pc-muted)]">{index + 1}</span>
-                <span className="min-w-0 flex-1 truncate text-sm text-[var(--pc-ink)]">{name(item.tabId)}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-sm text-[var(--pc-ink)]">{name(item.tabId)}</span>
+                  {state?.detail && <TouchHint>{state.detail}</TouchHint>}
+                </span>
                 {state && (
  <span className={cn("text-meta text-[var(--pc-muted)]", STATE_TONE[state.state])} title={state.detail}>
                     {sentenceCase(state.state)}

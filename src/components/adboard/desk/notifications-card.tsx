@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Send } from "lucide-react";
 import { SwitchRow } from "@/components/ui/switch";
+import { ConfirmDialog } from "@/components/adboard/desk/bits";
 import {
   CATEGORY_LABEL,
   NO_AGENT,
@@ -55,6 +56,7 @@ export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [removing, setRemoving] = useState(false);
   const agent = hasAgent();
 
   useEffect(() => {
@@ -153,18 +155,27 @@ export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
                 className="pc-toggle pc-toggle-md gap-1.5"
                 disabled={busy || (!url.trim() && !settings.webhookSet)}
                 onClick={() => void test()}
-                title={url.trim() ? "Send a test to the URL typed here (not saved yet)" : "Send a test to the saved webhook"}
                 data-webhook-test
               >
-                <Send className="size-3.5" aria-hidden /> {busy ? "Working…" : "Send test"}
+                <Send className="size-3.5" aria-hidden /> {busy ? "Working…" : url.trim() ? "Test this URL" : "Send test"}
               </button>
               {settings.webhookSet && (
-                <button type="button" className="pc-toggle pc-toggle-md" disabled={busy} onClick={() => void save({ webhookUrl: "" }, "Webhook removed.")} data-webhook-remove>
-                  Remove
+                <button type="button" className="pc-toggle pc-toggle-md" disabled={busy} onClick={() => setRemoving(true)} data-webhook-remove>
+                  Remove webhook
                 </button>
               )}
             </div>
           </div>
+          {removing && (
+            <ConfirmDialog
+              title="Remove the Discord webhook?"
+              body={`ADBoard stops posting to ${settings.webhookHint ? `the webhook ${settings.webhookHint}` : "Discord"} and forgets its address. To start again you paste the full URL again. Events are still recorded.`}
+              confirmLabel="Remove webhook"
+              busy={busy}
+              onCancel={() => setRemoving(false)}
+              onConfirm={() => void save({ webhookUrl: "" }, "Webhook removed.").then(() => setRemoving(false))}
+            />
+          )}
           {note && (
             <p className={cn("text-xs", note.ok ? "text-[var(--pc-signal)]" : "text-[var(--pc-warn)]")} role="status" data-webhook-note>
               {note.text}
@@ -234,13 +245,15 @@ export function NotificationsCard({ bare = false }: { bare?: boolean } = {}) {
             </select>
           </label>
           <label className={rowClass}>
-            <span className="text-sm text-[var(--pc-ink)]">Cooldown</span>
+            <span className="flex min-w-0 flex-col">
+              <span className="text-sm text-[var(--pc-ink)]">Cooldown</span>
+              <span className="text-meta text-[var(--pc-muted)]">The same kind of event for the same phone is sent at most once per cooldown</span>
+            </span>
             <select
               value={String(settings.cooldownSecs)}
               disabled={busy}
               onChange={(e) => void save({ cooldownSecs: Number(e.target.value) })}
               className={dropdownClass}
-              title="The same kind of event for the same phone is sent at most once per cooldown"
               data-notify-cooldown
             >
               {[0, 30, 120, 300, 900, 3600].map((s) => (

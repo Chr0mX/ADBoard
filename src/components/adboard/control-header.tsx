@@ -70,7 +70,7 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
             type="button"
             data-section-tab={item.id}
             aria-current={section === item.id ? "page" : undefined}
-            className={`relative inline-flex h-11 shrink-0 items-center justify-center rounded-md px-2.5 text-sm leading-5 pointer-fine:h-9 ${
+            className={`relative inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md px-2.5 text-sm leading-5 pointer-fine:h-9 pointer-fine:min-w-0 ${
               section === item.id
                 ? "font-semibold text-[var(--pc-ink)] after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-[var(--pc-accent)] after:content-['']"
                 : "text-[var(--pc-muted)] hover:bg-[var(--pc-accent-soft)] hover:text-[var(--pc-ink)]"
@@ -89,6 +89,7 @@ export function ControlHeader({ onlineCount, totalCount, section, onSection }: C
                   className={`size-1.5 rounded-full ${alerts.worst === "warning" ? "bg-[var(--pc-caution)]" : "bg-[var(--pc-warn)]"}`}
                 />
                 {badge}
+                <span className="sr-only"> new {badge === 1 ? "problem" : "problems"}</span>
               </span>
             )}
           </button>

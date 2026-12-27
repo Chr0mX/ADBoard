@@ -597,7 +597,7 @@ function MacroStatsCard({
                 data-macro-stats={m.name}
               >
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  <button type="button" className="min-w-0 truncate font-medium text-[var(--pc-ink)] hover:text-[var(--pc-accent)]" onClick={() => onMacro(m.name)} title="Show this macro's events">
+                  <button type="button" className="min-w-0 truncate font-medium text-[var(--pc-ink)] hover:text-[var(--pc-accent)]" onClick={() => onMacro(m.name)} aria-label={`Show events of ${m.name}`} title="Show this macro's events">
                     {m.name}
                   </button>
                   <span className="text-meta text-[var(--pc-muted)]">
@@ -682,11 +682,11 @@ function RetentionCard({ flat, onCleared }: { flat: boolean; onCleared: () => vo
   return (
     <Section flat={flat} title="Keep history" data-events-retention>
       <p className="text-xs text-[var(--pc-muted)]">
-        Saved in <span className="font-mono">logs/events.jsonl</span> in the data folder. The oldest events are removed when either limit is reached.
+        Saved in <span className="font-mono">logs/events.jsonl</span> in the data folder. The oldest events are removed when either limit is reached; 0 days means no age limit.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <NumField label="Up to" suffix="events" value={value.maxEvents} min={100} max={200_000} onChange={(maxEvents) => setDraft({ ...value, maxEvents })} className="w-40" data-events-max />
-        <NumField label="For" suffix="days" value={value.maxDays} min={0} max={3650} onChange={(maxDays) => setDraft({ ...value, maxDays })} className="w-32" title="0 = no age limit" data-events-days />
+        <NumField label="For" suffix="days" value={value.maxDays} min={0} max={3650} onChange={(maxDays) => setDraft({ ...value, maxDays })} className="w-32" data-events-days />
         <button type="button" className="pc-toggle pc-toggle-md" disabled={!changed || busy} onClick={() => void save()} data-events-retention-save>
           Save
         </button>

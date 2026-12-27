@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { phoneSheetProps } from "@/components/ui/body-portal";
 import { createPortal } from "react-dom";
@@ -150,6 +151,7 @@ export function ModalFrame({
   const titleId = useId();
   const frame = useRef<HTMLElement>(null);
   useFocusTrap(frame);
+  useBackCloses(onClose);
   useEffect(() => {
     frame.current?.focus();
     const onKey = (event: KeyboardEvent) => {

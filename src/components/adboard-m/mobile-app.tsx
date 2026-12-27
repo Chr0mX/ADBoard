@@ -41,6 +41,7 @@ import { useADBoard } from "@/hooks/use-adboard";
 import { useClipboardSync } from "@/hooks/use-clipboard-sync";
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
 import { useVisualViewportLock } from "@/hooks/use-visual-viewport-lock";
+import { sheetIsLeaving, useSheetHistoryStart } from "@/hooks/use-back-closes";
 import { useEventAlerts } from "@/lib/events/client";
 import { useMacroAutomation } from "@/lib/macro/automation-store";
 import { useConnectionAlerts } from "@/components/adboard/connection-alert";
@@ -100,6 +101,9 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   useMacroAutomation(devices);
   useConnectionAlerts(devices);
   useVisualViewportLock(true);
+  useSheetHistoryStart();
+  /** Open an address. From inside a sheet it takes the sheet's place, so Back does not pass the sheet again. */
+  const go = (path: string) => (sheetIsLeaving() ? router.replace(path) : router.push(path));
   const [textSize, setTextSize] = useTextSize();
 
   const session = useAgentSessionInfo();
@@ -150,6 +154,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   const [storedStatsMode, setStoredStatsMode] = useStoredString("adboard-mobile-stats-mode");
   const statsMode = parseMobileStatsMode(storedStatsMode);
   const [focusTool, setFocusTool] = useState<string | null>(null);
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
   const [lastSeen, setLastSeen] = useState<Record<string, number>>({});
   const seenRef = useRef<Record<string, number>>({});
   const statusRef = useRef<Map<string, string>>(new Map());
@@ -177,12 +182,13 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   const open = (next: DeskSection, tool?: string, deviceId?: string) => {
     if (deviceId) selectDevice({ deviceId, ctrlKey: false, shiftKey: false, metaKey: false });
     setFocusTool(tool ?? null);
-    router.push(pathForSection(next));
+    setOpenedFor(deviceId ?? null);
+    go(pathForSection(next));
   };
 
   const onTab = (tab: MobileTab) => {
     feedback.tap();
-    router.push(tab === "devices" ? "/m/devices/" : tab === "more" ? "/m/more/" : pathForSection(tab));
+    go(tab === "devices" ? "/m/devices/" : tab === "more" ? "/m/more/" : pathForSection(tab));
   };
   const closeDevices = () => router.replace(pathForSection("control"));
 
@@ -199,7 +205,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
 
   return (
     <DeskProvider
-      value={{ section, focusTool, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
+      value={{ section, focusTool, openedFor, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
       <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v69">
         <div className="pc-atmosphere" aria-hidden />
@@ -211,7 +217,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
                 type="button"
                 data-m-back
                 aria-label="Back to More"
-                onClick={() => router.push("/m/more/")}
+                onClick={() => go("/m/more/")}
                 className="-ml-2 inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-[var(--pc-ink)]"
               >
                 <ChevronLeft className="size-5" aria-hidden />
@@ -323,7 +329,8 @@ export function MobileApp({ children }: { children?: ReactNode }) {
                   setGridView(false);
                 }}
                 showDevicesButton
-                onOpenDevices={() => router.push("/m/devices/")}
+                onOpenDevices={() => go("/m/devices/")}
+                onEditTaskbar={() => setTaskbarOpen(true)}
                 onKeyboardChange={setKeyboardOn}
                 onMouseChange={setMouseOn}
                 cursorMode={cursorMode}
@@ -362,14 +369,15 @@ export function MobileApp({ children }: { children?: ReactNode }) {
           <MobileNav active={tabOf(route)} badge={route.view === "section" && route.section === "events" ? 0 : badge} onPick={onTab} />
         )}
 
-        {control && macroDockOpen && (
+        {/* Not under the Phones sheet: one sheet at a time, so Back always closes the one you see. */}
+        {route.view === "control" && macroDockOpen && (
           <BottomSheet title="Macros" full onClose={() => setStoredMacroDock("closed")} dataSheet="macros">
             <MacroDock key={activeDevice?.id ?? "none"} devices={devices} controlTargets={broadcastTargets} activeDevice={activeDevice} />
           </BottomSheet>
         )}
 
         {devicesOpen && (
-          <BottomSheet title="Phones" onClose={closeDevices} dataSheet="devices">
+          <BottomSheet title="Phones" onClose={closeDevices} hasAddress dataSheet="devices">
             <PhoneStrip devices={devices} activeId={activeId} favs={phones.favs} notes={phones.notes} onPick={(id) => { pickPhone(id); closeDevices(); }} onlyFavs className="-mx-3" />
             <DeviceGrid
               devices={devices}

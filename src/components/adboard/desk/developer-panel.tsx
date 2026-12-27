@@ -13,7 +13,7 @@ import {
   TextField,
   picked,
   rowsFromCommand,
-  useChecked,
+  useTargets,
   type ResultRow,
 } from "@/components/adboard/desk/bits";
 
@@ -34,7 +34,7 @@ export function DeveloperPanel() {
   const [tab, setTab] = useState(
     desk.focusTool === "logs" || desk.focusTool === "info" || desk.focusTool === "logcat" ? desk.focusTool : "shell",
   );
-  const [checked, setChecked] = useChecked(desk.devices, desk.targets);
+  const [checked, setChecked] = useTargets();
   const [command, setCommand] = useState("pm list packages");
   const [history, setHistory] = useState<string[]>([]);
   const [rows, setRows] = useState<ResultRow[]>([]);

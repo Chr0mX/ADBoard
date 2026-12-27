@@ -19,6 +19,7 @@ import {
   setVirtualDisplayLimit,
   type VirtualDisplayOverview,
 } from "@/lib/devices/virtual-display-client";
+import { CloseDisplaysDialog } from "@/components/adboard/close-displays-dialog";
 import { cn } from "@/lib/utils";
 
 const FIELD =
@@ -38,6 +39,8 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
   const [rawDefaults, setRawDefaults] = useStoredString(DEFAULTS_KEY);
   const saved = parseDefaults(rawDefaults);
   const [edit, setEdit] = useState<VirtualDisplaySpec | null>(null);
+  // Displays waiting for a yes before they close.
+  const [closing, setClosing] = useState<VirtualDisplayOverview["displays"] | null>(null);
   const spec = edit ?? saved;
   const problem = specError(spec);
 
@@ -81,6 +84,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
   };
 
   const displays = overview?.displays ?? [];
+  const nameOf = (display: VirtualDisplayOverview["displays"][number]) => `${display.phoneName} (virtual ${display.index})`;
   const limitValue = overview ? (overview.saved === null ? "default" : String(overview.saved)) : "default";
 
   return (
@@ -173,7 +177,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
                 type="button"
                 className="pc-toggle pc-toggle-sm"
                 disabled={busy}
-                onClick={() => void act(() => Promise.all(displays.map((d) => closeVirtualDisplay(d.key))))}
+                onClick={() => setClosing(displays)}
                 data-virtual-close-all
               >
                 Close all
@@ -185,19 +189,34 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
             <div key={d.key} className="flex items-center justify-between gap-2 py-1" data-virtual-row={d.key}>
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-sm text-[var(--pc-ink)]">
-                  {d.phoneName} · display {d.index}
+                  {nameOf(d)}
                 </span>
                 <span className="truncate text-meta text-[var(--pc-muted)]">
                   {sizeText(d.width, d.height, d.dpi)}{d.startApp ? `, ${d.startApp}` : ""}
                   {d.displayId !== null ? `, id ${d.displayId}` : ""}
                 </span>
               </span>
-              <button type="button" className="pc-toggle pc-toggle-sm" disabled={busy} onClick={() => void act(() => closeVirtualDisplay(d.key))}>
+              <button
+                type="button"
+                className="pc-toggle pc-toggle-sm"
+                disabled={busy}
+                aria-label={`Close virtual display ${nameOf(d)}`}
+                onClick={() => setClosing([d])}
+                data-virtual-row-close
+              >
                 Close
               </button>
             </div>
           ))}
         </div>
+      )}
+      {closing && (
+        <CloseDisplaysDialog
+          names={closing.map(nameOf)}
+          busy={busy}
+          onCancel={() => setClosing(null)}
+          onConfirm={() => void act(() => Promise.all(closing.map((d) => closeVirtualDisplay(d.key)))).then(() => setClosing(null))}
+        />
       )}
       {error && overview && <p className="text-xs text-[var(--pc-warn)]">{error}</p>}
     </section>

@@ -57,7 +57,7 @@ export function ControlModes({
               aria-checked={active}
               onClick={() => onChange(m.id)}
               data-control-mode={m.id}
-              className={cn("pc-segment", compact ? (stretch ? "flex-1 sm:flex-none" : "flex-none") : "min-h-11 flex-col gap-0 py-1")}
+              className={cn("pc-segment", compact ? cn("pc-hit-area", stretch ? "flex-1 sm:flex-none" : "flex-none") : "min-h-11 flex-col gap-0 py-1")}
             >
               <span className={compact ? undefined : "block text-sm"}>{m.label}</span>
               <span className="text-meta">{counts[m.id]}</span>

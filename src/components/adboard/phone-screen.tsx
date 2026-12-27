@@ -52,6 +52,7 @@ import { useFullscreen } from "@/hooks/use-fullscreen";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
 import { usePictureInPicture } from "@/hooks/use-picture-in-picture";
 import { controlGroupLabel } from "@/lib/ui/control-group";
+import { RECOVERY } from "@/lib/ui/phone-recovery";
 import { useDocumentPip, type PipPointer } from "@/hooks/use-document-pip";
 import { useDeviceVideo } from "@/hooks/use-device-video";
 import { useMacroTouches } from "@/lib/macro/runs";
@@ -119,6 +120,8 @@ interface PhoneScreenProps {
   onMacroDockChange?: (open: boolean) => void;
   /** Desktop: put nav + tool rows in a side column (a folded panel freed it). */
   controlsDock?: "bottom" | "left" | "right";
+  /** Long press on the phone taskbar. Without it the Settings page opens. */
+  onEditTaskbar?: () => void;
   onNav: (action: NavAction["type"]) => void;
   onInstall: (file: File) => Promise<string>;
   lastTap: TapBroadcast | null;
@@ -150,6 +153,7 @@ export function PhoneScreen({
   onCursorModeChange,
   onPointer,
   controlsDock = "bottom",
+  onEditTaskbar,
   controlMode,
   onControlModeChange,
   selectedIds,
@@ -1328,7 +1332,7 @@ export function PhoneScreen({
                     className="h-11 min-h-11 border-white/30 bg-white/10 text-white hover:bg-white/20"
                     onClick={() => void reconnectDevice()}
                   >
-                    Reconnect
+                    {RECOVERY.reconnect.label}
                   </Button>
                 )}
               </div>
@@ -1341,7 +1345,7 @@ export function PhoneScreen({
                   <p className="mt-0.5 text-meta text-white/70">
                     {status?.note ||
                       session?.note ||
-                      "Video dropped. Tap Refresh, or Reconnect from the device menu."}
+                      "Video dropped. Tap Refresh, or Reconnect video from the phone's ⋯ menu."}
                   </p>
                 </div>
               )}
@@ -1396,7 +1400,7 @@ export function PhoneScreen({
               compact
               pinnedTools={isIos ? taskbarPins.filter((tool) => tool !== "apk") : taskbarPins}
               hiddenNav={taskbarHiddenNav}
-              onEditTaskbar={() => desk?.open("settings")}
+              onEditTaskbar={onEditTaskbar ?? (() => desk?.open("settings"))}
               toolHandlers={{
                 keyboardOn,
                 mouseOn,

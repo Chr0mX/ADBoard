@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { useBackCloses } from "@/hooks/use-back-closes";
+import { isTopDialog, useFocusTrap } from "@/hooks/use-focus-trap";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import { devicesClient } from "@/lib/api/client";
 import { loadAppIcon, loadAppMeta, typedIcon, badgeColor, type AppMeta } from "@/lib/api/app-icon";
@@ -18,6 +19,7 @@ import {
   parsePackages,
 } from "@/lib/desk/apps";
 import { PrimaryButton, TextField } from "@/components/adboard/desk/bits";
+import { Checkbox } from "@/components/ui/checkbox";
 
 const NEW_CATEGORY = "__new__";
 
@@ -41,6 +43,16 @@ export function AppEditor({
   const library = useLibrary();
   const formRef = useRef<HTMLFormElement>(null);
   useFocusTrap(formRef);
+  useBackCloses(onClose);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !isTopDialog(formRef.current)) return;
+      event.stopPropagation();
+      onClose();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
   const categories = useMemo(() => categoriesOf(library.apps), [library.apps]);
   const online = devices.filter((d) => d.status === "online");
 
@@ -243,9 +255,8 @@ export function AppEditor({
             >
               {scanning ? "Scanning…" : found ? "Scan again" : "Scan installed apps"}
             </button>
-            <label className="flex items-center gap-2 text-xs text-[var(--pc-muted)]">
-              <input
-                type="checkbox"
+            <label className="flex min-h-6 items-center gap-2 text-xs text-[var(--pc-muted)] pointer-coarse:min-h-11">
+              <Checkbox
                 checked={includeSystem}
                 disabled={scanning}
                 onChange={(event) => {
@@ -393,7 +404,7 @@ function ScanRow({
   return (
     <li ref={ref} data-app-row={pkg}>
       <label className={`flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 ${existing ? "opacity-60" : "cursor-pointer hover:bg-[var(--pc-accent-soft)]"}`}>
-        <input type="checkbox" checked={checked} disabled={!!existing} onChange={onToggle} aria-label={`Select ${title}`} />
+        <Checkbox checked={checked} disabled={!!existing} onChange={onToggle} aria-label={`Select ${title}`} />
         {iconUrl ? (
           // eslint-disable-next-line @next/next/no-img-element -- a blob URL from the agent
           <img src={iconUrl} alt="" aria-hidden className="size-7 shrink-0 rounded-md object-contain" data-app-row-icon />

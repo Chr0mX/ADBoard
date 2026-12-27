@@ -9,6 +9,8 @@ import { IosPhonesCard } from "@/components/adboard/desk/ios-phones-card";
 import type { Device } from "@/lib/devices/types";
 import { DeviceInformation } from "@/components/adboard/desk/device-information";
 import { useDesk } from "@/components/adboard/desk/desk-context";
+import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
+import { RECOVERY, type RecoveryOp } from "@/lib/ui/phone-recovery";
 import {
   ConfirmDialog,
   PanelFrame,
@@ -17,7 +19,7 @@ import {
   formatSeen,
   picked,
   rowsFromCommand,
-  useChecked,
+  useTargets,
   type ResultRow,
 } from "@/components/adboard/desk/bits";
 
@@ -40,9 +42,9 @@ export function ManagePanel() {
   const [tab, setTab] = useState(desk.focusTool && TABS.some((item) => item.id === desk.focusTool) ? desk.focusTool : "info");
   // The phone being looked at: its own choice, never read from the batch ticks.
   const [inspectId, setInspectId] = useState<string | null>(desk.activeDevice?.id ?? null);
-  const [checked, setChecked] = useChecked(desk.devices, desk.targets.length ? desk.targets : desk.devices.filter((d) => d.id === desk.activeDevice?.id));
+  const [checked, setChecked] = useTargets();
   const [rows, setRows] = useState<ResultRow[]>([]);
-  const [confirm, setConfirm] = useState<"reboot" | "shutdown" | null>(null);
+  const [confirm, setConfirm] = useState<RecoveryOp | "reboot" | "shutdown" | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -59,12 +61,12 @@ export function ManagePanel() {
 
   const targets = picked(desk.devices, checked);
 
+  function ask(op: NonNullable<typeof confirm>) {
+    if (targets.length > 0) setConfirm(op);
+    else setRows([{ deviceId: "none", deviceName: "No phone", state: "skipped", detail: "Tick at least one phone first." }]);
+  }
+
   async function run(op: string, arg?: string, arg2?: string) {
-    if (targets.length === 0) {
-      setRows([{ deviceId: "none", deviceName: "No phone", state: "skipped", detail: "Tick at least one phone first." }]);
-      setConfirm(null);
-      return;
-    }
     setBusy(true);
     try {
       const response = await devicesClient.runCommand(targets, op, arg, arg2);
@@ -109,10 +111,10 @@ export function ManagePanel() {
         <div className="flex flex-col gap-3">
           {tab === "actions" && (
             <div className="flex flex-wrap gap-2">
-              <Action label="Reconnect" disabled={busy} onClick={() => void run("reconnect")} />
-              <Action label="Restart ADB" disabled={busy} onClick={() => void run("restartAdb")} />
-              <Action label="Reboot" disabled={busy} onClick={() => setConfirm("reboot")} />
-              <Action label="Shutdown" disabled={busy} onClick={() => setConfirm("shutdown")} />
+              <Action label={RECOVERY.reconnect.label} disabled={busy} onClick={() => ask("reconnect")} />
+              <Action label={RECOVERY.restartAdb.label} disabled={busy} onClick={() => ask("restartAdb")} />
+              <Action label="Reboot" disabled={busy} onClick={() => ask("reboot")} />
+              <Action label="Shutdown" disabled={busy} onClick={() => ask("shutdown")} />
             </div>
           )}
           {tab === "info" && (
@@ -131,7 +133,16 @@ export function ManagePanel() {
           <RecoveryList />
         </div>
       </div>
-      {confirm && (
+      {(confirm === "reconnect" || confirm === "restartAdb") && (
+        <RecoveryDialog
+          reconnect={confirm === "reconnect" ? targets : undefined}
+          restartAdb={confirm === "restartAdb" ? targets : undefined}
+          busy={busy}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void run(confirm)}
+        />
+      )}
+      {(confirm === "reboot" || confirm === "shutdown") && (
         <ConfirmDialog
           title={
             confirm === "reboot"
@@ -197,7 +208,7 @@ function RecoveryList() {
     try {
       const response = await devicesClient.runCommand([device], op);
       const failed = response.results.find((r) => !r.ok);
-      setNotes((prev) => ({ ...prev, [device.id]: failed ? failed.error || "Failed" : op === "reconnect" ? "Reconnect sent." : "ADB restart sent." }));
+      setNotes((prev) => ({ ...prev, [device.id]: failed ? failed.error || "Failed" : `${RECOVERY[op].label}: sent.` }));
     } catch (error) {
       setNotes((prev) => ({ ...prev, [device.id]: error instanceof Error ? error.message : "Request failed" }));
     } finally {
@@ -221,8 +232,9 @@ function RecoveryList() {
             Last seen: {formatSeen(desk.lastSeen[device.id])}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Action label="Reconnect" disabled={busyId === device.id} onClick={() => void recover(device, "reconnect")} />
-            <Action label="Restart ADB" disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
+            {/* This phone is offline: there is nothing running on it to interrupt, so these do not ask. */}
+            <Action label={RECOVERY.reconnect.label} disabled={busyId === device.id} onClick={() => void recover(device, "reconnect")} />
+            <Action label={RECOVERY.restartAdb.label} disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
             <Action label="View logs" onClick={() => desk.open("developer", "logs", device.id)} />
           </div>
           {notes[device.id] && <p className="mt-1 text-xs text-[var(--pc-muted)]">{notes[device.id]}</p>}

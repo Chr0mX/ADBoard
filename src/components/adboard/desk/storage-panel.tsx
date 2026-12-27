@@ -47,6 +47,7 @@ export function StoragePanel() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [confirmMove, setConfirmMove] = useState(false);
+  const [confirmUse, setConfirmUse] = useState(false);
   const [confirmSwitch, setConfirmSwitch] = useState<StandardKey | null>(null);
   const viaAgent = agentBaseUrl() !== null;
 
@@ -62,11 +63,13 @@ export function StoragePanel() {
     }
   };
 
-  const saveFolder = () =>
-    run(async () => {
+  const saveFolder = () => {
+    setConfirmUse(false);
+    void run(async () => {
       await postLocation(target.trim(), "use");
       return "Saved. Restart ADBoard to use this folder. Nothing was copied.";
     });
+  };
 
   const location = info?.location;
   const targets = info?.targets;
@@ -214,7 +217,7 @@ export function StoragePanel() {
               className="w-full min-w-0 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] px-3 py-2.5 font-mono text-sm text-[var(--pc-ink)]"
             />
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
-              <button type="button" className="pc-toggle pc-toggle-sm" disabled={!viaAgent || busy || !customPath} onClick={() => void saveFolder()}>
+              <button type="button" className="pc-toggle pc-toggle-sm" disabled={!viaAgent || busy || !customPath} onClick={() => setConfirmUse(true)}>
                 Use this folder
               </button>
               <button type="button" className="pc-toggle pc-toggle-sm" disabled={!viaAgent || busy || !customPath} onClick={() => setConfirmMove(true)}>
@@ -255,6 +258,24 @@ export function StoragePanel() {
           busy={busy}
           onCancel={() => setConfirmSwitch(null)}
           onConfirm={() => switchData(confirmSwitch)}
+        />
+      )}
+      {confirmUse && (
+        <ConfirmDialog
+          title="Use this folder?"
+          body={
+            <div className="flex flex-col gap-2 [overflow-wrap:anywhere]">
+              <p className="font-mono text-xs text-[var(--pc-ink)]">{customPath}</p>
+              <p>
+                ADBoard uses it after a restart. Nothing is copied: if it is empty, ADBoard starts with no macros, scripts, settings or accounts. What you have now
+                stays in {dataDir}. To take it along, use Move data instead.
+              </p>
+            </div>
+          }
+          confirmLabel="Use this folder"
+          busy={busy}
+          onCancel={() => setConfirmUse(false)}
+          onConfirm={saveFolder}
         />
       )}
       {confirmMove && (

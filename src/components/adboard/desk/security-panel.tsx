@@ -309,7 +309,7 @@ export function AuthLogBody() {
                 {entry.forwarded && !entry.proxy_trusted && ` · untrusted header ${entry.forwarded}`}
                 {entry.reason && ` · ${entry.reason}`}
               </span>
-              {entry.user_agent && <span className="truncate text-meta text-[var(--pc-muted)]" title={entry.user_agent}>{entry.user_agent}</span>}
+              {entry.user_agent && <span className="truncate text-meta text-[var(--pc-muted)] [@media(hover:none)]:whitespace-normal [@media(hover:none)]:break-words" title={entry.user_agent}>{entry.user_agent}</span>}
             </li>
           );
         })}

@@ -1,20 +1,22 @@
 "use client";
 
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { isTopDialog, useFocusTrap } from "@/hooks/use-focus-trap";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 /**
  * The one sheet used by the mobile app (devices, macros, more). Slides up
- * from the bottom, closes with Escape, the backdrop or the close button, and
- * returns focus to whatever opened it.
+ * from the bottom, closes with Back, Escape, the backdrop or the close button,
+ * and returns focus to whatever opened it.
  */
 export function BottomSheet({
   title,
   onClose,
   children,
   full = false,
+  hasAddress = false,
   dataSheet,
 }: {
   title: string;
@@ -22,10 +24,13 @@ export function BottomSheet({
   children: ReactNode;
   /** Fill the whole screen instead of rising from the bottom. */
   full?: boolean;
+  /** The sheet is a page of its own (`/m/devices/`): Back already closes it. */
+  hasAddress?: boolean;
   dataSheet?: string;
 }) {
   const panel = useRef<HTMLDivElement>(null);
   useFocusTrap(panel);
+  useBackCloses(onClose, !hasAddress);
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -35,7 +40,8 @@ export function BottomSheet({
     const before = document.activeElement as HTMLElement | null;
     panel.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onCloseRef.current();
+      // Not while a question asked from in here is on top.
+      if (event.key === "Escape" && isTopDialog(panel.current)) onCloseRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => {

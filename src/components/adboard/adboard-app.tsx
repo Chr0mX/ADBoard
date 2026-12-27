@@ -120,6 +120,7 @@ export function ADBoardApp() {
   const setMobileStatsMode = (mode: MobileStatsMode) => setStoredStatsMode(mode);
 
   const [focusTool, setFocusTool] = useState<string | null>(null);
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
   const [lastSeen, setLastSeen] = useState<Record<string, number>>({});
   const seenRef = useRef<Record<string, number>>({});
   const statusRef = useRef<Map<string, string>>(new Map());
@@ -164,6 +165,7 @@ export function ADBoardApp() {
       selectDevice({ deviceId, ctrlKey: false, shiftKey: false, metaKey: false });
     }
     setFocusTool(tool ?? null);
+    setOpenedFor(deviceId ?? null);
     setStoredSection(next);
   };
 
@@ -213,6 +215,7 @@ export function ADBoardApp() {
       value={{
         section,
         focusTool,
+        openedFor,
         devices,
         activeDevice,
         targets: broadcastTargets,

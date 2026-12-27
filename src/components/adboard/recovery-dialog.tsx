@@ -1,0 +1,36 @@
+"use client";
+
+import { ConfirmDialog } from "@/components/adboard/desk/bits";
+import type { Device } from "@/lib/devices/types";
+import { recoveryCopy } from "@/lib/ui/phone-recovery";
+
+/** Asks before Reconnect video and Restart ADB, with the phones and what is interrupted on them. */
+export function RecoveryDialog({
+  reconnect,
+  restartAdb,
+  busy,
+  onCancel,
+  onConfirm,
+}: {
+  reconnect?: Device[];
+  restartAdb?: Device[];
+  busy?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const copy = recoveryCopy({ reconnect, restartAdb });
+  return (
+    <ConfirmDialog
+      title={copy.title}
+      body={copy.lines.map((line) => (
+        <p key={line} className="mt-2 [overflow-wrap:anywhere] first:mt-0">
+          {line}
+        </p>
+      ))}
+      confirmLabel={copy.confirmLabel}
+      busy={busy}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+    />
+  );
+}

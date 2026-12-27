@@ -20,7 +20,7 @@ import {
   TextField,
   picked,
   rowsFromCommand,
-  useChecked,
+  useTargets,
   type ResultRow,
 } from "@/components/adboard/desk/bits";
 
@@ -30,7 +30,7 @@ export function AppsPanel() {
   const initial =
     desk.focusTool === "install" || desk.focusTool === "packages" || desk.focusTool === "controls" ? desk.focusTool : "launcher";
   const [tab, setTab] = useState(initial);
-  const [checked, setChecked] = useChecked(desk.devices, desk.targets);
+  const [checked, setChecked] = useTargets();
   const [rows, setRows] = useState<ResultRow[]>([]);
   // Adding an app: the section's Add button passes that category on.
   const [adding, setAdding] = useState<{ group?: string } | null>(null);

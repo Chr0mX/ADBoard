@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
+import { CloseDisplaysDialog } from "@/components/adboard/close-displays-dialog";
 import type { Device } from "@/lib/devices/types";
 import { useStoredString } from "@/hooks/use-stored-flag";
 import {
@@ -35,10 +37,14 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
   const [component, setComponent] = useState("");
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef);
+  useBackCloses(onClose);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const [closing, setClosing] = useState(false);
 
   useEffect(() => {
+    // The question on top takes Escape.
+    if (closing) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       // Capture phase: close the dialog instead of sending Escape to the phone.
@@ -47,7 +53,7 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onClose, closing]);
 
   async function act(work: () => Promise<string | void>) {
     setBusy(true);
@@ -130,7 +136,7 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
                 type="button"
                 className="pc-toggle pc-toggle-md"
                 disabled={busy}
-                onClick={() => void act(async () => { await closeVirtualDisplay(device.serial); onClose(); })}
+                onClick={() => setClosing(true)}
                 data-virtual-close
               >
                 Close display
@@ -209,6 +215,19 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
               </button>
             </div>
           </form>
+        )}
+        {closing && (
+          <CloseDisplaysDialog
+            names={[device.name]}
+            busy={busy}
+            onCancel={() => setClosing(false)}
+            onConfirm={() =>
+              void act(async () => {
+                await closeVirtualDisplay(device.serial);
+                onClose();
+              }).then((done) => !done && setClosing(false))
+            }
+          />
         )}
         {note && (
           <p className={note.ok ? "text-xs text-[var(--pc-signal)]" : "text-xs text-[var(--pc-warn)]"} role="status" data-virtual-note>

@@ -78,7 +78,7 @@ export const DeviceCard = memo(function DeviceCard({
           offline && "opacity-70",
         )}
       >
-        <label className="flex size-9 shrink-0 items-center justify-center">
+        <label className="flex size-9 shrink-0 items-center justify-center pointer-coarse:size-11">
           <Checkbox
             checked={isSelected}
             data-device-check={device.id}
@@ -115,7 +115,7 @@ export const DeviceCard = memo(function DeviceCard({
           aria-label={`Actions for ${device.name}`}
           aria-haspopup="menu"
           aria-expanded={menu}
-          className="flex size-9 shrink-0 items-center justify-center rounded-md text-lg leading-none text-[var(--pc-muted)] hover:bg-[var(--pc-accent-soft)]"
+          className="flex size-9 shrink-0 items-center justify-center rounded-md text-lg leading-none pointer-coarse:size-11 text-[var(--pc-muted)] hover:bg-[var(--pc-accent-soft)]"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
@@ -168,7 +168,7 @@ export const DeviceCard = memo(function DeviceCard({
             metaKey: e.metaKey,
           })
         }
-        className="block min-w-0 flex-1 pr-10 text-left"
+        className="block min-h-11 min-w-0 flex-1 pr-10 text-left"
       >
         <span className="flex min-w-0 items-center gap-1.5">
           <span data-card-name className="min-w-0 break-words t-device leading-5 text-[var(--pc-ink)]">

@@ -31,6 +31,8 @@ export function asSection(value: string | null): DeskSection {
 export interface DeskValue {
   section: DeskSection;
   focusTool: string | null;
+  /** The phone this page was opened for (from that phone's own menu), or null. */
+  openedFor: string | null;
   devices: Device[];
   activeDevice: Device | null;
   targets: Device[];

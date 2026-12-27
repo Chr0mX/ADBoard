@@ -372,6 +372,7 @@ function PathRow({
         type="button"
         className="pc-toggle pc-toggle-sm"
         title="Opens on the ADBoard computer"
+        aria-label={`Open ${label} on the ADBoard computer`}
         onClick={() => openFolder(which).then((p) => onNotice({ tone: "ok", text: `Opened ${p} on the ADBoard computer.` }), (e: Error) => onNotice({ tone: "error", text: e.message }))}
       >
         Open

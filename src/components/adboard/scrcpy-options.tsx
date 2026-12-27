@@ -28,6 +28,7 @@ import { Moon } from "lucide-react";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
 import { CLIPBOARD_SYNC_KEY, useClipboardSyncStatus } from "@/hooks/use-clipboard-sync";
 import { SwitchRow } from "@/components/ui/switch";
+import { TouchHint } from "@/components/ui/touch-hint";
 
 const SIZE_KEY = "adboard-display-size";
 
@@ -300,6 +301,10 @@ export function ScrcpyOptions({
           <Moon className="size-4" />
           Quiet Mode
         </Toggle>
+        <TouchHint className="w-full basis-full px-0.5">
+          Stay awake keeps the phone awake while it is connected and does not turn its screen off. Quiet Mode turns the screen off and mutes every
+          online phone, not only the targets.
+        </TouchHint>
         {repeat && <QuietRepeat />}
         <div className={start ? "grid w-full grid-cols-2 gap-1.5 [&>input]:col-span-2 [&>input]:min-w-0" : "max-lg:hidden lg:flex lg:w-full lg:items-center lg:gap-1.5"}>
           <input
@@ -426,6 +431,7 @@ function CustomQualityFields({
           data-scrcpy-custom-size
           className={field}
         />
+        <TouchHint>0 keeps its own size</TouchHint>
       </label>
  <label className="flex flex-col gap-0.5 text-meta text-[var(--pc-muted)]">
         Bitrate Mbps

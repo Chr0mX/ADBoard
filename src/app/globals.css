@@ -150,8 +150,6 @@ html[data-mono-font="sf-mono"] { --font-mono: "SF Mono", SFMono-Regular, ui-mono
   --pc-space-2: 0.5rem;
   --pc-space-3: 0.75rem;
   --pc-space-4: 1rem;
-  --pc-hit: 2.75rem;
-  --pc-hit-lg: 3rem;
   --pc-radius-control: 0.75rem;
   --pc-radius-shell: 1rem;
 
@@ -208,6 +206,10 @@ html[data-mono-font="sf-mono"] { --font-mono: "SF Mono", SFMono-Regular, ui-mono
   select {
     background-color: var(--pc-panel);
     color: var(--pc-ink);
+  }
+  /* A disclosure's line is pressed: at least 24 px high, whatever its text size (WCAG 2.5.8). */
+  summary {
+    padding-block: 0.25rem;
   }
 
   /* Type roles, one rule for the whole app (docs/typography.md):
@@ -440,16 +442,6 @@ body {
   color: var(--pc-accent);
 }
 
-.pc-hit {
-  min-height: var(--pc-hit);
-  min-width: var(--pc-hit);
-}
-
-.pc-hit-lg {
-  min-height: var(--pc-hit-lg);
-  min-width: var(--pc-hit-lg);
-}
-
 /* Floating panels — glass shell aligned with Control chrome. */
 .pc-float-shell {
   border: 1px solid var(--pc-line);
@@ -600,6 +592,11 @@ body {
   justify-content: flex-start;
   padding-inline: 0.75rem;
 }
+@media (pointer: coarse) {
+  .pc-flyout .pc-segmented[data-size] .pc-segment {
+    min-height: 2.75rem;
+  }
+}
 /* A short screen (phone landscape): the rail takes two columns so nothing needs scrolling. */
 @media (max-height: 520px) {
   .pc-rail {
@@ -651,7 +648,9 @@ body {
     left: calc(4.5rem + env(safe-area-inset-left, 0px));
   }
 }
+/* The handle and the switch to the rail share one row, so both can be 44 px high. */
 .pc-console-head {
+  position: relative;
   display: flex;
   justify-content: center;
   touch-action: none;
@@ -659,7 +658,7 @@ body {
 .pc-console-grip {
   display: flex;
   width: 6rem;
-  height: 1.5rem;
+  height: 2.75rem;
   align-items: center;
   justify-content: center;
   cursor: pointer;
@@ -676,27 +675,17 @@ body {
 }
 @media (pointer: coarse) {
   .pc-console .pc-segmented[data-size] .pc-segment {
-    min-height: 2.5rem;
+    min-height: 2.75rem;
   }
 }
-/* Readout (or the stream's note) and the switch to the rail. */
-.pc-console-line {
-  display: flex;
-  min-height: 2rem;
-  align-items: center;
-  gap: 0.5rem;
-}
-.pc-console-line > :first-child:not(.pc-console-switch) {
-  min-width: 0;
-  flex: 1;
-}
 .pc-console-switch {
+  position: absolute;
+  top: 0;
+  right: 0;
   display: inline-flex;
-  min-height: 2rem;
-  flex-shrink: 0;
+  height: 2.75rem;
   align-items: center;
   gap: 0.375rem;
-  margin-left: auto;
   border-radius: var(--pc-radius-control);
   padding-inline: 0.5rem;
   color: var(--pc-accent);
@@ -1260,6 +1249,19 @@ html::-webkit-scrollbar-thumb,
   width: 3rem;
 }
 
+/* Small-looking controls beside or over the live picture: on a touch screen they are still pressed as 44 px.
+   Keep 8 px between neighbours, so two areas meet instead of overlapping, and nothing that clips closer than 4 px. */
+@media (pointer: coarse) {
+  .pc-hit-area {
+    position: relative;
+  }
+  .pc-hit-area::after {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 2.75rem) / 2));
+  }
+}
+
 /* 2. Switch — boolean settings with a text label. */
 .pc-switch {
   appearance: none;
@@ -1329,6 +1331,12 @@ html::-webkit-scrollbar-thumb,
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 100% no-repeat;
   opacity: 0;
   transition: opacity 120ms ease;
+}
+/* The box is 18 px; it is pressed as 25 px (WCAG 2.5.8 asks for 24). */
+.pc-checkbox::before {
+  content: "";
+  position: absolute;
+  inset: -0.3125rem;
 }
 .pc-checkbox:checked,
 .pc-checkbox-visual[data-checked="true"] {
@@ -1575,18 +1583,21 @@ html[data-keyboard="1"] [data-m-sheet] {
   justify-content: center;
 }
 
-/* Mobile app, desk sections and sheets: 44 px touch targets on touch screens
-   (Apple's minimum). The Control screen keeps its own sizes. */
+/* Touch screens: 44 px targets (Apple's minimum) on every page and in every dialog, in the phone app and on the desktop
+   page used from a tablet alike. Control keeps its own sizes: its small buttons are pressed as 44 px (.pc-hit-area). */
 @media (pointer: coarse) {
-  [data-m-section]:not([data-m-section="control"]) :is(.pc-toggle, .pc-toggle-sm, .pc-toggle-md, button, summary, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),
-  [data-m-sheet] :is(.pc-toggle, .pc-toggle-sm, .pc-toggle-md, summary, select, textarea) {
+  :is([data-desk-panel], [data-m-section]:not([data-m-section="control"])) :is(.pc-toggle, .pc-segment, button, summary, select, textarea, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"])),
+  :is([data-m-sheet], [role="dialog"][aria-modal="true"], [data-multi-device-toolbar]) :is(.pc-toggle, .pc-segment, summary, select, textarea) {
     min-height: 2.75rem;
+  }
+  /* A button that is only an icon. */
+  :is([data-desk-panel], [data-m-section]:not([data-m-section="control"]), [data-m-sheet], [role="dialog"][aria-modal="true"]) button:has(> svg:only-child) {
+    min-width: 2.75rem;
   }
 }
 
-/* The desktop page used from a touch screen (a tablet): the Files panel and its transfer tray get the same 44 px minimum
-   as the phone app above. The small Button variants already do (button.tsx); these are plain buttons. Checkboxes keep
-   their size; the rest of the desktop chrome is dense on purpose and is not changed here. */
+/* The Files panel and its transfer tray sit outside those pages in places, so they are named here. The small Button
+   variants already do this (button.tsx); these are plain buttons. */
 @media (pointer: coarse) {
   :is([data-file-pane], [data-transfer-tray]) :is(button, summary, select, input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"])) {
     min-height: 2.75rem;
@@ -1641,7 +1652,7 @@ html[data-keyboard="1"] [data-m-sheet] {
   gap: 0.125rem;
 }
 .pc-shell[data-m-app] [data-mobile-bottom-chrome] .pc-taskbar {
-  padding: 0.125rem 0.25rem;
+  padding: 0.1875rem 0.25rem;
 }
 .pc-shell[data-m-app] [data-mobile-bottom-chrome] .pc-taskbar .pc-taskbar-item {
   width: 2.375rem;
@@ -2051,7 +2062,7 @@ html[data-m-text="standard"] [data-m-sheet] {
   margin-left: 2rem;
 }
 [data-m-section="more"] [data-m-more-list] [data-m-text-size] .m-segmented .pc-segment {
-  min-height: 2.5rem;
+  min-height: 2.75rem;
 }
 
 /* Desktop stage: the tool row and the Back/Home/Recent row are 36 px tall with a mouse
@@ -2172,6 +2183,12 @@ html[data-m-text="standard"] [data-m-sheet] {
   line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Nothing to hover for the rest of the line on a touch screen. */
+@media (hover: none) {
+  .pc-alert-message {
+    white-space: normal;
+  }
 }
 .pc-alert-close {
   display: inline-flex;

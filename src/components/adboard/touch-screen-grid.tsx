@@ -25,6 +25,7 @@ import {
 } from "@/lib/ui/grid-layout";
 import { cn } from "@/lib/utils";
 import { CheckboxVisual } from "@/components/ui/checkbox";
+import { TouchHint } from "@/components/ui/touch-hint";
 import { FLOAT_RECLAMP_EVENT } from "@/lib/ui/tools-layout";
 import { OPEN_ARRANGEMENT_EVENT, takeArrangementRequest } from "@/components/adboard/device-actions";
 
@@ -193,8 +194,8 @@ export function TouchScreenGrid({
   // One slim bar; layout lives in a popover, and the bar can be hidden.
   const [storedBar, setStoredBar] = useStoredString("adboard-grid-bar");
   const barHidden = storedBar === "hidden";
-  // Bar buttons: 44px on desktop, 36px on phones (unified .pc-toggle sizes).
-  const barBtn = cn("pc-toggle", desktop ? "pc-toggle-md" : "pc-toggle-sm");
+  // Bar buttons: 44px on desktop; on phones 36px to look at and 44px to press.
+  const barBtn = cn("pc-toggle", desktop ? "pc-toggle-md" : "pc-toggle-sm pc-hit-area");
   // Opened from here, or by Tools → Arrangement (possibly before the grid mounted).
   const [optionsOpen, setOptionsOpen] = useState(() => (typeof window === "undefined" ? false : takeArrangementRequest()));
   useEffect(() => {
@@ -305,7 +306,7 @@ export function TouchScreenGrid({
             "flex min-w-0 shrink-0 items-center border-b border-[var(--pc-line)] pb-2",
             // Phone: modes on their own full-width row, actions on a second
             // compact row. Desktop: one 44px row.
-            desktop ? "gap-2" : "flex-wrap gap-1.5 sm:flex-nowrap",
+            desktop ? "gap-2" : "flex-wrap gap-2 sm:flex-nowrap",
           )}
         >
           {showTitle && (
@@ -367,7 +368,8 @@ export function TouchScreenGrid({
           <div
             data-grid-actions
             className={cn(
-              "flex min-w-0 items-center gap-1.5",
+              "flex min-w-0 items-center",
+              desktop ? "gap-1.5" : "gap-2",
               // Phone: the action row spans the full width (labelled buttons grow).
               desktop ? "ml-auto shrink-0" : "w-full sm:ml-auto sm:w-auto sm:shrink-0",
             )}
@@ -463,6 +465,8 @@ export function TouchScreenGrid({
           </div>
         </div>
       )}
+      {/* The bar has no room for it on a phone or tablet, and this touches several phones at once. */}
+      {!barHidden && groupMode && onControlModeChange && <TouchHint className="-mt-2 px-1 2xl:hidden!">{touchNote}</TouchHint>}
       {!barHidden && optionsOpen && (
         <div
           id="pc-grid-options"
@@ -589,7 +593,7 @@ function Stepper({
         aria-label={`Fewer ${label.toLowerCase()}`}
         disabled={value <= 1}
         onClick={() => onStep(-1)}
-        className={cn("pc-toggle pc-toggle-icon", small ? "pc-toggle-sm" : "pc-toggle-md")}
+        className={cn("pc-toggle pc-toggle-icon", small ? "pc-toggle-sm pc-hit-area" : "pc-toggle-md")}
       >
         <Minus className="size-3.5" />
       </button>
@@ -608,7 +612,7 @@ function Stepper({
         aria-label={`More ${label.toLowerCase()}`}
         disabled={value >= GRID_LAYOUT_MAX}
         onClick={() => onStep(1)}
-        className={cn("pc-toggle pc-toggle-icon", small ? "pc-toggle-sm" : "pc-toggle-md")}
+        className={cn("pc-toggle pc-toggle-icon", small ? "pc-toggle-sm pc-hit-area" : "pc-toggle-md")}
       >
         <Plus className="size-3.5" />
       </button>
@@ -639,7 +643,7 @@ function IncludeToggle({
       data-grid-include={name}
       disabled={disabled}
       onClick={onToggle}
-      className={cn("pc-toggle pc-toggle-icon", compact ? "pc-toggle-sm" : "pc-toggle-md")}
+      className={cn("pc-toggle pc-toggle-icon", compact ? "pc-toggle-sm pc-hit-area" : "pc-toggle-md")}
     >
       <CheckboxVisual checked={included} />
     </button>
@@ -852,7 +856,7 @@ const TouchScreenTile = memo(function TouchScreenTile({
             variant="ghost"
             aria-label={`Focus ${device.name}`}
             title={`Open ${device.name}`}
-            className="pc-toggle pc-toggle-sm pc-toggle-icon"
+            className="pc-toggle pc-toggle-sm pc-toggle-icon pc-hit-area"
             onClick={() => onFocus(device.id)}
           >
             <Maximize2 className="size-3.5" />
@@ -871,28 +875,30 @@ const TouchScreenTile = memo(function TouchScreenTile({
             inTargets && "ring-2 ring-[var(--pc-accent)]/40",
       )}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-[var(--pc-line)] px-1">
-        <span className="min-w-0 flex-1 truncate px-0.5 text-meta text-[var(--pc-ink)]">
+      <div className="flex h-10 shrink-0 items-center gap-0.5 border-b border-[var(--pc-line)] px-1 pointer-coarse:h-[2.8125rem]">
+        <span className="min-w-0 flex-1 truncate text-meta text-[var(--pc-ink)]">
           {device.name}
         </span>
-        {canToggle && (
-          <IncludeToggle
-            name={device.name}
-            included={included}
-            disabled={offline}
-            onToggle={() => onToggleInclude(device)}
-            compact
-          />
-        )}
-        <Button
-          type="button"
-          variant="ghost"
-          aria-label={`Focus ${device.name}`}
-          className="pc-toggle pc-toggle-sm pc-toggle-icon"
-          onClick={() => onFocus(device.id)}
-        >
-          <Maximize2 className="size-3.5" />
-        </Button>
+        <span className="flex shrink-0 items-center gap-2">
+          {canToggle && (
+            <IncludeToggle
+              name={device.name}
+              included={included}
+              disabled={offline}
+              onToggle={() => onToggleInclude(device)}
+              compact
+            />
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label={`Focus ${device.name}`}
+            className="pc-toggle pc-toggle-sm pc-toggle-icon pc-hit-area"
+            onClick={() => onFocus(device.id)}
+          >
+            <Maximize2 className="size-3.5" />
+          </Button>
+        </span>
       </div>
       <div
         ref={paneRef}

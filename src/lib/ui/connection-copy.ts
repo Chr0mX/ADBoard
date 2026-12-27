@@ -12,7 +12,7 @@ export function connectionProblemLabel(
 
   const stream = session?.stream;
   if (stream === "error") {
-    return session?.note?.trim() || "stream error — tap Refresh or Reconnect";
+    return session?.note?.trim() || "stream error — tap Refresh or Reconnect video";
   }
   if (stream === "starting") return "stream starting…";
   if (stream === "idle" && session?.note?.trim()) {
@@ -37,7 +37,7 @@ export function offlineOverlayCopy(device: Device | null): {
   if (device.status === "unauthorized") {
     return {
       title: "Unauthorized",
-      body: "Accept the USB debugging prompt on the phone, then tap Reconnect.",
+      body: "Accept the USB debugging prompt on the phone, then tap Reconnect video.",
       showReconnect: true,
     };
   }
@@ -51,7 +51,7 @@ export function offlineOverlayCopy(device: Device | null): {
   if (device.status !== "online") {
     return {
       title: "ADB offline",
-      body: "The agent cannot reach this phone. Check the cable or Wi‑Fi ADB, then tap Reconnect.",
+      body: "The agent cannot reach this phone. Check the cable or Wi‑Fi ADB, then tap Reconnect video.",
       showReconnect: true,
     };
   }
@@ -70,7 +70,7 @@ export function streamOverlayCopy(
   if (stream === "error") {
     return {
       title: "Stream error",
-      body: note?.trim() || "Video dropped. Tap Refresh, or Reconnect if it stays blank.",
+      body: note?.trim() || "Video dropped. Tap Refresh, or Reconnect video if it stays blank.",
     };
   }
   if (stream === "starting") {

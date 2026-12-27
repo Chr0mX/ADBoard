@@ -392,7 +392,7 @@ function Editor({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pb-2" data-m-macro-editor={tab.name}>
       <header className="flex items-start gap-1">
-        <button type="button" onClick={onBack} aria-label="Back to the macro list" className="-ml-2 inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-[var(--pc-ink)]" data-m-macro-back>
+        <button type="button" onClick={onBack} aria-label="Back to the macro list" className="inline-flex size-11 shrink-0 items-center rounded-xl text-[var(--pc-ink)]" data-m-macro-back>
           <ChevronLeft className="size-5" aria-hidden />
         </button>
         <div className="min-w-0 flex-1">
@@ -472,7 +472,7 @@ function Editor({
             data-macro-section={id}
             onClick={() => setSection(id)}
             className={cn(
-              "-mb-px min-h-11 shrink-0 border-b-2 px-3 text-sm",
+              "-mb-px min-h-12 shrink-0 border-b-2 px-3 text-sm",
               section === id ? "border-[var(--pc-accent)] font-semibold text-[var(--pc-ink)]" : "border-transparent text-[var(--pc-muted)]",
             )}
           >
@@ -576,13 +576,14 @@ function PreviewChips({ devices, previewDevice, activeDevice, tab, onPick }: { d
             onClick={() => onPick(d.id)}
             data-macro-preview-chip={d.id}
             className={cn(
-              "inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs disabled:opacity-40",
+              "inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs disabled:opacity-40",
               selected ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)] text-[var(--pc-ink)]" : "border-[var(--pc-line)] text-[var(--pc-ink)]",
             )}
           >
             <span aria-hidden className={cn("size-1.5 rounded-full", d.status === "online" ? "bg-[var(--pc-signal)]" : "bg-[var(--pc-muted)]")} />
             {d.name}
             {d.id === activeDevice?.id && <span className="text-[var(--pc-muted)]">in Control</span>}
+            {!hasScreen(d) && <span className="text-[var(--pc-muted)]">size unknown</span>}
           </button>
         );
       })}
@@ -592,7 +593,7 @@ function PreviewChips({ devices, previewDevice, activeDevice, tab, onPick }: { d
         onClick={() => onPick("reference")}
         data-macro-preview-chip="reference"
         className={cn(
-          "inline-flex min-h-10 shrink-0 items-center rounded-full border px-3 text-xs",
+          "inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 text-xs",
           !previewDevice ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)] text-[var(--pc-ink)]" : "border-[var(--pc-line)] text-[var(--pc-muted)]",
         )}
       >
@@ -656,7 +657,7 @@ function Steps({ tab, devices, activeDevice }: { tab: MacroTab; devices: Device[
               <select
                 value={previewDevice?.id ?? "reference"}
                 onChange={(event) => setPreview(event.target.value)}
-                className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-[var(--pc-ink)]"
+                className="h-11 min-w-0 flex-1 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-[var(--pc-ink)]"
                 data-place-device
               >
                 {devices.filter(hasScreen).map((d) => (
@@ -837,7 +838,7 @@ function PlaceEditor({
             <select
               value={previewDevice?.id ?? "reference"}
               onChange={(event) => onPreview(event.target.value)}
-              className="h-10 min-w-0 flex-1 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-[var(--pc-ink)]"
+              className="h-11 min-w-0 flex-1 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] px-2 text-[var(--pc-ink)]"
               data-place-device
             >
               {devices.filter(hasScreen).map((d) => (
@@ -878,7 +879,7 @@ function PlaceEditor({
                 data-place-step={step.id}
                 onClick={() => onSelect(step.id)}
                 className={cn(
-                  "min-h-10 shrink-0 rounded-lg border px-3 text-xs whitespace-nowrap",
+                  "min-h-11 shrink-0 rounded-lg border px-3 text-xs whitespace-nowrap",
                   step.id === selectedStepId ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)] text-[var(--pc-ink)]" : "border-[var(--pc-line)] text-[var(--pc-ink)]",
                 )}
               >
@@ -922,7 +923,6 @@ function PlaceEditor({
               type="button"
               className={cn(btn, "bg-[var(--pc-accent-fill)] font-semibold text-white")}
               disabled={!selected || !canTest}
-              title={canTest ? undefined : "Pick an online phone in the Run tab to test a step."}
               data-place-test
               aria-label="Test step"
               onClick={() => selected && void startRun(tab, targets, selected.id)}
@@ -930,6 +930,7 @@ function PlaceEditor({
               <Play className="size-4" aria-hidden /> Test
             </button>
           </div>
+          {!canTest && !running && <p className="text-xs text-[var(--pc-muted)]">Pick an online phone in the Run tab to test a step.</p>}
         </div>
       </div>
     </BottomSheet>

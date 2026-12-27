@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
+import { TouchHint } from "@/components/ui/touch-hint";
 import { cn } from "@/lib/utils";
 
 export function Card({
@@ -42,6 +43,7 @@ export function NumField({
   suffix,
   className,
   compact,
+  title,
   ...rest
 }: {
   label: string;
@@ -71,6 +73,7 @@ export function NumField({
       <div className="relative flex items-center">
         <input
           {...rest}
+          title={title}
           id={id}
           inputMode="numeric"
           value={text}
@@ -101,6 +104,7 @@ export function NumField({
           <span className="pointer-events-none absolute right-2 text-meta text-[var(--pc-muted)]">{suffix}</span>
         )}
       </div>
+      {title && <TouchHint>{title}</TouchHint>}
     </div>
   );
 }
@@ -118,6 +122,7 @@ export function Segmented<T extends string>({
   onChange: (value: T) => void;
   name: string;
 }) {
+  const chosen = options.find((option) => option.id === value)?.hint;
   return (
     <fieldset className="flex min-w-0 flex-col gap-1">
       <legend className="mb-1 text-xs text-[var(--pc-muted)]">{label}</legend>
@@ -139,6 +144,7 @@ export function Segmented<T extends string>({
           </label>
         ))}
       </div>
+      {chosen && <TouchHint>{chosen}</TouchHint>}
     </fieldset>
   );
 }

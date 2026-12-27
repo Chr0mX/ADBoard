@@ -9,10 +9,13 @@ import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
 import { breadcrumbs, joinPath, parentPath, parseDetail, rangeBetween, sortItems, type FileItem, type SortKey } from "@/lib/desk/files-core";
 import { useDesk } from "@/components/adboard/desk/desk-context";
-import { PanelFrame, TargetChecks, picked, useChecked } from "@/components/adboard/desk/bits";
+import { PanelFrame, TargetChecks, picked, useTargets } from "@/components/adboard/desk/bits";
 import { FileList } from "@/components/adboard/desk/files/file-list";
 import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
+import { compareTargets, shortNames } from "@/lib/ui/control-targets";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { useMenuKeys } from "@/hooks/use-menu-keys";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import {
   DIRECTION_ARROW,
@@ -50,7 +53,7 @@ type Dialog = { kind: "rename"; side: Side; item: FileItem } | { kind: "folder";
 
 export function FilesPanel() {
   const desk = useDesk();
-  const [checked, setChecked] = useChecked(desk.devices, desk.targets);
+  const [checked, setChecked] = useTargets();
   const saved = useMemo(() => readUiState(STATE_KEY, { pc: "", phone: "/sdcard" }), []);
   const [paths, setPaths] = useState<Record<Side, string>>({ pc: saved.pc, phone: saved.phone || "/sdcard" });
   const [items, setItems] = useState<Record<Side, FileItem[]>>({ pc: [], phone: [] });
@@ -371,7 +374,7 @@ export function FilesPanel() {
             {breadcrumbs(paths[side], absolute).map((crumb, i, all) => (
               <span key={crumb.path || "root"} className={cn("flex min-w-0 items-center", i < all.length - 2 && "max-md:hidden")}>
                 {i > 0 && <ChevronRight className="size-3 shrink-0" aria-hidden />}
-                <button type="button" className="truncate hover:text-[var(--pc-ink)]" onClick={() => setPaths((p) => ({ ...p, [side]: crumb.path }))}>
+                <button type="button" className="min-h-6 min-w-6 truncate px-0.5 hover:text-[var(--pc-ink)] pointer-coarse:min-w-11" onClick={() => setPaths((p) => ({ ...p, [side]: crumb.path }))}>
                   {crumb.label}
                 </button>
               </span>
@@ -386,7 +389,7 @@ export function FilesPanel() {
             <button
               key={place || "root"}
               type="button"
-              className={cn("h-11 shrink-0 rounded-lg px-3 text-xs lg:h-8 lg:px-2", paths[side] === place ? "text-[var(--pc-ink)]" : "text-[var(--pc-muted)]")}
+              className={cn("h-11 shrink-0 rounded-lg px-3 text-xs lg:h-8 lg:px-2 pointer-coarse:min-w-11", paths[side] === place ? "text-[var(--pc-ink)]" : "text-[var(--pc-muted)]")}
               onClick={() => setPaths((p) => ({ ...p, [side]: place }))}
             >
               {place ? place.split("/").pop() : "Root"}
@@ -430,7 +433,7 @@ export function FilesPanel() {
             <button type="button" aria-label="New folder" className="grid size-11 shrink-0 place-items-center rounded-lg lg:size-9" onClick={() => setDialog({ kind: "folder", side })}>
               <FolderPlus className="size-4" aria-hidden />
             </button>
-            <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg lg:size-9" title="Upload">
+            <label className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg pointer-fine:lg:size-9" title="Upload">
               <Upload className="size-4" aria-hidden />
               <span className="sr-only">Upload files</span>
               <input
@@ -505,7 +508,12 @@ export function FilesPanel() {
       <div className="grid min-w-0 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-2">{(["pc", "phone"] as Side[]).map(renderPane)}</div>
       {desk.devices.length > 1 && (
         <details className="rounded-xl border max-lg:hidden border-[var(--pc-line)] bg-[var(--pc-panel)] p-3">
-          <summary className="cursor-pointer text-sm pointer-coarse:py-3">Send to: {picked(desk.devices, checked).length} phone(s)</summary>
+          <summary className="cursor-pointer text-sm pointer-coarse:py-3" data-files-send-to>
+            Send to: {shortNames(picked(desk.devices, checked)) || "no phone ticked"}
+            {compareTargets(desk.devices, checked, desk.targets).state === "differs" && (
+              <span className="text-[var(--pc-warn)]">. Not the same phones as Control</span>
+            )}
+          </summary>
           <div className="mt-2">
             <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
           </div>
@@ -529,7 +537,7 @@ export function FilesPanel() {
                   <span aria-hidden title={DIRECTION_LABEL[t.dir]} className="w-4 shrink-0 text-center text-[var(--pc-muted)]">
                     {DIRECTION_ARROW[t.dir]}
                   </span>
-                  <span className="min-w-0 flex-1 truncate" title={t.label}>
+                  <span className="min-w-0 flex-1 truncate [@media(hover:none)]:whitespace-normal [@media(hover:none)]:break-words" title={t.label}>
                     {DIRECTION_LABEL[t.dir] && <span className="sr-only">{DIRECTION_LABEL[t.dir]}: </span>}
                     {t.label}
                   </span>
@@ -551,7 +559,7 @@ export function FilesPanel() {
                   <progress className="h-1.5 w-full accent-[var(--pc-signal)]" max={1} value={t.fraction} aria-label={`${t.label} progress`} />
                 )}
                 {t.detail && t.state !== "running" && (
-                  <p className="truncate pl-6 text-meta text-[var(--pc-muted)]" title={t.detail}>
+                  <p className="truncate pl-6 text-meta text-[var(--pc-muted)] [@media(hover:none)]:whitespace-normal [@media(hover:none)]:break-words" title={t.detail}>
                     {t.detail}
                   </p>
                 )}
@@ -625,16 +633,15 @@ function RowMenu({ menu, phoneOnline, onClose, onPick }: { menu: { side: Side; i
     ["Rename", "rename", side === "pc" || phoneOnline],
     ["Delete", "delete", side === "pc" || phoneOnline],
   ];
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => event.key === "Escape" && onClose();
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [onClose]);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useMenuKeys(menuRef, onClose);
+  useBackCloses(onClose);
   const left = Math.max(8, Math.min(menu.x - 180, (typeof window === "undefined" ? 800 : window.innerWidth) - 196));
   return (
     <BodyPortal>
     <div className="fixed inset-0 z-[var(--z-menu)]" onClick={onClose} role="presentation" {...phoneSheetProps()}>
       <div
+        ref={menuRef}
         role="menu"
         aria-label={`Actions for ${item.name}`}
         onClick={(e) => e.stopPropagation()}
@@ -657,6 +664,7 @@ function TextDialog({ dialog, onClose, onSubmit, onConfirmDelete }: { dialog: No
   const [value, setValue] = useState(dialog.kind === "rename" ? dialog.item.name : "");
   const formRef = useRef<HTMLFormElement>(null);
   useFocusTrap(formRef);
+  useBackCloses(onClose);
   const valid = value.trim().length > 0 && !/[\\/\0]/.test(value);
   const title = dialog.kind === "rename" ? "Rename" : dialog.kind === "folder" ? "New folder" : `Delete ${dialog.items.length === 1 ? dialog.items[0].name : `${dialog.items.length} items`}?`;
   return (

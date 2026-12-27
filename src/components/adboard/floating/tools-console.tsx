@@ -39,6 +39,18 @@ export function ToolsConsole({ view }: { view: ToolsView }) {
           }}
         >
           <button type="button" className="pc-console-grip" aria-label="Hide tools" onClick={view.hide} />
+          {!pages.open && !pin.editing && (
+            <button
+              type="button"
+              className="pc-console-switch"
+              data-tools-layout-switch
+              aria-label="Switch to the side rail"
+              onClick={view.switchLayout}
+            >
+              <PanelRight className="size-4" aria-hidden />
+              Side rail
+            </button>
+          )}
         </div>
         {pages.open ? (
           <PageList pages={pages} columns="grid-cols-3" />
@@ -49,19 +61,7 @@ export function ToolsConsole({ view }: { view: ToolsView }) {
             ) : (
               <div data-scrcpy-options-float className="flex flex-col gap-1">
                 <QualityPicker stream={stream} />
-                <div className="pc-console-line">
-                  <StreamReadout stream={stream} />
-                  <button
-                    type="button"
-                    className="pc-console-switch"
-                    data-tools-layout-switch
-                    aria-label="Switch to the side rail"
-                    onClick={view.switchLayout}
-                  >
-                    <PanelRight className="size-4" aria-hidden />
-                    Side rail
-                  </button>
-                </div>
+                <StreamReadout stream={stream} />
               </div>
             )}
             <div className="pc-console-body">
@@ -82,7 +82,7 @@ export function ToolsConsole({ view }: { view: ToolsView }) {
                 />
                 <SwitchRow
                   label="Stay awake"
-                  title="Keep the phone awake while connected (does not turn the screen off)"
+                  aria-label="Stay awake: keeps the phone awake while connected"
                   checked={stream.stayAwake.on}
                   disabled={stream.stayAwake.disabled || pin.editing}
                   onChange={(event) => stream.stayAwake.set(event.target.checked)}
@@ -94,7 +94,7 @@ export function ToolsConsole({ view }: { view: ToolsView }) {
                   ) : (
                     <SwitchRow
                       label="Quiet"
-                      title={quiet.title}
+                      aria-label={quiet.label}
                       checked={stream.quiet.on}
                       disabled={stream.quiet.disabled}
                       onChange={(event) => stream.quiet.set(event.target.checked)}

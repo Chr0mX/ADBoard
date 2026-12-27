@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
+import { ConfirmDialog } from "@/components/adboard/desk/bits";
+import { useDeskOptional } from "@/components/adboard/desk/desk-context";
 import { cn } from "@/lib/utils";
 
 const fieldClass =
@@ -19,6 +21,10 @@ export function WirelessAdb({ initialOpen = false }: { initialOpen?: boolean }) 
   const [qr, setQr] = useState<{ id: string; svg: string } | null>(null);
   const [qrMessage, setQrMessage] = useState<string | null>(null);
   const [qrFailed, setQrFailed] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  // A wireless phone's serial is the address it was added with.
+  const devices = useDeskOptional()?.devices ?? [];
+  const phoneAt = (endpoint: string) => devices.find((device) => device.serial === endpoint)?.name;
 
   useEffect(() => {
     if (!open) return;
@@ -126,6 +132,7 @@ export function WirelessAdb({ initialOpen = false }: { initialOpen?: boolean }) 
       setNote(error instanceof Error ? error.message : "Could not remove the device");
     } finally {
       setBusy(false);
+      setRemoving(null);
     }
   }
 
@@ -258,13 +265,15 @@ export function WirelessAdb({ initialOpen = false }: { initialOpen?: boolean }) 
                 <li key={endpoint} className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate font-mono text-xs text-[var(--pc-ink)]">
                     {endpoint}
+                    {phoneAt(endpoint) && <span className="font-sans text-[var(--pc-muted)]"> {phoneAt(endpoint)}</span>}
                   </span>
                   <button
                     type="button"
                     data-wireless-remove={endpoint}
                     disabled={busy}
+                    aria-label={`Remove wireless phone ${phoneAt(endpoint) ?? endpoint}`}
                     className="h-9 shrink-0 rounded-lg border border-[var(--pc-line)] px-2 text-xs text-[var(--pc-ink)] disabled:opacity-50"
-                    onClick={() => void onRemove(endpoint)}
+                    onClick={() => setRemoving(endpoint)}
                   >
                     Remove
                   </button>
@@ -273,6 +282,16 @@ export function WirelessAdb({ initialOpen = false }: { initialOpen?: boolean }) 
             </ul>
           )}
         </form>
+      )}
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${phoneAt(removing) ?? removing}?`}
+          body={`ADBoard disconnects ${removing} and stops connecting to it. The phone stays paired: add its address again to bring it back.`}
+          confirmLabel="Remove"
+          busy={busy}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => void onRemove(removing)}
+        />
       )}
     </div>
   );

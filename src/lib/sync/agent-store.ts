@@ -80,7 +80,8 @@ export function readBackups(name: string): Array<{ at: number; value: unknown }>
   }
 }
 
-function saveBackup(name: string, value: unknown) {
+/** Keep `value` in this browser's list of earlier copies (newest first, a few of them). */
+export function saveBackup(name: string, value: unknown) {
   try {
     const list = readBackups(name);
     const raw = JSON.stringify(value);

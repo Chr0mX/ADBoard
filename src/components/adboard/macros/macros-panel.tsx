@@ -69,7 +69,7 @@ import {
 import type { Device } from "@/lib/devices/types";
 import { cn, sentenceCase } from "@/lib/utils";
 import { useDesk } from "@/components/adboard/desk/desk-context";
-import { ConfirmDialog, PanelFrame } from "@/components/adboard/desk/bits";
+import { ConfirmDialog, ControlTargetsLine, PanelFrame } from "@/components/adboard/desk/bits";
 import { ResizePhonesDialog } from "@/components/adboard/resize-phones-dialog";
 import { Card, GhostButton, IconButton, NumField, Segmented, formatMs } from "@/components/adboard/macros/fields";
 import { LivePreview, MacroPreview, type FingerEnd } from "@/components/adboard/macros/preview";
@@ -531,6 +531,7 @@ export function TabWorkspace({
                       />
                       <span className="font-medium">{d.name}</span>
                       {d.id === activeDevice?.id && <span className="text-meta text-[var(--pc-muted)]">in Control</span>}
+                      {!hasScreen(d) && <span className="text-meta text-[var(--pc-muted)]">size unknown</span>}
                     </button>
                   );
                 })}
@@ -836,6 +837,12 @@ export function RunCard({ tab, devices, targets }: { tab: MacroTab; devices: Dev
             All online
           </button>
         </legend>
+        <ControlTargetsLine
+          devices={devices}
+          checked={new Set(tab.targetIds)}
+          disabled={running}
+          onUse={(targetIds) => patchTab(tab.id, (t) => ({ ...t, targetIds }))}
+        />
         {devices.length === 0 && <p className="text-xs text-[var(--pc-muted)]">No phones connected.</p>}
         {devices.map((device) => {
           const checked = tab.targetIds.includes(device.id);
@@ -984,6 +991,10 @@ export function VersionsMenu({ onNotice }: { onNotice: (message: string) => void
   const [open, setOpen] = useState(false);
   const [agent, setAgent] = useState<Array<{ rev: number; savedAt: number; items: number }> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The version waiting for a yes: restoring replaces every macro here.
+  const [asking, setAsking] = useState<{ savedAt: number; tabs: number; restore: () => Promise<string> } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const { tabs: current } = useMacroWorkspace();
   const backups = open ? readBackups("macros") : [];
   const base = agentBaseUrl();
 
@@ -1002,6 +1013,7 @@ export function VersionsMenu({ onNotice }: { onNotice: (message: string) => void
     const tabs = (value as { tabs?: unknown[] } | null)?.tabs;
     return Array.isArray(tabs) ? tabs.length : 0;
   };
+  const tabCount = (count: number) => `${count} macro${count === 1 ? "" : "s"}`;
 
   return (
     <details
@@ -1028,23 +1040,25 @@ export function VersionsMenu({ onNotice }: { onNotice: (message: string) => void
               type="button"
               data-macro-version={entry.rev}
               className="flex h-10 items-center justify-between gap-2 rounded-lg px-2 text-left text-xs text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
-              onClick={() => {
-                void (async () => {
-                  const res = await agentFetch(`${base}/api/store/macros/restore`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ rev: entry.rev }),
-                  });
-                  if (res.ok) {
+              onClick={() =>
+                setAsking({
+                  savedAt: entry.savedAt,
+                  tabs: entry.items,
+                  restore: async () => {
+                    const res = await agentFetch(`${base}/api/store/macros/restore`, {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ rev: entry.rev }),
+                    });
+                    if (!res.ok) return "Could not restore that version.";
                     await pullMacrosFromAgent();
-                    onNotice(`Restored the version from ${when(entry.savedAt)} (${entry.items} tab${entry.items === 1 ? "" : "s"}).`);
-                  } else onNotice("Could not restore that version.");
-                  setOpen(false);
-                })();
-              }}
+                    return `Restored the version from ${when(entry.savedAt)} (${tabCount(entry.items)}).`;
+                  },
+                })
+              }
             >
               <span>{when(entry.savedAt)}</span>
-              <span className="text-meta text-[var(--pc-muted)]">{entry.items} tabs · restore</span>
+              <span className="text-meta text-[var(--pc-muted)]">{tabCount(entry.items)}, restore…</span>
             </button>
           ))}
  <p className="mt-1 px-2 py-1 text-meta text-[var(--pc-muted)]">Kept in this browser</p>
@@ -1055,17 +1069,43 @@ export function VersionsMenu({ onNotice }: { onNotice: (message: string) => void
               type="button"
               data-macro-backup={backup.at}
               className="flex h-10 items-center justify-between gap-2 rounded-lg px-2 text-left text-xs text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]"
-              onClick={() => {
-                restoreWorkspace(backup.value);
-                onNotice(`Restored this browser's copy from ${when(backup.at)}.`);
-                setOpen(false);
-              }}
+              onClick={() =>
+                setAsking({
+                  savedAt: backup.at,
+                  tabs: tabsIn(backup.value),
+                  restore: async () => {
+                    restoreWorkspace(backup.value);
+                    return `Restored this browser's copy from ${when(backup.at)}.`;
+                  },
+                })
+              }
             >
               <span>{when(backup.at)}</span>
-              <span className="text-meta text-[var(--pc-muted)]">{tabsIn(backup.value)} tabs · restore</span>
+              <span className="text-meta text-[var(--pc-muted)]">{tabCount(tabsIn(backup.value))}, restore…</span>
             </button>
           ))}
         </div>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={`Restore the version from ${when(asking.savedAt)}?`}
+          body={`Your ${tabCount(current.length)} (${current.map((t) => t.name).slice(0, 5).join(", ")}${current.length > 5 ? " and more" : ""}) are replaced by the ${tabCount(asking.tabs)} saved then, in every browser. What you have now stays in this list, so you can go back.`}
+          confirmLabel="Restore version"
+          busy={busy}
+          onCancel={() => setAsking(null)}
+          onConfirm={() => {
+            setBusy(true);
+            void asking
+              .restore()
+              .catch((e: unknown) => (e instanceof Error ? e.message : "Could not restore that version."))
+              .then((said) => {
+                onNotice(said);
+                setBusy(false);
+                setAsking(null);
+                setOpen(false);
+              });
+          }}
+        />
       )}
     </details>
   );

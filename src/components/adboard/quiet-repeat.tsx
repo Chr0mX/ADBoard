@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Repeat } from "lucide-react";
 import { Toggle } from "@/components/ui/toggle";
+import { TouchHint } from "@/components/ui/touch-hint";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
 import { agentBaseUrl } from "@/lib/api/auth";
 import { startQuietCycle, stopQuietCycle, useQuietCycleState } from "@/lib/api/quiet-cycle";
@@ -18,6 +19,9 @@ import {
   splitInterval,
   type IntervalUnit,
 } from "@/lib/api/quiet-cycle-core";
+
+const LOOP_HINT =
+  "Phones go quiet at once (screen off, muted) for the quiet time, then the screen comes on briefly (still muted), then quiet again, until you turn this off. The agent keeps the time, also with the browser closed.";
 
 /**
  * Quiet Mode Loop, under the Quiet Mode toggle: phones go quiet at once (screen off, muted)
@@ -88,13 +92,14 @@ export function QuietRepeat({ className }: { className?: string }) {
         onPressedChange={(on) => void run(() => (on ? apply() : stop()))}
         disabled={agentBaseUrl() === null || busy || (!running && !quiet.available)}
         aria-label="Quiet Mode Loop: repeat Quiet Mode at an interval"
-        title="Phones go quiet at once (screen off, muted) for the quiet time, then the screen comes on briefly (still muted), then quiet again, until you turn this off. The agent keeps the time, also with the browser closed."
+        title={LOOP_HINT}
         data-quiet-repeat-toggle
         size="md"
       >
         <Repeat className="size-4" />
         Quiet Mode Loop
       </Toggle>
+      <TouchHint>{LOOP_HINT}</TouchHint>
       {running && (
         <div data-quiet-repeat-panel className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1 text-meta text-[var(--pc-muted)]">

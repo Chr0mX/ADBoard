@@ -6,7 +6,12 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Open dialogs, innermost last: only the one on top holds Tab (a confirmation on top of a dialog, for example). */
-const stack: symbol[] = [];
+const stack: HTMLElement[] = [];
+
+/** Is this dialog the one on top? Escape and Tab are for that one only. */
+export function isTopDialog(root: HTMLElement | null): boolean {
+  return root !== null && stack[stack.length - 1] === root;
+}
 
 export function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
@@ -32,15 +37,14 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active = true) 
   useEffect(() => {
     const root = ref.current;
     if (!active || !root) return;
-    const id = Symbol("focus-trap");
-    stack.push(id);
+    stack.push(root);
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     if (!root.contains(document.activeElement)) {
       const first = focusableIn(root)[0];
       (first ?? root).focus({ preventScroll: true });
     }
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || stack[stack.length - 1] !== id) return;
+      if (event.key !== "Tab" || !isTopDialog(root)) return;
       const items = focusableIn(root);
       if (items.length === 0) {
         event.preventDefault();
@@ -57,7 +61,7 @@ export function useFocusTrap(ref: RefObject<HTMLElement | null>, active = true) 
     window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("keydown", onKey, true);
-      const at = stack.indexOf(id);
+      const at = stack.lastIndexOf(root);
       if (at >= 0) stack.splice(at, 1);
       // Give focus back, unless something else on the page already took it.
       const now = document.activeElement;

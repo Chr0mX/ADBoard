@@ -9,7 +9,7 @@ import {
   sanitizeTab,
   type MacroTab,
 } from "@/lib/macro/core";
-import { createAgentSync } from "@/lib/sync/agent-store";
+import { createAgentSync, saveBackup } from "@/lib/sync/agent-store";
 import { UNTITLED_MACRO, uniqueName as uniqueDisplayName } from "@/lib/adboard-files";
 import { mergeWorkspaces } from "@/lib/sync/decide";
 
@@ -113,6 +113,8 @@ function store(next: MacroWorkspace) {
 
 /** Put a saved copy back (a local backup), shared like any edit. */
 export function restoreWorkspace(value: unknown) {
+  // Without an agent nothing else keeps the copy this replaces.
+  saveBackup("macros", read());
   save(normalizeWorkspace(value));
 }
 

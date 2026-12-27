@@ -25,9 +25,10 @@ import {
   PrimaryButton,
   TargetChecks,
   TextField,
-  useChecked,
+  useTargets,
 } from "@/components/adboard/desk/bits";
 import { MechanismBadge, ShellBuilder } from "@/components/adboard/desk/shell-builder";
+import { TouchHint } from "@/components/ui/touch-hint";
 
 /** Tabs in the order you use them, each with a one-line hint and a plain explanation. */
 const TABS = [
@@ -243,6 +244,7 @@ function JobLibrary({
             </button>
           </div>
         </div>
+        <TouchHint>Export library saves everything: touch macros, Shell Automation, queue and schedules.</TouchHint>
         <FolderHint folder="shell_scripts" store="desk" itemId={openId} />
         {notice && (
           <p role="status" className={notice.tone === "error" ? "text-xs text-[var(--pc-warn)]" : "text-xs text-[var(--pc-signal)]"} data-shell-library-notice>
@@ -438,7 +440,7 @@ function GroupsEditor() {
   const library = useLibrary();
   const desk = useDesk();
   const [name, setName] = useState("Gaming");
-  const [checked, setChecked] = useChecked(desk.devices, desk.targets);
+  const [checked, setChecked] = useTargets();
 
   return (
     <div className="flex flex-col gap-3">
@@ -475,7 +477,7 @@ function GroupsEditor() {
         }}
       >
         <TextField label="Group name" value={name} onChange={setName} />
-        <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
+        <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} compare={false} />
         <PrimaryButton type="submit">Create group</PrimaryButton>
       </form>
     </div>

@@ -22,7 +22,7 @@ export function ConnectionBanner({ error }: { error: string | null }) {
       className="relative z-10 flex shrink-0 items-center gap-2 border-b border-[var(--pc-line)] bg-[var(--pc-panel)] px-3 py-1.5 text-xs text-[var(--pc-warn)]"
     >
       <span className="min-w-0 flex-1 truncate">{online ? `ADBoard is not reachable. Retrying… (${error})` : "You are offline. The app will reconnect when the network is back."}</span>
-      <button type="button" onClick={() => window.location.reload()} className="pc-toggle pc-toggle-sm min-h-11 shrink-0 px-3">
+      <button type="button" onClick={() => window.location.reload()} className="pc-toggle pc-toggle-md shrink-0">
         Reload
       </button>
     </div>

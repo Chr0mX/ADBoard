@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { File as FileIcon, FileArchive, FileAudio, FileText, Folder, Image as ImageIcon, MoreVertical, Package, Video } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { fileKind, formatDate, formatSize, type FileItem, type FileKind } from "@/lib/desk/files-core";
 
@@ -192,14 +193,14 @@ export function FileList(props: FileListProps) {
               on ? "bg-[var(--pc-signal)]/12" : "hover:bg-[var(--pc-line)]/30",
             )}
           >
-            <input
-              type="checkbox"
-              checked={on}
-              aria-label={`Select ${item.name}`}
-              onChange={() => undefined}
-              onClick={(event) => props.onToggle(item, event.shiftKey)}
-              className={cn("size-4 shrink-0 accent-[var(--pc-signal)]", !selecting && !on && "max-lg:hidden lg:opacity-40 lg:hover:opacity-100")}
-            />
+            <label className={cn("grid shrink-0 place-items-center pointer-coarse:size-11", !selecting && !on && "max-lg:hidden lg:opacity-40 lg:hover:opacity-100")}>
+              <Checkbox
+                checked={on}
+                aria-label={`Select ${item.name}`}
+                onChange={() => undefined}
+                onClick={(event) => props.onToggle(item, event.shiftKey)}
+              />
+            </label>
             <button
               type="button"
               className="flex min-w-0 flex-1 items-center gap-3 text-left"

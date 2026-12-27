@@ -165,7 +165,7 @@ export function ToolsRail({ view }: { view: ToolsView }) {
         />
         <SwitchRow
           label={streamRow("Stay awake", <Coffee className="size-4" />)}
-          title="Keep the phone awake while connected (does not turn the screen off)"
+          description="Keeps the phone awake while connected"
           checked={stream.stayAwake.on}
           disabled={stream.stayAwake.disabled}
           onChange={(event) => stream.stayAwake.set(event.target.checked)}

@@ -31,7 +31,7 @@ export function PhoneStrip({
   const list = favouritesFirst(devices, favs).filter((device) => !onlyFavs || favs.has(device.id));
   if (list.length === 0 || (!onlyFavs && devices.length < 2)) return null;
   return (
-    <div data-m-strip={onlyFavs ? "favourites" : "phones"} className={cn("flex shrink-0 snap-x gap-2 overflow-x-auto px-3 py-1", className)}>
+    <div data-m-strip={onlyFavs ? "favourites" : "phones"} className={cn("flex shrink-0 snap-x gap-2 overflow-x-auto px-3 py-1.25", className)}>
       {list.map((device) => {
         const online = device.status === "online";
         return (
@@ -42,7 +42,7 @@ export function PhoneStrip({
             aria-pressed={device.id === activeId}
             onClick={() => onPick(device.id)}
             className={cn(
-              "flex min-h-9 shrink-0 snap-start items-center gap-1.5 rounded-lg border px-2.5 text-left text-xs",
+              "pc-hit-area flex min-h-9 shrink-0 snap-start items-center gap-1.5 rounded-lg border px-2.5 text-left text-xs",
               device.id === activeId ? "border-[var(--pc-accent)] bg-[var(--pc-accent-soft)]" : "border-[var(--pc-line)] bg-[var(--pc-panel)]",
               !online && "opacity-60",
             )}
@@ -59,7 +59,7 @@ export function PhoneStrip({
           type="button"
           data-m-strip-all
           onClick={onSelectAllOnline}
-          className="min-h-9 shrink-0 snap-start rounded-lg border border-dashed border-[var(--pc-line)] px-2.5 text-xs text-[var(--pc-ink)]"
+          className="pc-hit-area min-h-9 shrink-0 snap-start rounded-lg border border-dashed border-[var(--pc-line)] px-2.5 text-xs text-[var(--pc-ink)]"
         >
           All online
         </button>

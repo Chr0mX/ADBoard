@@ -6,21 +6,25 @@ import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
 import { useDeskOptional } from "@/components/adboard/desk/desk-context";
+import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
+import { useBackCloses } from "@/hooks/use-back-closes";
+import { useMenuKeys } from "@/hooks/use-menu-keys";
+import { RECOVERY, type RecoveryOp } from "@/lib/ui/phone-recovery";
 
 /**
  * Device actions shared by the floating Tools panel, the desktop More tools
- * popover and taskbar pins, so each runs the same code: restart (confirmed),
- * device information, quick actions and opening the grid Arrangement.
+ * popover and taskbar pins, so each runs the same code: restart and quick
+ * actions (each asks first), device information and the grid Arrangement.
  * Every action goes to the current control targets through the existing
  * device-command API; offline phones are left out by the agent.
  */
 
-export type QuickOp = "reconnect" | "restartAdb" | "shutdown";
+export type QuickOp = RecoveryOp | "shutdown";
 
-export const QUICK_ACTIONS: Array<{ op: QuickOp; label: string; hint: string; confirm?: boolean }> = [
-  { op: "reconnect", label: "Reconnect video", hint: "Restart the live screen session" },
-  { op: "restartAdb", label: "Restart ADB link", hint: "adb reconnect for the phone" },
-  { op: "shutdown", label: "Power off", hint: "Shut the phone down", confirm: true },
+export const QUICK_ACTIONS: Array<{ op: QuickOp; label: string; hint: string }> = [
+  { op: "reconnect", label: RECOVERY.reconnect.label, hint: RECOVERY.reconnect.hint },
+  { op: "restartAdb", label: RECOVERY.restartAdb.label, hint: RECOVERY.restartAdb.hint },
+  { op: "shutdown", label: "Power off", hint: "Shuts the phone down" },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -75,7 +79,7 @@ export function useDeviceActions({
   onShowGrid?: () => void;
 }) {
   const desk = useDeskOptional();
-  const [confirm, setConfirm] = useState<"reboot" | "shutdown" | null>(null);
+  const [confirm, setConfirm] = useState<"reboot" | QuickOp | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const online = targets.filter((d) => d.status === "online");
@@ -110,14 +114,10 @@ export function useDeviceActions({
 
   const quick = useCallback(
     (op: QuickOp) => {
-      if (op === "shutdown") {
-        if (online.length === 0) setNote("No online phone to power off");
-        else setConfirm("shutdown");
-        return;
-      }
-      void run(op);
+      if (online.length === 0) setNote("No online phone to run on");
+      else setConfirm(op);
     },
-    [online.length, run],
+    [online.length],
   );
 
   const rotate = useCallback(() => {
@@ -153,7 +153,15 @@ export function useDeviceActions({
   }, [gridView, onShowGrid]);
 
   const names = online.map((d) => d.name).join(", ");
-  const dialog = confirm ? (
+  const dialog = confirm === "reconnect" || confirm === "restartAdb" ? (
+    <RecoveryDialog
+      reconnect={confirm === "reconnect" ? online : undefined}
+      restartAdb={confirm === "restartAdb" ? online : undefined}
+      busy={busy}
+      onCancel={() => setConfirm(null)}
+      onConfirm={() => void run(confirm)}
+    />
+  ) : confirm ? (
     <ConfirmDialog
       title={confirm === "reboot" ? (online.length > 1 ? `Restart ${online.length} phones?` : "Restart device?") : online.length > 1 ? `Power off ${online.length} phones?` : "Power off device?"}
       body={<p className="[overflow-wrap:anywhere]">{names}</p>}
@@ -181,24 +189,13 @@ export function QuickActionsMenu({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-
   useEffect(() => {
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node;
       if (!ref.current?.contains(target) && !anchor?.contains(target)) onClose();
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // Capture phase: close the popover instead of sending Escape to the phone.
-      event.stopPropagation();
-      onClose();
-    };
     window.addEventListener("pointerdown", onPointer);
-    window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("keydown", onKey, true);
-    };
+    return () => window.removeEventListener("pointerdown", onPointer);
   }, [anchor, onClose]);
 
   useLayoutEffect(() => {
@@ -217,6 +214,9 @@ export function QuickActionsMenu({
     menu.style.top = `${top}px`;
     menu.style.visibility = "visible";
   }, [anchor]);
+  // After the menu is placed: a hidden menu cannot take focus.
+  useMenuKeys(ref, onClose);
+  useBackCloses(onClose);
 
   return createPortal(
     <div
@@ -242,7 +242,7 @@ export function QuickActionsMenu({
         >
           <span className="flex min-w-0 flex-col items-start">
             <span>{item.label}</span>
-            <span className="truncate text-meta text-[var(--pc-muted)]">{item.hint}</span>
+            <span className="text-left text-meta text-[var(--pc-muted)]">{item.hint}</span>
           </span>
         </button>
       ))}

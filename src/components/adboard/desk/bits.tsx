@@ -3,7 +3,10 @@
 import { Check, Minus, X } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useEffect, useId, useRef, useState } from "react";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
+import { useDesk, useDeskOptional } from "@/components/adboard/desk/desk-context";
+import { compareTargets, startingTargets } from "@/lib/ui/control-targets";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import type { Device, DeviceOpResult } from "@/lib/devices/types";
 import { cn, sentenceCase } from "@/lib/utils";
@@ -65,20 +68,68 @@ export function PanelFrame({
   );
 }
 
+/**
+ * Says whether a page's own ticks are still the phones Control drives, and brings those back with one press.
+ * Every page that acts on ticked phones shows it, so none of them drifts away unnoticed.
+ */
+export function ControlTargetsLine({
+  devices,
+  checked,
+  disabled,
+  onUse,
+}: {
+  devices: Device[];
+  checked: ReadonlySet<string>;
+  disabled?: boolean;
+  onUse: (ids: string[]) => void;
+}) {
+  const control = useDeskOptional()?.targets ?? [];
+  const result = compareTargets(devices, checked, control);
+  if (result.state === "none") return null;
+  if (result.state === "same") {
+    return (
+      <p className="text-meta text-[var(--pc-muted)]" data-target-sync="same">
+        The same phones as Control.
+      </p>
+    );
+  }
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg bg-[var(--pc-warn-soft)] px-3 py-1.5 text-xs text-[var(--pc-ink)]"
+      data-target-sync="differs"
+    >
+      <span>Not the same phones as Control ({result.control}).</span>
+      <button
+        type="button"
+        className="pc-toggle pc-toggle-sm"
+        disabled={disabled}
+        onClick={() => onUse(control.filter((phone) => devices.some((device) => device.id === phone.id)).map((phone) => phone.id))}
+        data-use-control-targets
+      >
+        Use Control targets
+      </button>
+    </div>
+  );
+}
+
+/** `compare` off: a list that is not about to act on the phones (a group being put together). */
 export function TargetChecks({
   devices,
   checked,
   onChange,
+  compare = true,
 }: {
   devices: Device[];
   checked: Set<string>;
   onChange: (next: Set<string>) => void;
+  compare?: boolean;
 }) {
   return (
     <fieldset className="flex flex-col gap-1">
  <legend className="mb-1 text-meta text-[var(--pc-muted)]">
         Target devices
       </legend>
+      {compare && <ControlTargetsLine devices={devices} checked={checked} onUse={(ids) => onChange(new Set(ids))} />}
       {devices.map((device) => (
         <label key={device.id} className="pc-choice-row">
           <Checkbox
@@ -101,11 +152,16 @@ export function TargetChecks({
   );
 }
 
-export function useChecked(devices: Device[], preferred: Device[]) {
-  const [checked, setChecked] = useState<Set<string>>(() => {
-    const ids = preferred.length > 0 ? preferred.map((device) => device.id) : devices.slice(0, 1).map((d) => d.id);
-    return new Set(ids);
-  });
+/**
+ * The phones ticked on a page. It starts with the phone the page was opened for, else the ones Control drives, else
+ * `fallback` (the phone shown in Control). From then on the ticks are the page's own; `TargetChecks` says when they
+ * are no longer Control's.
+ */
+export function useTargets(fallback?: Device[]) {
+  const { devices, openedFor, targets, activeDevice } = useDesk();
+  const [checked, setChecked] = useState<Set<string>>(
+    () => new Set(startingTargets(devices, openedFor, targets, fallback ?? (activeDevice ? [activeDevice] : []))),
+  );
   return [checked, setChecked] as const;
 }
 
@@ -193,6 +249,7 @@ export function ConfirmDialog({
   const cancelRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef);
+  useBackCloses(onCancel);
   const titleId = useId();
   const [typed, setTyped] = useState("");
   const phraseOk =
@@ -215,7 +272,7 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-sm rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-4 shadow-lg"
+        className="max-h-full w-full max-w-sm overflow-y-auto rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-4 shadow-lg"
       >
         <h3 id={titleId} className="t-heading text-[var(--pc-ink)]">
           {title}

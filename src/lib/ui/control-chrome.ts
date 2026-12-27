@@ -10,7 +10,7 @@ export const PC_HIT_LABELED = "pc-toggle pc-toggle-md";
 
 /** Responsive docked tool: square on narrow, labeled 44px on lg+. */
 export const PC_HIT_TOOL_RESPONSIVE =
-  "pc-toggle aspect-square h-auto w-full min-w-0 max-w-11 justify-self-center gap-0 p-0 lg:aspect-auto lg:h-11 lg:min-h-11 lg:w-auto lg:max-w-none lg:gap-1.5 lg:px-3";
+  "pc-toggle aspect-square h-auto w-full min-w-0 max-w-11 justify-self-center gap-0 p-0 lg:aspect-auto lg:h-11 lg:min-h-11 lg:w-auto lg:max-w-none lg:gap-1.5 lg:px-3 pointer-coarse:lg:min-w-11";
 
 /** Min 44×44 hit for grid Focus / Exit chrome. */
 export const PC_HIT_MIN = "pc-toggle pc-toggle-md";

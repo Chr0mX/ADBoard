@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { KeyRound } from "lucide-react";
+import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { Button } from "@/components/ui/button";
 import { SESSION_ENDED_EVENT, changePassword, fetchAgentSession, signIn, signInWithPasskey, signOut, type AgentSession } from "@/lib/api/auth";
@@ -491,6 +492,7 @@ function AccountDialog({
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef);
+  useBackCloses(onClose, !forced);
 
   useEffect(() => {
     if (forced) return;

@@ -9,6 +9,8 @@ import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { ControllersBody, NodeModeBody } from "@/components/adboard/desk/node-settings";
 import { EmptyState } from "@/components/adboard/desk/bits";
 import { WirelessAdb } from "@/components/adboard/wireless-adb";
+import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
+import { RECOVERY } from "@/lib/ui/phone-recovery";
 import { BrandMark } from "@/components/brand/brand-logo";
 import { sentenceCase } from "@/lib/utils";
 
@@ -86,11 +88,13 @@ function Status() {
 function Phones({ admin }: { admin: boolean }) {
   const { value: devices, error } = usePolled<Device[]>(loadDevices);
   const [note, setNote] = useState<string | null>(null);
+  const [asking, setAsking] = useState<Device | null>(null);
   const reconnect = async (device: Device) => {
+    setAsking(null);
     try {
       const response = await devicesClient.runCommand([device], "reconnect");
       const failed = response.results.find((r) => !r.ok);
-      setNote(failed ? failed.error || "Failed" : `Reconnect sent to ${device.name}.`);
+      setNote(failed ? failed.error || "Failed" : `${RECOVERY.reconnect.label}: sent to ${device.name}.`);
     } catch (failed) {
       setNote(failed instanceof Error ? failed.message : "Request failed");
     }
@@ -114,8 +118,8 @@ function Phones({ admin }: { admin: boolean }) {
                   {sentenceCase(device.status)}
                 </span>
                 {admin && (
-                  <button type="button" className="h-11 rounded-lg border border-[var(--pc-line)] px-3 text-sm" onClick={() => void reconnect(device)}>
-                    Reconnect
+                  <button type="button" className="h-11 rounded-lg border border-[var(--pc-line)] px-3 text-sm" onClick={() => setAsking(device)}>
+                    {RECOVERY.reconnect.label}
                   </button>
                 )}
               </span>
@@ -124,6 +128,7 @@ function Phones({ admin }: { admin: boolean }) {
         </ul>
         {note && <p className={muted} role="status">{note}</p>}
         {error && <p className="text-xs text-[var(--pc-warn)]">{error}</p>}
+        {asking && <RecoveryDialog reconnect={[asking]} onCancel={() => setAsking(null)} onConfirm={() => void reconnect(asking)} />}
       </section>
       {admin && (
         <section className={card}>
