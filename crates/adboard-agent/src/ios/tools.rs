@@ -5,13 +5,27 @@
 //! Python install) or `none` (fine). `start_download()` runs one download in the background;
 //! `status()` reports its progress. Nothing here touches Android.
 
+use super::fetch::Rules;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-pub const WDA_URL: &str = "https://github.com/appium/WebDriverAgent/releases/latest/download/WebDriverAgentRunner-Runner.zip";
+/// The fetch scripts' pins, so a version and its checksum are changed in one place (docs/deployment.md).
+const PINNED_VERSIONS: &str = include_str!("../../../../scripts/deps.versions");
+const PINNED_SUMS: &str = include_str!("../../../../scripts/deps.sha256");
+
+const WDA_FILE: &str = "WebDriverAgentRunner-Runner.zip";
+/// Not pinned: BtbN replaces this build every day and deletes dated ones after a while, so a recorded checksum would soon
+/// refuse every download.
 pub const FFMPEG_WINDOWS_URL: &str =
     "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip";
+
+/// The address and SHA-256 of the pinned WebDriverAgent.
+fn wda_release() -> Option<(String, &'static str)> {
+    let version = PINNED_VERSIONS.lines().find_map(|l| l.trim().strip_prefix("WDA_PINNED="))?;
+    let sum = PINNED_SUMS.lines().filter_map(|l| l.split_once("  ")).find(|(_, name)| name.trim() == WDA_FILE)?.0;
+    Some((format!("https://github.com/appium/WebDriverAgent/releases/download/v{version}/{WDA_FILE}"), sum))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -93,6 +107,7 @@ pub(crate) fn pmd3_state(tools: &Path) -> Pmd3State {
             Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(25)),
             _ => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Pmd3State::Broken;
             }
         }
@@ -260,11 +275,13 @@ pub fn start_download(tool: &str) -> Result<(), String> {
 /// `url_override` is for tests (a local http server); production always uses the fixed URLs.
 pub async fn run(tool: &str, tools: &Path, url_override: Option<&str>) -> Result<String, String> {
     std::fs::create_dir_all(tools).map_err(|e| format!("cannot create {}: {e}", tools.display()))?;
-    let allow_http = url_override.is_some();
+    let local = url_override.is_some();
     match tool {
         "wda" => {
             let zip = tools.join("wda-download.zip");
-            fetch_with_progress(url_override.unwrap_or(WDA_URL), &zip, allow_http).await?;
+            let (url, sum) = wda_release().ok_or("no WebDriverAgent version is recorded in scripts/deps.versions")?;
+            let rules = Rules { sha256: (!local).then_some(sum), local };
+            fetch_with_progress(url_override.unwrap_or(&url), &zip, rules).await?;
             set_job(|j| j.message = "Building the .ipa".into());
             let dest = wda_ipa_path(tools);
             let (zip2, dest2) = (zip.clone(), dest.clone());
@@ -278,7 +295,7 @@ pub async fn run(tool: &str, tools: &Path, url_override: Option<&str>) -> Result
                 return Err("ffmpeg is downloaded on Windows only. Install it with your package manager".into());
             }
             let zip = tools.join("ffmpeg-download.zip");
-            fetch_with_progress(url_override.unwrap_or(FFMPEG_WINDOWS_URL), &zip, allow_http).await?;
+            fetch_with_progress(url_override.unwrap_or(FFMPEG_WINDOWS_URL), &zip, Rules { sha256: None, local }).await?;
             set_job(|j| j.message = "Unpacking".into());
             let dest = tools.join("ffmpeg");
             let (zip2, dest2) = (zip.clone(), dest.clone());
@@ -300,6 +317,7 @@ pub async fn run(tool: &str, tools: &Path, url_override: Option<&str>) -> Result
             run_tool(make, "cannot create the Python environment").await?;
             let venv_py = venv_python(tools);
             set_job(|j| j.message = "Installing pymobiledevice3 with pip (this takes a minute)".into());
+            // Not pinned: pip checks each package against the index, but a full hash list would differ per system and Python.
             let mut pip = tokio::process::Command::new(&venv_py);
             pip.args(["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "pymobiledevice3>=11.50"]).stdin(std::process::Stdio::null());
             run_tool(pip, "pip failed").await?;
@@ -318,6 +336,8 @@ pub async fn run(tool: &str, tools: &Path, url_override: Option<&str>) -> Result
 
 /// Run a command to the end; on failure return `what` plus the last lines of its error output.
 async fn run_tool(mut cmd: tokio::process::Command, what: &str) -> Result<(), String> {
+    // An install does not go on after ADBoard was stopped. The next one starts with a clean environment.
+    cmd.kill_on_drop(true);
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000);
     let out = cmd.output().await.map_err(|e| format!("{what}: {e}"))?;
@@ -329,8 +349,8 @@ async fn run_tool(mut cmd: tokio::process::Command, what: &str) -> Result<(), St
     Err(format!("{what}: {}", tail.into_iter().rev().collect::<Vec<_>>().join(" ")))
 }
 
-async fn fetch_with_progress(url: &str, dest: &Path, allow_http: bool) -> Result<(), String> {
-    super::fetch::download(url, dest, allow_http, |done, total| {
+async fn fetch_with_progress(url: &str, dest: &Path, rules: Rules<'_>) -> Result<(), String> {
+    super::fetch::download(url, dest, rules, |done, total| {
         set_job(|j| {
             j.done_bytes = done;
             j.total_bytes = total;
@@ -423,6 +443,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
+
+    const LOCAL: Rules = Rules { sha256: None, local: true };
 
     fn zip_bytes(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -527,7 +549,7 @@ mod tests {
             let port = serve(data.clone(), chunked, hops).await;
             let dest = dir.join(format!("f-{chunked}-{hops}.bin"));
             let mut last = (0, None);
-            let n = super::super::fetch::download(&format!("http://127.0.0.1:{port}/start"), &dest, true, |d, t| last = (d, t)).await.unwrap();
+            let n = super::super::fetch::download(&format!("http://127.0.0.1:{port}/start"), &dest, LOCAL, |d, t| last = (d, t)).await.unwrap();
             assert_eq!(n, data.len() as u64);
             assert_eq!(std::fs::read(&dest).unwrap(), data);
             assert_eq!(last.0, data.len() as u64);
@@ -535,10 +557,51 @@ mod tests {
         }
     }
 
+    /// Refused before anything is asked over the network.
     #[tokio::test]
-    async fn plain_http_is_refused_in_production() {
-        let err = super::super::fetch::download("http://example.com/x", &temp("http").join("x"), false, |_, _| {}).await.unwrap_err();
-        assert!(err.contains("https"), "{err}");
+    async fn only_https_from_the_hosts_the_tools_are_published_on() {
+        let dest = temp("hosts").join("x");
+        let ask = |url: &'static str| super::super::fetch::download(url, &dest, Rules::default(), |_, _| {});
+        assert!(ask("http://github.com/x").await.unwrap_err().contains("https"));
+        for url in ["https://example.com/x", "https://github.com.evil.test/x", "https://github.com@evil.test/x", "https://github.com:8443/x", "https://127.0.0.1/x"] {
+            let err = ask(url).await.unwrap_err();
+            assert!(err.contains("are not allowed"), "{url}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_with_another_checksum_is_deleted() {
+        let dir = temp("sum");
+        let port = serve(b"tampered".to_vec(), false, 1).await;
+        let url = format!("http://127.0.0.1:{port}/x");
+        // Of "tampered", from sha256sum.
+        let right = "d121be3103007b41edf96f8262925f8c7d61894afe9a041843b631f69445bc57";
+        let wrong = "0".repeat(64);
+        let err = super::super::fetch::download(&url, &dir.join("a.zip"), Rules { sha256: Some(&wrong), local: true }, |_, _| {}).await.unwrap_err();
+        assert!(err.contains(right) && err.contains("deleted"), "{err}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "neither the file nor its .part is left");
+        super::super::fetch::download(&url, &dir.join("a.zip"), Rules { sha256: Some(right), local: true }, |_, _| {}).await.unwrap();
+        assert_eq!(std::fs::read(dir.join("a.zip")).unwrap(), b"tampered");
+    }
+
+    #[test]
+    fn webdriveragent_is_pinned_with_its_checksum() {
+        let (url, sum) = wda_release().expect("a version and a sum in scripts/deps.versions and scripts/deps.sha256");
+        assert!(url.starts_with("https://github.com/appium/WebDriverAgent/releases/download/v") && url.ends_with(WDA_FILE) && !url.contains("latest"), "{url}");
+        assert!(sum.len() == 64 && sum.chars().all(|c| c.is_ascii_hexdigit()), "{sum}");
+    }
+
+    /// For whoever moves the pin: set `ADBOARD_TEST_WDA_ZIP` to the file of the new release.
+    #[test]
+    fn the_pinned_file_has_the_recorded_checksum_and_becomes_an_ipa() {
+        use sha2::Digest;
+        let Some(file) = std::env::var_os("ADBOARD_TEST_WDA_ZIP").map(PathBuf::from) else { return };
+        let got: String = sha2::Sha256::digest(std::fs::read(&file).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(got, wda_release().unwrap().1);
+        let ipa = temp("real-wda").join("w.ipa");
+        build_ipa(&file, &ipa).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&ipa).unwrap()).unwrap();
+        assert!(zip.by_name("Payload/WebDriverAgentRunner-Runner.app/Info.plist").is_ok());
     }
 
     #[tokio::test]

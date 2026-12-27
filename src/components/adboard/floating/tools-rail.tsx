@@ -45,7 +45,10 @@ const samePlace = (a: Place | null, b: Place) => a !== null && a.top === b.top &
 /** Tools as a narrow rail on the right edge. Each group opens its list beside it. */
 export function ToolsRail({ view }: { view: ToolsView }) {
   const { tools, stream, pin, pages } = view;
-  const [group, setGroup] = useState<Group | null>(null);
+  const [chosen, setGroup] = useState<Group | null>(null);
+  // An iPhone has no stream options: its rail has no Stream, also when that list was open for the phone before.
+  const groups = stream.available ? GROUPS : GROUPS.filter((entry) => entry.id !== "stream");
+  const group = groups.some((entry) => entry.id === chosen) ? chosen : null;
   const band = useToolsBand(RAIL_WIDTH);
   const railRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -203,7 +206,7 @@ export function ToolsRail({ view }: { view: ToolsView }) {
           visibility: railPlace ? undefined : "hidden",
         }}
       >
-        {GROUPS.map(({ id, label, Icon }) => (
+        {groups.map(({ id, label, Icon }) => (
           <button
             key={id}
             ref={(element) => {

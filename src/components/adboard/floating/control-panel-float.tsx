@@ -30,12 +30,14 @@ interface ControlPanelFloatProps {
   replaying: boolean;
   refreshing: boolean;
   installing: boolean;
+  /** Off for an iPhone: it has no quality, audio, screen-off or stay-awake setting. */
+  streamOptions: boolean;
   onKeyboardChange: (on: boolean) => void;
   onMouseChange: (on: boolean) => void;
   onRecordToggle: () => void;
   onReplay: () => void;
   onRefresh: () => void;
-  onInstallFile: (file: File) => void;
+  onInstallFile?: (file: File) => void;
   onOpenDevices: () => void;
   onOpenMacros?: () => void;
   cursorMode?: boolean;
@@ -63,6 +65,7 @@ export function ControlPanelFloat({
   statsMode,
   onStatsModeChange,
   gridView = false,
+  streamOptions,
   cursorMode = false,
   fullscreen = false,
   pip = false,
@@ -128,11 +131,12 @@ export function ControlPanelFloat({
       onPages: setPagesOpen,
     }),
     stream: {
+      available: streamOptions,
       quality: options.quality,
       setQuality: (quality) => change({ ...options, quality }),
       offline,
       custom:
-        options.quality === "custom"
+        streamOptions && options.quality === "custom"
           ? {
               maxSize: options.maxSize ?? 0,
               mbps: (options.videoBitRate ?? 0) / 1_000_000,

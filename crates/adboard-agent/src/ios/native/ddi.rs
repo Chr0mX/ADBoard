@@ -46,6 +46,9 @@ pub async fn fetch_assets(
     progress: &(dyn Fn(String) + Send + Sync),
 ) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    // Two phones can need it at the same time: the second waits, and then finds the files.
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _turn = ONE_AT_A_TIME.lock().await;
     for name in FILES {
         let dest = dir.join(name);
         if std::fs::metadata(&dest).is_ok_and(|m| m.len() > 0) {
@@ -53,7 +56,10 @@ pub async fn fetch_assets(
         }
         progress(format!("Downloading the Developer Disk Image: {name}"));
         let url = format!("{}/{name}", base_url.trim_end_matches('/'));
-        super::super::fetch::download(&url, &dest, allow_http, |_, _| {})
+        // No recorded sums: the repository replaces these files with each Xcode. Apple's signature is what counts, and the
+        // phone checks it before it takes the image.
+        let rules = super::super::fetch::Rules { local: allow_http, sha256: None };
+        super::super::fetch::download(&url, &dest, rules, |_, _| {})
             .await
             .map_err(|e| {
                 format!("cannot download {name} from the DeveloperDiskImage repository: {e}")

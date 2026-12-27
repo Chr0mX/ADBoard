@@ -21,12 +21,14 @@ export interface FloatingLayerProps {
   replaying: boolean;
   refreshing: boolean;
   installing: boolean;
+  /** Off for an iPhone: it has no quality, audio, screen-off or stay-awake setting. */
+  streamOptions: boolean;
   onKeyboardChange: (on: boolean) => void;
   onMouseChange: (on: boolean) => void;
   onRecordToggle: () => void;
   onReplay: () => void;
   onRefresh: () => void;
-  onInstallFile: (file: File) => void;
+  onInstallFile?: (file: File) => void;
   onOpenDevices: () => void;
   onOpenMacros?: () => void;
   cursorMode?: boolean;
@@ -71,6 +73,7 @@ export function FloatingLayer(props: FloatingLayerProps) {
         replaying={props.replaying}
         refreshing={props.refreshing}
         installing={props.installing}
+        streamOptions={props.streamOptions}
         onKeyboardChange={props.onKeyboardChange}
         onMouseChange={props.onMouseChange}
         onRecordToggle={props.onRecordToggle}

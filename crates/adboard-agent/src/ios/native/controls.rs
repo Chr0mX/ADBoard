@@ -496,11 +496,9 @@ mod tests {
             (35, 32768)
         );
         // Turning twice (left then the opposite right) gets back to the start.
-        for o in [Orientation::LandscapeLeft, Orientation::LandscapeRight] {
-            let p = (1234, 40000);
-            let n = o.to_native(p);
-            assert!(n.0 <= u16::MAX && n.1 <= u16::MAX);
-        }
+        let (left, right) = (Orientation::LandscapeLeft, Orientation::LandscapeRight);
+        assert_eq!(right.to_native(left.to_native((1234, 40000))), (1234, 40000));
+        assert_eq!(left.to_native(right.to_native((1234, 40000))), (1234, 40000));
         // The same Home gesture in landscape moves along the phone's x axis.
         let s = steps(plan(SystemControl::Home, Orientation::LandscapeLeft));
         assert_eq!(s[0].contact.x, 65500);

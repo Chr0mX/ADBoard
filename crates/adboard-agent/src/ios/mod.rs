@@ -3,15 +3,17 @@
 //!
 //! `wda` is the HTTP client; nothing here needs a real phone to test.
 
-// Parts of the WDA client (typing, volume, lock...) are used once input is routed to iPhones.
 #![allow(dead_code)]
 
+#[cfg(test)]
+pub(crate) mod fake_wda;
 pub mod fetch;
 pub mod input;
 pub mod native;
 pub mod manager;
 pub mod pmd3;
 pub mod runner;
+pub mod tie;
 pub mod tools;
 pub mod video;
 pub mod wda;

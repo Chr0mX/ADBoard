@@ -91,6 +91,7 @@ pub async fn start_ios_pump(hub: Arc<VideoHub>, serial: String, ffmpeg: &Path, m
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     let mut child = cmd.spawn().map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+    super::tie::to_agent(&child);
     let stdout = child.stdout.take().ok_or_else(|| "ffmpeg output is missing".to_string())?;
     let mut stderr = child.stderr.take();
 

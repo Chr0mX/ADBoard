@@ -17,6 +17,7 @@ import { parseMobileStatsMode } from "@/lib/ui/mobile-stats-mode";
 import { SwitchRow } from "@/components/ui/switch";
 import { TaskbarEditor, TaskbarReset } from "@/components/adboard/taskbar-editor";
 import { useDesk } from "@/components/adboard/desk/desk-context";
+import { androidPhones, isIphone } from "@/lib/devices/phone-kind";
 import { PanelFrame } from "@/components/adboard/desk/bits";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
@@ -42,13 +43,17 @@ const CARD_TITLE = "t-heading text-[var(--pc-ink)]";
 /** Stream options for the target phones. */
 export function StreamBody() {
   const desk = useDesk();
-  const target = desk.activeDevice ?? desk.targets[0] ?? null;
+  const targets = androidPhones(desk.targets);
+  const target = (isIphone(desk.activeDevice) ? null : desk.activeDevice) ?? targets[0] ?? null;
   return (
     <>
       <p className="text-xs text-[var(--pc-muted)]">
-        Quality, audio and screen-off for {desk.targets.length > 1 ? `${desk.targets.length} target phones` : target?.name ?? "the selected phone"}. Size on all phones and Quiet Mode change every online phone.
+        {!target && isIphone(desk.activeDevice)
+          ? `${desk.activeDevice?.name} is an iPhone: it has no quality, audio, screen-off or stay-awake setting.`
+          : `Quality, audio and screen-off for ${targets.length > 1 ? `${targets.length} target phones` : (target?.name ?? "the selected phone")}.`}{" "}
+        Size on all phones and Quiet Mode change every online Android phone.
       </p>
-      <ScrcpyOptions targetIds={desk.targets.map((d) => d.id)} serial={target?.serial ?? null} disabled={!target} repeat />
+      <ScrcpyOptions targetIds={targets.map((d) => d.id)} serial={target?.serial ?? null} disabled={!target} repeat />
     </>
   );
 }

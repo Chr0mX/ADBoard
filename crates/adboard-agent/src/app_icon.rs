@@ -620,6 +620,9 @@ async fn read_from_phone(state: &AppState, query: &IconQuery) -> Result<(Result<
     } else {
         let adb = state.inner.adb_path.clone().ok_or("no adb: the mock fleet has no apps")?;
         let serial = crate::virtual_display::phone_serial(&query.serial);
+        if crate::ios::is_ios_serial(serial) {
+            return Err("reading apps is not available for iPhones".into());
+        }
         let listed = crate::device_ops::adb_text(&adb, &["-s".into(), serial.into(), "shell".into(), format!("pm path {}", query.package)]).await?;
         let remote = apk_path(&listed).ok_or("the app isn't installed on this phone")?;
         let _ = std::fs::create_dir_all(temp.parent().unwrap_or(Path::new(".")));

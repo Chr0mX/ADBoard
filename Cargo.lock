@@ -40,6 +40,7 @@ dependencies = [
  "webauthn-authenticator-rs",
  "webauthn-rs",
  "webpki-roots 1.0.9",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

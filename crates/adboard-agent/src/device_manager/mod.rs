@@ -512,9 +512,14 @@ impl AppState {
         &self,
         body: ScrcpyOptionsRequest,
     ) -> Result<ScrcpyOptionsResponse, String> {
-        let devices = self.resolve_targets(&body.target_ids).await?;
+        let mut devices = self.resolve_targets(&body.target_ids).await?;
         if devices.is_empty() {
             return Err("no online targets".into());
+        }
+        // An iPhone has no scrcpy: a new quality would only restart its picture.
+        devices.retain(|d| !is_iphone(d));
+        if devices.is_empty() {
+            return Err("changing stream options is not available for iPhones".into());
         }
         let quality = SessionManager::parse_quality(&body.quality)?.to_string();
         let prefs = ScrcpyPrefs {
@@ -765,6 +770,18 @@ fn op_done(device: &Device) -> DeviceOpResult {
         output: None,
         error: None,
     }
+}
+
+pub(crate) fn is_iphone(device: &Device) -> bool {
+    device.platform == adboard_protocol::Platform::Ios
+}
+
+/// `Err` for an iPhone: `what` is built on adb or scrcpy, which it does not have.
+fn android_only(device: &Device, what: &str) -> Result<(), String> {
+    if is_iphone(device) {
+        return Err(format!("{what} is not available for iPhones"));
+    }
+    Ok(())
 }
 
 fn op_ok(device: &Device, output: String) -> DeviceOpResult {

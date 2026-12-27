@@ -91,6 +91,7 @@ pub async fn start_hevc_pump(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
+    super::super::tie::to_agent(&child);
     let mut stdin = child
         .stdin
         .take()
@@ -319,6 +320,31 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         assert!(pump.is_finished(), "the pump ended after the turn");
+        pump.stop().await;
+    }
+
+    /// An unplugged iPhone sends nothing more. The pump has to end by itself: its ffmpeg would wait for more input for ever.
+    #[tokio::test]
+    async fn the_end_of_the_phones_stream_ends_the_pump() {
+        let Some(ffmpeg) = crate::video::ffmpeg_binary() else {
+            return;
+        };
+        let Some(clip) = hevc_clip(&ffmpeg, "202x438") else {
+            return;
+        };
+        let feed = HevcFeed::new();
+        feed.publish(&clip);
+        let hub = VideoHub::new();
+        let pump = start_hevc_pump(hub.clone(), "native-gone".into(), &ffmpeg, feed.clone(), 30)
+            .await
+            .expect("starts");
+        assert!(!pump.is_finished());
+        feed.close();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while !pump.is_finished() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(pump.is_finished(), "the pump ended with the phone's stream");
         pump.stop().await;
     }
 

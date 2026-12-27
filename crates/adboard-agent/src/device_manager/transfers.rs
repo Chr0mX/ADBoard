@@ -16,11 +16,16 @@ impl AppState {
             return Err("no online targets for install".into());
         }
 
+        let mut results = Vec::new();
+        let mut ids = Vec::new();
         let local_serials = self.local_serial_set().await;
         let mut local_group = Vec::new();
         let mut by_remote: HashMap<String, Vec<Device>> = HashMap::new();
         for d in devices {
-            if local_serials.contains(&d.serial) {
+            if let Err(why) = android_only(&d, "installing an APK") {
+                ids.push(d.id.clone());
+                results.push(install_error(&d, why));
+            } else if local_serials.contains(&d.serial) {
                 local_group.push(d);
             } else {
                 by_remote
@@ -30,8 +35,6 @@ impl AppState {
             }
         }
 
-        let mut results = Vec::new();
-        let mut ids = Vec::new();
         if !local_group.is_empty() {
             for d in &local_group {
                 ids.push(d.id.clone());
@@ -198,6 +201,9 @@ impl AppState {
             run,
             fanout::TRANSFER_LIMIT,
             |device| async move {
+                if let Err(why) = android_only(&device, "copying files") {
+                    return op_error(&device, why);
+                }
                 let phone = virtual_display::phone_serial(&device.serial);
                 match crate::device_ops::adb_push(adb_ref, phone, local_ref, dest_ref, conflict)
                     .await
@@ -238,6 +244,7 @@ impl AppState {
         let Some(device) = devices.into_iter().next() else {
             return Err("device is not online".into());
         };
+        android_only(&device, "copying files")?;
         let Some(adb) = self.inner.adb_path.clone() else {
             return Err("adb is not available".into());
         };

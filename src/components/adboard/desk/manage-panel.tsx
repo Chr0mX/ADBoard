@@ -6,6 +6,7 @@ import { devicesClient } from "@/lib/api/client";
 import { WirelessAdb } from "@/components/adboard/wireless-adb";
 import { PhoneTweaksPanel } from "@/components/adboard/desk/phone-tweaks";
 import { IosPhonesCard } from "@/components/adboard/desk/ios-phones-card";
+import { androidPhones, canDo, isIphone, leftOutLine } from "@/lib/devices/phone-kind";
 import type { Device } from "@/lib/devices/types";
 import { displayWarning, phoneCount } from "@/lib/devices/virtual-display";
 import { DeviceInformation } from "@/components/adboard/desk/device-information";
@@ -38,6 +39,13 @@ const ANDROID_TABS = TABS.filter((item) => item.id !== "iphone");
 /** Only these act on the ticked phones; the others show one phone, or none. */
 const BATCH_TABS: ReadonlySet<string> = new Set(["actions", "tweaks"]);
 
+const ACTIONS: Array<{ op: RecoveryOp | "reboot" | "shutdown"; label: string }> = [
+  { op: "reconnect", label: RECOVERY.reconnect.label },
+  { op: "restartAdb", label: RECOVERY.restartAdb.label },
+  { op: "reboot", label: "Reboot" },
+  { op: "shutdown", label: "Shutdown" },
+];
+
 export function ManagePanel() {
   const desk = useDesk();
   const [tab, setTab] = useState(desk.focusTool && TABS.some((item) => item.id === desk.focusTool) ? desk.focusTool : "info");
@@ -60,20 +68,25 @@ export function ManagePanel() {
     if (activeId) setInspectId(activeId);
   }
 
-  const targets = picked(desk.devices, checked);
+  // The tweaks are Android settings; Reconnect video is for iPhones too.
+  const listed = tab === "tweaks" ? androidPhones(desk.devices) : desk.devices;
+  const ticked = picked(listed, checked);
+  const targets = confirm ? ticked.filter((device) => canDo(confirm, device)) : ticked;
+  const leftOut = leftOutLine(ticked.filter((device) => !targets.includes(device)));
+  const onlyIphones = ticked.length > 0 && ticked.every(isIphone);
   const phones = phoneCount(targets);
   const displayNote = confirm === "reboot" || confirm === "shutdown" ? displayWarning(confirm, targets) : null;
 
   function ask(op: NonNullable<typeof confirm>) {
-    if (targets.length > 0) setConfirm(op);
+    if (ticked.length > 0) setConfirm(op);
     else setRows([{ deviceId: "none", deviceName: "No phone", state: "skipped", detail: "Tick at least one phone first." }]);
   }
 
-  async function run(op: string, arg?: string, arg2?: string) {
+  async function run(op: NonNullable<typeof confirm>) {
     setBusy(true);
     try {
-      const response = await devicesClient.runCommand(targets, op, arg, arg2);
-      setRows(rowsFromCommand(desk.devices, checked, response.results));
+      const response = await devicesClient.runCommand(targets, op);
+      setRows(rowsFromCommand(desk.devices, new Set(targets.map((device) => device.id)), response.results));
     } catch (error) {
       setRows([
         {
@@ -107,17 +120,21 @@ export function ManagePanel() {
       <div className="flex flex-col gap-4">
         {BATCH_TABS.has(tab) && (
           <div className="rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4" data-batch-select>
-            <p className="mb-2 t-heading text-[var(--pc-ink)]">Batch selected ({targets.length})</p>
-            <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} />
+            <p className="mb-2 t-heading text-[var(--pc-ink)]">Batch selected ({ticked.length})</p>
+            <TargetChecks devices={listed} checked={checked} onChange={setChecked} />
           </div>
         )}
         <div className="flex flex-col gap-3">
           {tab === "actions" && (
-            <div className="flex flex-wrap gap-2">
-              <Action label={RECOVERY.reconnect.label} disabled={busy} onClick={() => ask("reconnect")} />
-              <Action label={RECOVERY.restartAdb.label} disabled={busy} onClick={() => ask("restartAdb")} />
-              <Action label="Reboot" disabled={busy} onClick={() => ask("reboot")} />
-              <Action label="Shutdown" disabled={busy} onClick={() => ask("shutdown")} />
+            <div className="flex flex-wrap items-center gap-2">
+              {ACTIONS.map((item) => (
+                <Action key={item.op} label={item.label} disabled={busy || (onlyIphones && item.op !== "reconnect")} onClick={() => ask(item.op)} />
+              ))}
+              {onlyIphones && (
+                <p className="w-full text-meta text-[var(--pc-muted)]" data-actions-iphone>
+                  An iPhone can only be reconnected from here. The other actions are for Android phones.
+                </p>
+              )}
             </div>
           )}
           {tab === "info" && (
@@ -130,7 +147,7 @@ export function ManagePanel() {
               <WirelessAdb initialOpen />
             </section>
           )}
-          {tab === "tweaks" && <PhoneTweaksPanel devices={targets} />}
+          {tab === "tweaks" && <PhoneTweaksPanel devices={ticked} />}
           {tab === "iphone" && <IosPhonesCard />}
           <ResultList rows={rows} />
           <RecoveryList />
@@ -140,6 +157,7 @@ export function ManagePanel() {
         <RecoveryDialog
           reconnect={confirm === "reconnect" ? targets : undefined}
           restartAdb={confirm === "restartAdb" ? targets : undefined}
+          leftOut={leftOut}
           busy={busy}
           onCancel={() => setConfirm(null)}
           onConfirm={() => void run(confirm)}
@@ -162,6 +180,7 @@ export function ManagePanel() {
                 {targets.map((device) => device.name).join(", ") || "No devices selected"}
               </p>
               {displayNote && <p>{displayNote}</p>}
+              {leftOut && <p>{leftOut}</p>}
               {phones > 1 && (
                 <p className="text-[var(--pc-warn)]">
                   This affects every checked phone. It cannot be undone from here.
@@ -238,7 +257,9 @@ function RecoveryList() {
           <div className="mt-2 flex flex-wrap gap-2">
             {/* This phone is offline: there is nothing running on it to interrupt, so these do not ask. */}
             <Action label={RECOVERY.reconnect.label} disabled={busyId === device.id} onClick={() => void recover(device, "reconnect")} />
-            <Action label={RECOVERY.restartAdb.label} disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
+            {canDo("restartAdb", device) && (
+              <Action label={RECOVERY.restartAdb.label} disabled={busyId === device.id} onClick={() => void recover(device, "restartAdb")} />
+            )}
             <Action label="View logs" onClick={() => desk.open("developer", "logs", device.id)} />
           </div>
           {notes[device.id] && <p className="mt-1 text-xs text-[var(--pc-muted)]">{notes[device.id]}</p>}

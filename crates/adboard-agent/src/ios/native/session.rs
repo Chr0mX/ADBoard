@@ -188,6 +188,15 @@ impl Session {
 
 pub type Progress = Arc<dyn Fn(Stage) + Send + Sync>;
 
+/// Ends the picture feed with the session's thread, however that ends.
+struct EndOfStream(Arc<HevcFeed>);
+
+impl Drop for EndOfStream {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 /// Start a session for `udid` on its own thread. Returns at once; `progress` reports the stages.
 pub fn start(
     udid: String,
@@ -198,12 +207,14 @@ pub fn start(
     let (tx, rx) = mpsc::unbounded_channel();
     let (end_tx, end_rx) = oneshot::channel();
     let thread_feed = feed.clone();
+    let ends = EndOfStream(feed.clone());
     std::thread::Builder::new()
         .name(format!(
             "ios-native-{}",
             udid.chars().take(8).collect::<String>()
         ))
         .spawn(move || {
+            let _ends = ends;
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()

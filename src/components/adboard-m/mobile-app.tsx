@@ -21,7 +21,7 @@ import { SettingsPanel } from "@/components/adboard/desk/settings-panel";
 import { StoragePanel } from "@/components/adboard/desk/storage-panel";
 import { MacrosMobile } from "@/components/adboard-m/macros-mobile";
 import { MacroDock } from "@/components/adboard/macros/macro-dock";
-import { AdminPhonesOnly, DESK_SECTIONS, DeskProvider, asSection, useSectionAllowed, useVisibleSections, type DeskSection } from "@/components/adboard/desk/desk-context";
+import { AdminPhonesOnly, AndroidPhonesOnly, DESK_SECTIONS, DeskProvider, asSection, useSectionAllowed, useVisibleSections, type DeskSection } from "@/components/adboard/desk/desk-context";
 import { GroupsPanel } from "@/components/adboard/desk/groups-panel";
 import { UsersPanel } from "@/components/adboard/desk/users-panel";
 import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
@@ -283,10 +283,16 @@ export function MobileApp({ children }: { children?: ReactNode }) {
               )}
               {section === "apps" && (
                 <AdminPhonesOnly>
-                  <AppsPanelMobile />
+                  <AndroidPhonesOnly>
+                    <AppsPanelMobile />
+                  </AndroidPhonesOnly>
                 </AdminPhonesOnly>
               )}
-              {section === "files" && <FilesPanel />}
+              {section === "files" && (
+                <AndroidPhonesOnly>
+                  <FilesPanel />
+                </AndroidPhonesOnly>
+              )}
               {section === "macros" && <MacrosMobile />}
               {section === "automate" && <AutomatePanel />}
               {section === "developer" && <DeveloperPanel />}

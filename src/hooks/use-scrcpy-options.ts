@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useDeviceAudio } from "@/hooks/use-device-audio";
 import { useDeskOptional } from "@/components/adboard/desk/desk-context";
 import { canAdminister } from "@/lib/access/access-core";
+import { isIphone } from "@/lib/devices/phone-kind";
 import {
   postScrcpyOptions,
   type ScrcpyOptionsPayload,
@@ -121,8 +122,11 @@ export function useScrcpyOptions({
   const [note, setNote] = useState<string | null>(null);
   const audio = useDeviceAudio(serial, options.audio && !disabled);
   const desk = useDeskOptional();
+  const phoneOf = (id: string) => desk?.devices.find((device) => device.id === id);
+  // An iPhone has no scrcpy: these options would only restart its picture.
+  const androidIds = targetIds.filter((id) => !isIphone(phoneOf(id)));
   // Stream settings are for a phone's Full Admin: never ask the agent to change them on a phone this person may only watch or drive.
-  const adminIds = targetIds.filter((id) => canAdminister(desk?.devices.find((device) => device.id === id)));
+  const adminIds = androidIds.filter((id) => canAdminister(phoneOf(id)));
   const ids = adminIds.join(",");
   const syncedIds = useRef("");
 
@@ -135,9 +139,9 @@ export function useScrcpyOptions({
   const apply = async (next: ScrcpyOptionsPayload) => {
     const prev = options;
     writeOpts(next);
-    if (targetIds.length === 0) return;
+    if (androidIds.length === 0) return;
     try {
-      const result = await postScrcpyOptions(targetIds, next);
+      const result = await postScrcpyOptions(androidIds, next);
       const error = firstError(result.results);
       if (allFailed(result.results)) {
         // No phone took the change: put the switch back instead of showing a state nothing is in.

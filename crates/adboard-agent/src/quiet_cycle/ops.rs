@@ -1,6 +1,14 @@
 //! Sending the changes: one round of sound and screen operations for the phones that still need them.
 use super::*;
 
+/// The phones the cycle is about: online, and not an iPhone, whose sound and screen cannot be switched.
+pub(super) fn phones_to_quiet(devices: &[Device]) -> Vec<&Device> {
+    devices
+        .iter()
+        .filter(|d| d.status == DeviceStatus::Online && !crate::device_manager::is_iphone(d))
+        .collect()
+}
+
 /// Send the sound and screen changes for one group of phones that all want the same state:
 /// sound muted (`mute_on`) or restored, screen off (`screen_off`) or on. Returns, per phone,
 /// whether each operation succeeded (only for the ones asked for).
@@ -130,10 +138,7 @@ pub async fn reconcile(state: &AppState) {
         status.cycle.phase,
     );
     let devices = state.list_devices().await;
-    let online: Vec<&Device> = devices
-        .iter()
-        .filter(|d| d.status == DeviceStatus::Online)
-        .collect();
+    let online = phones_to_quiet(&devices);
     let serials: Vec<String> = online.iter().map(|d| d.serial.clone()).collect();
     let (audio_todo, screen_todo) = {
         let mut applied = lock(&runtime().applied);

@@ -1640,3 +1640,57 @@ async fn an_agent_without_virtual_displays_is_named_as_too_old() {
     assert!(overview["hosts"][0]["error"].as_str().unwrap().contains("agent upgrade required"), "{overview}");
     assert_eq!(overview["displays"], serde_json::json!([]));
 }
+
+/// Every way the page sends input reaches WebDriverAgent for an iPhone on iOS 26 or older, through the real routes. None
+/// of them needs adb or scrcpy, which this state does not have.
+#[tokio::test]
+async fn the_input_routes_drive_an_older_iphone_through_webdriveragent() {
+    use crate::ios::fake_wda::{fake_wda, older_phone, ready_handle};
+    use serde_json::json;
+    const UDID: &str = "IOS-ROUTES-1";
+    let (port, log) = fake_wda().await;
+    let state = AppState::new(Role::Controller, "ios-input".into(), "ios-input".into(), 0, None);
+    let token = state.api_token().to_string();
+    state.inner.ios.add_for_test(older_phone(UDID), ready_handle(port, (400.0, 800.0)).await);
+    let id = state.list_devices().await.into_iter().find(|d| d.serial == UDID).expect("the iPhone is listed").id;
+    let app = router_with_auth(state, WebAuth::new(None, false));
+
+    let middle = json!({ "x": 0.5, "y": 0.5 });
+    let stroke = json!({ "pointer": 0, "startMs": 0, "durationMs": 100, "points": [{ "x": 0.5, "y": 0.9 }, { "x": 0.5, "y": 0.1 }] });
+    // What is sent, and the last thing WebDriverAgent must have been asked because of it.
+    let cases = [
+        ("/api/input/tap", json!({ "normalized": middle }), "/session/S1/actions"),
+        ("/api/input/pointer", json!({ "phase": "down", "normalized": middle, "frameWidth": 400, "frameHeight": 800 }), ""),
+        ("/api/input/pointer", json!({ "phase": "up", "normalized": middle, "frameWidth": 400, "frameHeight": 800 }), "/session/S1/actions"),
+        ("/api/input/gesture", json!({ "strokes": [stroke] }), "/session/S1/actions"),
+        ("/api/input/nav", json!({ "action": { "type": "home" } }), "/wda/homescreen"),
+        ("/api/input/nav", json!({ "action": { "type": "volume_up" } }), "/session/S1/wda/pressButton"),
+        ("/api/input/nav", json!({ "action": { "type": "power" } }), "/session/S1/wda/lock"),
+        ("/api/input/text", json!({ "text": "hi" }), "/session/S1/wda/keys"),
+        ("/api/input/key", json!({ "action": "down", "keycode": 66 }), "/session/S1/wda/keys"),
+        ("/api/input/clipboard", json!({ "text": "pasted", "paste": true }), "/session/S1/wda/keys"),
+        ("/api/device/command", json!({ "op": "text", "arg": "typed" }), "/session/S1/wda/keys"),
+        ("/api/device/command", json!({ "op": "tap", "arg": "0.5,0.5" }), "/session/S1/actions"),
+    ];
+    for (route, mut body, asked) in cases {
+        body["mode"] = json!("selected");
+        body["targetIds"] = json!([id]);
+        let before = log.lock().unwrap().len();
+        let response = app.clone().oneshot(json_request("POST", route, &token, body.clone())).await.unwrap();
+        let status = response.status();
+        let text = body_text(response).await;
+        assert_eq!(status, StatusCode::OK, "{route} {body}: {text}");
+        assert!(!text.contains("error") && !text.contains("\"ok\":false"), "{route} {body}: {text}");
+        let sent: Vec<String> = log.lock().unwrap()[before..].iter().map(|(path, _)| path.clone()).collect();
+        match asked {
+            "" => assert!(sent.is_empty(), "a press is sent when the finger lifts, got {sent:?}"),
+            asked => assert!(sent.last().is_some_and(|path| path == asked), "{route} {body} asked WebDriverAgent for {sent:?}, not {asked}"),
+        }
+    }
+
+    // What it has not: said plainly, not as a missing scrcpy.
+    let pull = json_request("POST", "/api/input/clipboard/pull", &token, json!({ "mode": "selected", "targetIds": [id] }));
+    let text = body_text(app.clone().oneshot(pull).await.unwrap()).await;
+    assert!(text.contains("cannot be read from an iPhone"), "{text}");
+    crate::ios::unregister_serial(UDID);
+}

@@ -27,9 +27,9 @@ import {
   PictureInPicture2,
 } from "lucide-react";
 import {
-  QUICK_ACTIONS,
   QuickActionsMenu,
   minimizeFloatingPanels,
+  quickActionsFor,
   useDeviceActions,
 } from "@/components/adboard/device-actions";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ import { Toggle } from "@/components/ui/toggle";
 import { cn } from "@/lib/utils";
 import { PC_HIT_LABELED, PC_HIT_TOOL_RESPONSIVE } from "@/lib/ui/control-chrome";
 import { normalizePoint } from "@/lib/devices/coords";
+import { canDo, isIphone, isOlderIphone } from "@/lib/devices/phone-kind";
 import type {
   ControlMode,
   Device,
@@ -207,8 +208,11 @@ export function PhoneScreen({
   const noInput = offline || readOnly;
   // Stream settings and installs are for a phone's Full Admin.
   const noAdmin = offline || (!!device && !canAdminister(device));
-  // An iPhone has no APKs, scrcpy options or restart/power-off from here; everything else works for it.
-  const isIos = device?.platform === "ios";
+  // An iPhone has no APKs, saved apps, scrcpy options, Restart ADB, restart or power off from here, and an older one
+  // cannot be turned, muted or woken: what the phone on screen cannot do is not offered.
+  const isIos = isIphone(device);
+  const olderIphone = isOlderIphone(device, session?.backend);
+  const canRotate = canDo("rotate", device, session?.backend);
   const controlGroup = controlGroupLabel(controlMode, broadcastTargets ?? [], device?.id);
   const offlineCopy = offlineOverlayCopy(device);
   const captureTargets =
@@ -713,7 +717,7 @@ export function PhoneScreen({
                   ["volume_down", "Vol−"],
                   ["volume_up", "Vol+"],
                   ["power", isIos ? "Lock" : "Power"],
-                  ...(isIos ? ([["mute", "Mute"], ["wake", "Wake"]] as const) : []),
+                  ...(isIos && !olderIphone ? ([["mute", "Mute"], ["wake", "Wake"]] as const) : []),
                 ] as const)
             ).map(([action, name]) => (
               <Button
@@ -728,9 +732,7 @@ export function PhoneScreen({
                     ? "Volume up"
                     : action === "volume_down"
                       ? "Volume down"
-                      : action === "power"
-                        ? "Power"
-                        : name
+                      : name
                 }
                 className={cn(railClass, sideDock && "w-full min-w-0 px-1")}
               >
@@ -806,7 +808,7 @@ export function PhoneScreen({
 
   const controlsEl = (
     <>
-      {showDockedChrome && !gridView && <AppShortcuts />}
+      {showDockedChrome && !gridView && !isIos && <AppShortcuts />}
 
       {showDockedChrome && !fillWindow && !gridView && gestures.length > 1 && (
         <select
@@ -1017,7 +1019,8 @@ export function PhoneScreen({
         <div
           data-device-actions
           className={cn(
-            "mt-2 flex gap-1.5 border-t border-[var(--pc-line)] pt-2",
+            "flex gap-1.5",
+            !isIos && "mt-2 border-t border-[var(--pc-line)] pt-2",
             // Side dock: one full-width column, like the tool buttons.
             sideDock ? "flex-col items-stretch [&>button]:w-full [&>button]:justify-start" : "flex-wrap items-center",
           )}
@@ -1051,17 +1054,19 @@ export function PhoneScreen({
               Arrangement
             </button>
           )}
-          <button
-            type="button"
-            className="pc-toggle pc-toggle-md"
-            disabled={noInput || actions.busy}
-            onClick={actions.rotate}
-            title="Rotate the phone a quarter turn (needs the live screen)"
-            data-device-rotate
-          >
-            <RotateCwSquare className="size-4" />
-            Rotate
-          </button>
+          {canRotate && (
+            <button
+              type="button"
+              className="pc-toggle pc-toggle-md"
+              disabled={noInput || actions.busy}
+              onClick={actions.rotate}
+              title="Rotate the phone a quarter turn (needs the live screen)"
+              data-device-rotate
+            >
+              <RotateCwSquare className="size-4" />
+              Rotate
+            </button>
+          )}
           {toggleFullscreen && (
             <Toggle
               size="md"
@@ -1090,7 +1095,7 @@ export function PhoneScreen({
             </Toggle>
           )}
  <span className={cn("text-meta text-[var(--pc-muted)]", sideDock ? "mt-1 px-0.5" : "mx-1")}>Device actions</span>
-          {QUICK_ACTIONS.map((item) => (
+          {quickActionsFor(device).map((item) => (
             <button
               key={item.op}
               type="button"
@@ -1272,7 +1277,8 @@ export function PhoneScreen({
                   <div className="flex items-center justify-between font-mono text-meta opacity-80">
                     <span>09:41</span>
                     <span>
-                      {device.battery}% · {device.fps ?? "—"}fps
+                      {device.battery != null && `${device.battery}% · `}
+                      {device.fps ?? "—"}fps
                     </span>
                   </div>
 
@@ -1369,10 +1375,9 @@ export function PhoneScreen({
                 variant="ghost"
                 disabled={noInput}
                 onClick={() => onNav("power")}
-                aria-label="Power"
                 className={railClass}
               >
-                Power
+                {isIos ? "Lock" : "Power"}
               </Button>
             </div>
           )}
@@ -1398,7 +1403,7 @@ export function PhoneScreen({
               className="mx-auto"
               safeBottom={false}
               compact
-              pinnedTools={isIos ? taskbarPins.filter((tool) => tool !== "apk") : taskbarPins}
+              pinnedTools={taskbarPins.filter((tool) => (tool === "rotate" ? canRotate : !isIos || (tool !== "apk" && tool !== "restart")))}
               hiddenNav={taskbarHiddenNav}
               onEditTaskbar={onEditTaskbar ?? (() => desk?.open("settings"))}
               toolHandlers={{
@@ -1487,6 +1492,7 @@ export function PhoneScreen({
           replaying={replaying}
           refreshing={refreshing}
           installing={installing}
+          streamOptions={!isIos}
           onKeyboardChange={onKeyboardChange}
           onMouseChange={onMouseChange}
           onRecordToggle={() => {
@@ -1495,15 +1501,15 @@ export function PhoneScreen({
           }}
           onReplay={() => void replayRecording()}
           onRefresh={() => void refreshVideo()}
-          onInstallFile={(file) => void pickApk(file)}
+          onInstallFile={isIos ? undefined : (file) => void pickApk(file)}
           onOpenDevices={() => onOpenDevices?.()}
           onOpenMacros={onMacroDockChange ? () => onMacroDockChange(true) : undefined}
           cursorMode={cursorMode}
           onCursorModeChange={onCursorModeChange}
-          onRestart={actions.restart}
+          onRestart={isIos ? undefined : actions.restart}
           onOpenInfo={actions.openInfo}
           onQuickActions={(anchor) => setQuickAnchor(anchor)}
-          onRotate={actions.rotate}
+          onRotate={canRotate ? actions.rotate : undefined}
           fullscreen={fullscreen.active}
           onFullscreen={toggleFullscreen}
           pip={pip.active}
@@ -1515,6 +1521,7 @@ export function PhoneScreen({
       {actions.dialog}
       {quickAnchor && (
         <QuickActionsMenu
+          device={device}
           anchor={quickAnchor}
           busy={actions.busy}
           onPick={actions.quick}

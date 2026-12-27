@@ -102,11 +102,13 @@ fn recordings() -> &'static Mutex<std::collections::HashMap<String, Recording>> 
     R.get_or_init(Default::default)
 }
 
+/// False again once the phone was unplugged or turned: that ends the file.
 pub fn is_recording(serial: &str) -> bool {
     recordings()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .contains_key(serial)
+        .get(serial)
+        .is_some_and(|r| !r.writer.is_finished())
 }
 
 /// Start recording the phone's screen to `<files_root>/Recordings/<serial>/<time>.mp4` (the HEVC stream is stored
@@ -121,6 +123,8 @@ pub async fn record_start(
     if is_recording(serial) {
         return Err("already recording this iPhone".into());
     }
+    // One that ended by itself is a finished file. Only its ffmpeg is still to be collected.
+    let _ = record_stop(serial).await;
     let rel = format!("Recordings/{serial}/{}.mp4", now_ms());
     let path = files_root.join(&rel);
     if let Some(dir) = path.parent() {
@@ -324,5 +328,41 @@ mod tests {
             .await
             .unwrap_err()
             .contains("not being recorded"));
+    }
+
+    /// An unplugged iPhone ends its recording: the file is finished and plays, and the next one can start.
+    #[tokio::test]
+    async fn a_recording_ends_with_the_phones_stream() {
+        let Some(ff) = crate::video::ffmpeg_binary() else {
+            return;
+        };
+        let Some(clip) = hevc_clip(&ff) else { return };
+        let root = temp("gone");
+        let feed = feed_with(&clip);
+        let first = record_start("REC-GONE", feed.clone(), &ff, &root)
+            .await
+            .expect("starts");
+        feed.close();
+        for _ in 0..100 {
+            if !is_recording("REC-GONE") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(!is_recording("REC-GONE"));
+        let second = record_start("REC-GONE", feed_with(&clip), &ff, &root)
+            .await
+            .expect("a new one starts");
+        assert_ne!(first, second);
+        assert!(is_recording("REC-GONE"));
+        // Stopped at once, so this one may be empty: only the first file matters here.
+        let _ = record_stop("REC-GONE").await;
+        let played = std::process::Command::new(&ff)
+            .args(["-v", "error", "-i"])
+            .arg(root.join(&first))
+            .args(["-f", "null", "-"])
+            .output()
+            .unwrap();
+        assert!(played.status.success(), "{}", String::from_utf8_lossy(&played.stderr));
     }
 }

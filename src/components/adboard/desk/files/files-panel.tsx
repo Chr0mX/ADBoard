@@ -9,7 +9,7 @@ import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
 import { breadcrumbs, joinPath, parentPath, parseDetail, rangeBetween, sortItems, type FileItem, type SortKey } from "@/lib/desk/files-core";
 import { useDesk } from "@/components/adboard/desk/desk-context";
-import { PanelFrame, TargetChecks, picked, useTargets } from "@/components/adboard/desk/bits";
+import { IphonesLeftOut, PanelFrame, TargetChecks, picked, useTargets } from "@/components/adboard/desk/bits";
 import { FileList } from "@/components/adboard/desk/files/file-list";
 import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
 import { compareTargets, shortNames } from "@/lib/ui/control-targets";
@@ -450,7 +450,11 @@ export function FilesPanel() {
         )}
         {errors[side] && <p role="alert" className="mb-2 text-xs text-[var(--pc-warn)]">{errors[side]}</p>}
         {side === "phone" && !phone ? (
-          <p className="px-2 py-8 text-center text-sm text-[var(--pc-muted)]">No phone selected.</p>
+          // Control may drive only iPhones, which have no files here: pick the phone in place.
+          <div className="flex flex-col gap-3 px-2 py-6 text-sm" data-files-pick-phone>
+            <p className="text-center text-[var(--pc-muted)]">{desk.devices.length > 0 ? "Tick a phone to see its files." : "No phone selected."}</p>
+            {desk.devices.length > 0 ? <TargetChecks devices={desk.devices} checked={checked} onChange={setChecked} /> : <IphonesLeftOut />}
+          </div>
         ) : (
           <div className="overflow-x-hidden lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
             {paths[side] && paths[side] !== "/sdcard" && paths[side] !== "/" && (

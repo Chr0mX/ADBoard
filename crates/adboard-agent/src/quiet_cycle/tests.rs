@@ -397,3 +397,18 @@ fn saved_volumes_survive_a_restart() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---- which phones ----
+
+#[tokio::test]
+async fn the_loop_is_about_online_android_phones() {
+    // An iPhone refuses both changes: the loop would send them again for as long as it runs.
+    let state = AppState::new(adboard_protocol::Role::Controller, "quiet-ios".into(), "quiet-ios".into(), 0, None);
+    let mut devices = state.list_devices().await;
+    let online: Vec<String> = devices.iter().filter(|d| d.status == DeviceStatus::Online).map(|d| d.serial.clone()).collect();
+    assert!(online.len() > 1 && online.len() < devices.len(), "the mock fleet has phones online and offline");
+    let quiet = |devices: &[Device]| phones_to_quiet(devices).iter().map(|d| d.serial.clone()).collect::<Vec<_>>();
+    assert_eq!(quiet(&devices), online);
+    devices.iter_mut().find(|d| d.serial == online[0]).unwrap().platform = adboard_protocol::Platform::Ios;
+    assert_eq!(quiet(&devices), online[1..]);
+}

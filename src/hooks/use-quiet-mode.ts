@@ -5,6 +5,8 @@ import { devicesClient } from "@/lib/api/client";
 import { postScrcpyOptions } from "@/lib/scrcpy/client";
 import { patchScrcpyOptions, useScrcpyOptions } from "@/hooks/use-scrcpy-options";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
+import { androidPhones } from "@/lib/devices/phone-kind";
+import { phoneCount } from "@/lib/devices/virtual-display";
 import { quietOutcome } from "@/lib/ui/op-results";
 import { useDeskOptional } from "@/components/adboard/desk/desk-context";
 
@@ -33,7 +35,7 @@ export function useQuietModeStatus() {
  * screen off (scrcpy display power; the mirror keeps working) and mutes each
  * phone's own media sound; Off turns the screens back on and restores each
  * phone's volume. Universal on purpose: it ignores Selected / Multi / All.
- * Offline phones are left out.
+ * Offline phones are left out, and iPhones: neither can be switched on them.
  */
 export function useQuietMode() {
   const desk = useDeskOptional();
@@ -41,11 +43,11 @@ export function useQuietMode() {
   const [busy, setBusy] = useState(false);
   const note = useQuietModeStatus();
   const { options } = useScrcpyOptions({ targetIds: [], serial: null });
-  const online = (desk?.devices ?? []).filter((d) => d.status === "online");
+  const online = androidPhones(desk?.devices ?? []).filter((d) => d.status === "online");
 
   const toggle = async (next: boolean) => {
     if (online.length === 0) {
-      setStatus("Quiet mode: no online phone");
+      setStatus("Quiet mode: no online Android phone");
       return;
     }
     setBusy(true);
@@ -80,7 +82,8 @@ export function useQuietMode() {
         patchScrcpyOptions({ screenOff: next });
         setOn(next);
       }
-      const count = `${online.length} phone${online.length === 1 ? "" : "s"}`;
+      const phones = phoneCount(online);
+      const count = `${phones} phone${phones === 1 ? "" : "s"}`;
       setStatus(
         outcome.failed
           ? `Quiet mode did not change: ${failures.join(" · ") || "no phone answered"}`

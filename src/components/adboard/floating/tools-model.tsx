@@ -66,7 +66,7 @@ export interface ToolHandlers {
   onRecordToggle: () => void;
   onReplay: () => void;
   onRefresh: () => void;
-  onInstallFile: (file: File) => void;
+  onInstallFile?: (file: File) => void;
   onToggleGrid: () => void;
   onStatsModeChange?: (mode: MobileStatsMode) => void;
   onOpenDevices: () => void;
@@ -134,13 +134,6 @@ export function buildToolItems(h: ToolHandlers): ToolItems {
       run: h.onRefresh,
     },
     {
-      id: "apk",
-      label: "Install APK",
-      icon: <b className="text-meta font-bold leading-[1.125rem]">APK</b>,
-      disabled: h.offline || h.installing,
-      file: { accept: ".apk,application/vnd.android.package-archive", onPick: h.onInstallFile },
-    },
-    {
       id: "grid",
       label: h.gridView ? "Exit grid view" : "Grid view",
       icon: <LayoutGrid className={ICON} />,
@@ -185,7 +178,16 @@ export function buildToolItems(h: ToolHandlers): ToolItems {
       run: () => h.quiet.toggle(!h.quiet.on),
     },
   ];
-  const { onCursorModeChange, onRestart, onOpenInfo, onQuickActions, onRotate, onFullscreen, onPip, onOpenMacros } = h;
+  const { onInstallFile, onCursorModeChange, onRestart, onOpenInfo, onQuickActions, onRotate, onFullscreen, onPip, onOpenMacros } = h;
+  if (onInstallFile) {
+    items.push({
+      id: "apk",
+      label: "Install APK",
+      icon: <b className="text-meta font-bold leading-[1.125rem]">APK</b>,
+      disabled: h.offline || h.installing,
+      file: { accept: ".apk,application/vnd.android.package-archive", onPick: onInstallFile },
+    });
+  }
   if (onCursorModeChange) {
     items.push({
       id: "cursor",
@@ -293,6 +295,8 @@ interface SwitchModel {
 }
 
 export interface StreamModel {
+  /** Off for an iPhone: then only Quiet is offered, which is about every Android phone. */
+  available: boolean;
   quality: string;
   setQuality: (quality: string) => void;
   offline: boolean;

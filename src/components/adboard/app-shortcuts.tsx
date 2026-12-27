@@ -5,8 +5,9 @@ import { devicesClient } from "@/lib/api/client";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { useLibrary, type AppShortcut } from "@/lib/desk/store";
 import { AppIcon } from "@/components/adboard/app-icon";
+import { androidPhones } from "@/lib/devices/phone-kind";
 
-/** Launches apps saved on the Apps tab, on the current control targets. */
+/** Launches apps saved on the Apps tab, on the Android phones among the current control targets. */
 export function AppShortcuts() {
   const desk = useDesk();
   const library = useLibrary();
@@ -14,10 +15,10 @@ export function AppShortcuts() {
   const [busy, setBusy] = useState<string | null>(null);
 
   if (library.apps.length === 0) return null;
-  const serial = (desk.targets.find((d) => d.status === "online") ?? desk.activeDevice)?.serial ?? null;
+  const targets = androidPhones(desk.targets).filter((device) => device.status === "online");
+  const serial = (targets[0] ?? desk.activeDevice)?.serial ?? null;
 
   async function open(app: AppShortcut) {
-    const targets = desk.targets.filter((device) => device.status === "online");
     if (targets.length === 0) {
       setNote("No online target");
       return;

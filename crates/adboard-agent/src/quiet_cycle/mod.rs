@@ -35,7 +35,7 @@ mod ops;
 mod timing;
 mod tracking;
 pub use ops::reconcile;
-use ops::run_group;
+use ops::{phones_to_quiet, run_group};
 pub use timing::*;
 pub use tracking::*;
 
@@ -202,10 +202,7 @@ pub async fn stop_and_restore(state: &AppState) -> Status {
         // and records nothing), so the restore is the last word.
         let _ops = runtime().ops.lock().await;
         let devices = state.list_devices().await;
-        let online: Vec<&Device> = devices
-            .iter()
-            .filter(|d| d.status == DeviceStatus::Online)
-            .collect();
+        let online = phones_to_quiet(&devices);
         let serials: Vec<String> = online.iter().map(|d| d.serial.clone()).collect();
         if !serials.is_empty() {
             run_group(state, &online, &serials, &serials, false, false).await;

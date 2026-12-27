@@ -148,6 +148,7 @@ impl AppState {
             return Ok((device, session));
         }
         let phone = self.local_phone(id_or_serial).await?;
+        android_only(&phone, "a virtual display")?;
         if phone.status != DeviceStatus::Online {
             return Err(format!("{} is not online", phone.name));
         }

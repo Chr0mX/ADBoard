@@ -59,54 +59,60 @@ export function ToolsConsole({ view }: { view: ToolsView }) {
             {pin.editing ? (
               <PinSummary pin={pin} long />
             ) : (
-              <div data-scrcpy-options-float className="flex flex-col gap-1">
-                <QualityPicker stream={stream} />
-                <StreamReadout stream={stream} />
-              </div>
+              (stream.available || stream.message) && (
+                <div data-scrcpy-options-float className="flex flex-col gap-1">
+                  {stream.available && <QualityPicker stream={stream} />}
+                  <StreamReadout stream={stream} />
+                </div>
+              )
             )}
             <div className="pc-console-body">
-              <div className="pc-console-switches">
-                <SwitchRow
-                  label="Audio"
-                  checked={stream.audio.on}
-                  disabled={stream.audio.disabled || pin.editing}
-                  onChange={(event) => stream.audio.set(event.target.checked)}
-                  data-scrcpy-audio
-                />
-                <SwitchRow
-                  label="Screen off"
-                  checked={stream.screenOff.on}
-                  disabled={stream.screenOff.disabled || pin.editing}
-                  onChange={(event) => stream.screenOff.set(event.target.checked)}
-                  data-scrcpy-screen
-                />
-                <SwitchRow
-                  label="Stay awake"
-                  aria-label="Stay awake: keeps the phone awake while connected"
-                  checked={stream.stayAwake.on}
-                  disabled={stream.stayAwake.disabled || pin.editing}
-                  onChange={(event) => stream.stayAwake.set(event.target.checked)}
-                  data-scrcpy-stay-awake
-                />
-                {quiet &&
-                  (pin.editing ? (
-                    <ToolKey item={quiet} row pin={pin} />
-                  ) : (
-                    <SwitchRow
-                      label="Quiet"
-                      aria-label={quiet.label}
-                      checked={stream.quiet.on}
-                      disabled={stream.quiet.disabled}
-                      onChange={(event) => stream.quiet.set(event.target.checked)}
-                      data-quiet-mode={stream.quiet.on ? "1" : "0"}
-                    />
-                  ))}
-              </div>
+              {stream.available && (
+                <div className="pc-console-switches">
+                  <SwitchRow
+                    label="Audio"
+                    checked={stream.audio.on}
+                    disabled={stream.audio.disabled || pin.editing}
+                    onChange={(event) => stream.audio.set(event.target.checked)}
+                    data-scrcpy-audio
+                  />
+                  <SwitchRow
+                    label="Screen off"
+                    checked={stream.screenOff.on}
+                    disabled={stream.screenOff.disabled || pin.editing}
+                    onChange={(event) => stream.screenOff.set(event.target.checked)}
+                    data-scrcpy-screen
+                  />
+                  <SwitchRow
+                    label="Stay awake"
+                    aria-label="Stay awake: keeps the phone awake while connected"
+                    checked={stream.stayAwake.on}
+                    disabled={stream.stayAwake.disabled || pin.editing}
+                    onChange={(event) => stream.stayAwake.set(event.target.checked)}
+                    data-scrcpy-stay-awake
+                  />
+                  {quiet &&
+                    (pin.editing ? (
+                      <ToolKey item={quiet} row pin={pin} />
+                    ) : (
+                      <SwitchRow
+                        label="Quiet"
+                        aria-label={quiet.label}
+                        checked={stream.quiet.on}
+                        disabled={stream.quiet.disabled}
+                        onChange={(event) => stream.quiet.set(event.target.checked)}
+                        data-quiet-mode={stream.quiet.on ? "1" : "0"}
+                      />
+                    ))}
+                </div>
+              )}
               <div className="pc-console-keys" data-tools-grid data-taskbar-edit={pin.editing ? "1" : "0"}>
                 {panelKeys().map((id) => {
                   const item = tools[id];
                   return item ? <ToolKey key={id} item={item} pin={pin} /> : null;
                 })}
+                {/* With no stream switches for it to stand with, Quiet is one more key. */}
+                {!stream.available && quiet && <ToolKey item={quiet} pin={pin} />}
                 <button
                   type="button"
                   className={cn("pc-key", pin.editing ? "pc-key-primary" : "pc-key-muted")}

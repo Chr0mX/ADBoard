@@ -123,6 +123,14 @@ pub struct PhoneInfo {
     pub state: PhoneState,
 }
 
+/// What `reconcile` did.
+#[derive(Debug, Default)]
+pub struct Reconciled {
+    pub changed: bool,
+    /// The phones that were unplugged.
+    pub gone: Vec<String>,
+}
+
 impl IosManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
@@ -140,17 +148,25 @@ impl IosManager {
         *self.idle_reason.lock().unwrap_or_else(|e| e.into_inner()) = reason;
     }
 
-    /// Match the running runners to the phones found. True when something changed.
-    pub fn reconcile(&self, found: Vec<UsbPhone>, pmd3: &Arc<dyn Pmd3>, timing: Timing, on_change: &OnChange) -> bool {
+    /// Match the running runners to the phones found.
+    pub fn reconcile(&self, found: Vec<UsbPhone>, pmd3: &Arc<dyn Pmd3>, timing: Timing, on_change: &OnChange) -> Reconciled {
+        let gone: Vec<String> = {
+            let mut phones = self.lock();
+            let gone: Vec<String> = phones.keys().filter(|k| !found.iter().any(|p| &p.udid == *k)).cloned().collect();
+            for udid in &gone {
+                phones.remove(udid); // Drop cancels the runner, which stops its children.
+                super::unregister_serial(udid);
+            }
+            gone
+        };
+        let started = self.start_new(found, pmd3, timing, on_change);
+        Reconciled { changed: started || !gone.is_empty(), gone }
+    }
+
+    /// Start a runner for each phone that has none, or whose details changed. True when one was started.
+    fn start_new(&self, found: Vec<UsbPhone>, pmd3: &Arc<dyn Pmd3>, timing: Timing, on_change: &OnChange) -> bool {
         let mut phones = self.lock();
         let mut changed = false;
-        let present: Vec<String> = found.iter().map(|p| p.udid.clone()).collect();
-        let gone: Vec<String> = phones.keys().filter(|k| !present.contains(k)).cloned().collect();
-        for udid in gone {
-            phones.remove(&udid); // Drop cancels the runner, which stops its children.
-            super::unregister_serial(&udid);
-            changed = true;
-        }
         for phone in found {
             let known = phones.get(&phone.udid).map(|e| (e.phone.trusted, e.phone.name.clone(), e.phone.version.clone()));
             match known {
@@ -188,7 +204,7 @@ impl IosManager {
             let Some(entry) = phones.remove(serial) else { return false };
             entry.phone.clone()
         };
-        self.reconcile(vec![phone], pmd3, timing, on_change);
+        self.start_new(vec![phone], pmd3, timing, on_change);
         true
     }
 
@@ -336,6 +352,20 @@ pub fn restart(state: &crate::device_manager::AppState, serial: &str) -> bool {
     }
 }
 
+/// The phone was unplugged: end its picture and finish a recording of it, so no ffmpeg is left waiting for more.
+async fn unplugged(state: &crate::device_manager::AppState, serial: &str) {
+    if state.inner.sessions.get_session(serial).await.is_some() {
+        let session = state.inner.sessions.stop(serial).await;
+        state.publish(adboard_protocol::ServerEvent::SessionUpdated { session });
+    }
+    let serial = serial.to_string();
+    tokio::spawn(async move {
+        if let Ok(file) = super::native::capture::record_stop(&serial).await {
+            tracing::info!(%serial, %file, "the iPhone was unplugged while it was being recorded");
+        }
+    });
+}
+
 /// Phones on USB. A phone that has not trusted this computer is listed too (`trusted: false`).
 pub async fn discover(pmd3: &Arc<dyn Pmd3>) -> Result<Vec<UsbPhone>, Problem> {
     let limit = Duration::from_secs(30);
@@ -428,7 +458,7 @@ pub fn spawn(state: crate::device_manager::AppState) {
         loop {
             // The phones come from Apple's USB service itself (no Python). Which backend drives each one is
             // decided per phone; a phone on the pymobiledevice3 backend reports a missing tool in its own status.
-            let changed = match super::native::discover::list_usb().await {
+            let done = match super::native::discover::list_usb().await {
                 Ok(found) => {
                     last_error = None;
                     retry.reset();
@@ -447,7 +477,10 @@ pub fn spawn(state: crate::device_manager::AppState) {
                     manager.reconcile(Vec::new(), &pmd3, timing, &on_change)
                 }
             };
-            if changed {
+            for serial in &done.gone {
+                unplugged(&state, serial).await;
+            }
+            if done.changed {
                 state.publish_fleet().await;
             }
             pictures.follow(&state, &manager).await;
@@ -492,8 +525,8 @@ mod tests {
         let fake = FakePmd3::happy();
         let pmd3: Arc<dyn Pmd3> = fake.clone();
         let mgr = IosManager::new();
-        assert!(mgr.reconcile(vec![phone("17.5")], &pmd3, fast(), &quiet()));
-        assert!(!mgr.reconcile(vec![phone("17.5")], &pmd3, fast(), &quiet()), "the same phone changes nothing");
+        assert!(mgr.reconcile(vec![phone("17.5")], &pmd3, fast(), &quiet()).changed);
+        assert!(!mgr.reconcile(vec![phone("17.5")], &pmd3, fast(), &quiet()).changed, "the same phone changes nothing");
         let serial = phone("17.5").udid;
         let handle = mgr.handle(&serial).unwrap();
         for _ in 0..200 {
@@ -509,7 +542,8 @@ mod tests {
         assert!(devices[0].id.starts_with("ios-") && devices[0].android_version == "17.5");
         assert!(crate::ios::is_ios_serial(&serial));
         let alive: Vec<_> = fake.spawned.lock().unwrap().iter().map(|(_, _, a)| a.clone()).collect();
-        assert!(mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet()));
+        let done = mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
+        assert_eq!((done.changed, done.gone.as_slice()), (true, [serial.clone()].as_slice()));
         for _ in 0..100 {
             if alive.iter().all(|a| !a.load(std::sync::atomic::Ordering::SeqCst)) {
                 break;
@@ -519,6 +553,35 @@ mod tests {
         assert!(alive.iter().all(|a| !a.load(std::sync::atomic::Ordering::SeqCst)), "unplugging stops the children");
         assert!(mgr.devices("h", "H").is_empty());
         assert!(!crate::ios::is_ios_serial(&serial));
+    }
+
+    #[tokio::test]
+    async fn restarting_one_iphone_leaves_the_others_running() {
+        let fake = FakePmd3::happy();
+        let pmd3: Arc<dyn Pmd3> = fake.clone();
+        let mgr = IosManager::new();
+        let named = |udid: &str| UsbPhone { udid: udid.into(), ..phone("17.5") };
+        mgr.reconcile(vec![named("RESTART-A"), named("RESTART-B")], &pmd3, fast(), &quiet());
+        let ready = |udid: &'static str| {
+            let mgr = mgr.clone();
+            async move {
+                for _ in 0..200 {
+                    if mgr.handle(udid).is_some_and(|h| h.snapshot().step == Step::Ready) {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                panic!("{udid} did not come up");
+            }
+        };
+        ready("RESTART-A").await;
+        ready("RESTART-B").await;
+        let before = mgr.handle("RESTART-B").unwrap();
+        assert!(mgr.restart("RESTART-A", &pmd3, fast(), &quiet()));
+        ready("RESTART-A").await;
+        let after = mgr.handle("RESTART-B").expect("the other phone is still there");
+        assert!(Arc::ptr_eq(&before, &after) && after.snapshot().step == Step::Ready, "and was not started again");
+        mgr.reconcile(Vec::new(), &pmd3, fast(), &quiet());
     }
 
     #[tokio::test]
@@ -538,7 +601,7 @@ mod tests {
         assert!(fake.spawned.lock().unwrap().is_empty());
         // Once trusted, the same phone gets a runner.
         let trusted = UsbPhone { udid: "U1".into(), name: "Test".into(), product_type: "iPhone15,4".into(), version: "17.5".into(), trusted: true };
-        assert!(mgr.reconcile(vec![trusted], &pmd3, fast(), &quiet()));
+        assert!(mgr.reconcile(vec![trusted], &pmd3, fast(), &quiet()).changed);
         for _ in 0..200 {
             if mgr.infos()[0].state.step != Step::Trust {
                 break;

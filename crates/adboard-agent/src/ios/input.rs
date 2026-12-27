@@ -268,10 +268,9 @@ impl IosManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ios::fake_wda::{fake_wda, older_phone, ready_handle, Log};
     use crate::ios::pmd3::UsbPhone;
     use serde_json::Value;
-    use std::sync::Mutex;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn a_press_and_release_becomes_a_tap_a_long_press_or_a_swipe() {
@@ -305,58 +304,9 @@ mod tests {
         assert_eq!(key_text(29), None);
     }
 
-    type Log = Arc<Mutex<Vec<(String, Value)>>>;
-
-    /// A fake WDA that records `(path, json body)` and answers 200 to everything (a session for POST /session).
-    async fn fake_wda() -> (u16, Log) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let log: Log = Arc::default();
-        let seen = log.clone();
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut s, _)) = listener.accept().await else { return };
-                let seen = seen.clone();
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut chunk = [0u8; 4096];
-                    loop {
-                        let n = s.read(&mut chunk).await.unwrap_or(0);
-                        if n == 0 {
-                            return;
-                        }
-                        buf.extend_from_slice(&chunk[..n]);
-                        let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
-                        let head = String::from_utf8_lossy(&buf[..p]).to_string();
-                        let len = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0))).unwrap_or(0);
-                        if buf.len() < p + 4 + len {
-                            continue;
-                        }
-                        let path = head.lines().next().unwrap().split_whitespace().nth(1).unwrap().to_string();
-                        let body = serde_json::from_slice(&buf[p + 4..p + 4 + len]).unwrap_or(Value::Null);
-                        seen.lock().unwrap().push((path.clone(), body));
-                        let reply = if path == "/session" { r#"{"sessionId":"S1","value":{"sessionId":"S1"}}"# } else { r#"{"value":null}"# };
-                        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{reply}", reply.len()).as_bytes()).await;
-                        return;
-                    }
-                });
-            }
-        });
-        (port, log)
-    }
-
     async fn ready_phone(udid: &str, port: u16, size: (f64, f64)) -> Arc<IosManager> {
         let mgr = IosManager::new();
-        let handle = PhoneHandle::new();
-        {
-            let mut s = handle.state.lock().unwrap();
-            s.step = Step::Ready;
-            s.wda_port = Some(port);
-        }
-        *handle.size.lock().unwrap() = Some(size);
-        *handle.wda.lock().await = Some(Wda::new("127.0.0.1", port));
-        let phone = UsbPhone { udid: udid.into(), name: "T".into(), product_type: String::new(), version: "17.5".into(), trusted: true };
-        mgr.add_for_test(phone, handle);
+        mgr.add_for_test(older_phone(udid), ready_handle(port, size).await);
         mgr
     }
 

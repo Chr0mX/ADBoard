@@ -238,7 +238,7 @@ export function ScrcpyOptions({
           <select
             aria-label="Screen size of all online phones"
             data-display-size
-            disabled={disabled || !resizable}
+            disabled={!resizable}
             value={displaySize}
             onChange={(event) => {
               if (event.target.value !== displaySize) setPendingSize(event.target.value);

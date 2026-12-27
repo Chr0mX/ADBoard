@@ -17,10 +17,11 @@ import {
   type MacroStepKind,
   type SavedMacro,
 } from "@/lib/desk/store";
-import { useDesk } from "@/components/adboard/desk/desk-context";
+import { AndroidPhonesOnly, useDesk } from "@/components/adboard/desk/desk-context";
 import {
   ConfirmDialog,
   EmptyState,
+  IphonesLeftOut,
   PanelFrame,
   PrimaryButton,
   TargetChecks,
@@ -133,19 +134,23 @@ export function AutomatePanel() {
           onAddAction={addAction}
         />
       )}
-      {tab === "builder" && (
-        <ShellBuilder
-          macro={macro}
-          focusStepId={focusStepId}
-          onCreate={(created) => {
-            setMacroId(created.id);
-            setFocusStepId(null);
-          }}
-        />
-      )}
-      {tab === "variables" && <VariablesEditor />}
+      {/* Jobs run over adb. A group also picks phones in Control, so it may hold iPhones. */}
+      <AndroidPhonesOnly>
+        {tab === "builder" && (
+          <ShellBuilder
+            macro={macro}
+            focusStepId={focusStepId}
+            onCreate={(created) => {
+              setMacroId(created.id);
+              setFocusStepId(null);
+            }}
+          />
+        )}
+        {tab === "variables" && <VariablesEditor />}
+        {tab === "profiles" && <ProfilesEditor />}
+        {(tab === "variables" || tab === "profiles") && <IphonesLeftOut />}
+      </AndroidPhonesOnly>
       {tab === "groups" && <GroupsEditor />}
-      {tab === "profiles" && <ProfilesEditor />}
       {tab === "history" && <HistoryList />}
     </PanelFrame>
   );

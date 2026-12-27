@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { devicesClient } from "@/lib/api/client";
+import { canDo, leftOutLine, type PhoneAction } from "@/lib/devices/phone-kind";
 import type { Device } from "@/lib/devices/types";
 import { displayWarning, phoneCount } from "@/lib/devices/virtual-display";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
@@ -17,7 +18,8 @@ import { RECOVERY, type RecoveryOp } from "@/lib/ui/phone-recovery";
  * popover and taskbar pins, so each runs the same code: restart and quick
  * actions (each asks first), device information and the grid Arrangement.
  * Every action goes to the current control targets through the existing
- * device-command API; offline phones are left out by the agent.
+ * device-command API, without the phones that cannot do it (`canDo`); offline
+ * phones are left out by the agent.
  */
 
 export type QuickOp = RecoveryOp | "shutdown";
@@ -27,6 +29,11 @@ export const QUICK_ACTIONS: Array<{ op: QuickOp; label: string; hint: string }> 
   { op: "restartAdb", label: RECOVERY.restartAdb.label, hint: RECOVERY.restartAdb.hint },
   { op: "shutdown", label: "Power off", hint: "Shuts the phone down" },
 ];
+
+/** The ones the phone on screen can do. */
+export function quickActionsFor(device: Device | null) {
+  return QUICK_ACTIONS.filter((item) => canDo(item.op, device));
+}
 
 /* ------------------------------------------------------------------ */
 /* Arrangement: open the grid's Arrangement strip from anywhere.       */
@@ -84,52 +91,48 @@ export function useDeviceActions({
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const online = targets.filter((d) => d.status === "online");
+  const able = (action: PhoneAction) => online.filter((d) => canDo(action, d, desk?.sessions.get(d.serial)?.backend));
+  const nobody = (action: PhoneAction, noPhone: string) =>
+    online.length === 0 ? noPhone : (leftOutLine(online.filter((d) => !able(action).includes(d))) ?? noPhone);
 
-  const run = useCallback(
-    async (op: "reboot" | QuickOp) => {
-      if (online.length === 0) {
-        setNote("No online phone to run on");
-        return;
-      }
-      setBusy(true);
-      try {
-        const response = await devicesClient.runCommand(online, op);
-        setNote(summarize(response.results));
-      } catch (error) {
-        setNote(error instanceof Error ? error.message : "Failed");
-      } finally {
-        setBusy(false);
-        setConfirm(null);
-      }
-    },
-    [online],
-  );
-
-  const restart = useCallback(() => {
-    if (online.length === 0) {
-      setNote("No online phone to restart");
+  const run = async (op: "reboot" | QuickOp) => {
+    const phones = able(op);
+    if (phones.length === 0) {
+      setNote(nobody(op, "No online phone to run on"));
       return;
     }
-    setConfirm("reboot");
-  }, [online.length]);
+    setBusy(true);
+    try {
+      const response = await devicesClient.runCommand(phones, op);
+      setNote(summarize(response.results));
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "Failed");
+    } finally {
+      setBusy(false);
+      setConfirm(null);
+    }
+  };
 
-  const quick = useCallback(
-    (op: QuickOp) => {
-      if (online.length === 0) setNote("No online phone to run on");
-      else setConfirm(op);
-    },
-    [online.length],
-  );
+  const restart = () => {
+    if (able("reboot").length === 0) setNote(nobody("reboot", "No online phone to restart"));
+    else setConfirm("reboot");
+  };
 
-  const rotate = useCallback(() => {
-    if (online.length === 0) {
-      setNote("No online phone to rotate");
+  const quick = (op: QuickOp) => {
+    if (able(op).length === 0) setNote(nobody(op, "No online phone to run on"));
+    else setConfirm(op);
+  };
+
+  const rotate = () => {
+    const phones = able("rotate");
+    if (phones.length === 0) {
+      setNote(nobody("rotate", "No online phone to rotate"));
       return;
     }
     void (async () => {
       setBusy(true);
       try {
-        const response = await devicesClient.runCommand(online, "rotate");
+        const response = await devicesClient.runCommand(phones, "rotate");
         setNote(summarize(response.results));
       } catch (error) {
         setNote(error instanceof Error ? error.message : "Rotate failed");
@@ -137,29 +140,32 @@ export function useDeviceActions({
         setBusy(false);
       }
     })();
-  }, [online]);
+  };
 
-  const openInfo = useCallback(() => {
+  const openInfo = () => {
     const device = activeDevice ?? online[0] ?? null;
     if (!device || !desk) {
       setNote("No phone selected");
       return;
     }
     desk.open("manage", "info", device.id);
-  }, [activeDevice, desk, online]);
+  };
 
-  const openArrangement = useCallback(() => {
+  const openArrangement = () => {
     if (!gridView) onShowGrid?.();
     requestArrangement();
-  }, [gridView, onShowGrid]);
+  };
 
-  const names = online.map((d) => d.name).join(", ");
-  const phones = phoneCount(online);
-  const displayNote = confirm === "reboot" || confirm === "shutdown" ? displayWarning(confirm, online) : null;
+  const asked = confirm ? able(confirm) : [];
+  const leftOut = leftOutLine(online.filter((d) => !asked.includes(d)));
+  const names = asked.map((d) => d.name).join(", ");
+  const phones = phoneCount(asked);
+  const displayNote = confirm === "reboot" || confirm === "shutdown" ? displayWarning(confirm, asked) : null;
   const dialog = confirm === "reconnect" || confirm === "restartAdb" ? (
     <RecoveryDialog
-      reconnect={confirm === "reconnect" ? online : undefined}
-      restartAdb={confirm === "restartAdb" ? online : undefined}
+      reconnect={confirm === "reconnect" ? asked : undefined}
+      restartAdb={confirm === "restartAdb" ? asked : undefined}
+      leftOut={leftOut}
       busy={busy}
       onCancel={() => setConfirm(null)}
       onConfirm={() => void run(confirm)}
@@ -171,6 +177,7 @@ export function useDeviceActions({
         <>
           <p className="[overflow-wrap:anywhere]">{names}</p>
           {displayNote && <p className="mt-2 [overflow-wrap:anywhere]">{displayNote}</p>}
+          {leftOut && <p className="mt-2 [overflow-wrap:anywhere]">{leftOut}</p>}
         </>
       }
       confirmLabel={confirm === "reboot" ? "Restart" : "Power off"}
@@ -184,13 +191,15 @@ export function useDeviceActions({
   return { restart, quick, rotate, openInfo, openArrangement, busy, note, clearNote: () => setNote(null), dialog, onlineCount: online.length, setNote };
 }
 
-/** Quick Actions menu anchored to a button (floating Tools / taskbar). */
+/** Quick Actions menu anchored to a button (floating Tools / taskbar), for the phone on screen. */
 export function QuickActionsMenu({
+  device,
   anchor,
   busy,
   onPick,
   onClose,
 }: {
+  device: Device | null;
   anchor: HTMLElement | null;
   busy: boolean;
   onPick: (op: QuickOp) => void;
@@ -235,7 +244,7 @@ export function QuickActionsMenu({
       style={{ visibility: "hidden" }}
       className="pc-float-shell fixed z-50 flex w-56 max-w-[calc(100vw-16px)] flex-col gap-1 p-1.5"
     >
-      {QUICK_ACTIONS.map((item) => (
+      {quickActionsFor(device).map((item) => (
         <button
           key={item.op}
           type="button"

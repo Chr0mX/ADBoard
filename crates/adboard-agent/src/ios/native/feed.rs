@@ -222,7 +222,8 @@ impl GopCache {
 }
 
 pub struct HevcFeed {
-    tx: broadcast::Sender<Arc<Vec<u8>>>,
+    /// `None` once the phone's session has ended: every consumer then sees the end of the stream.
+    tx: Mutex<Option<broadcast::Sender<Arc<Vec<u8>>>>>,
     cache: Mutex<GopCache>,
 }
 
@@ -230,9 +231,15 @@ impl HevcFeed {
     pub fn new() -> Arc<Self> {
         let (tx, _) = broadcast::channel(512);
         Arc::new(Self {
-            tx,
+            tx: Mutex::new(Some(tx)),
             cache: Mutex::new(GopCache::default()),
         })
+    }
+
+    /// Nothing more will come. A consumer keeps the feed itself alive, so without this it would wait for ever, and its
+    /// ffmpeg with it.
+    pub fn close(&self) {
+        *self.tx.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     /// Add received bytes. Returns true when the picture size changed (see `GopCache::generation`).
@@ -245,7 +252,9 @@ impl HevcFeed {
         cache.push(data);
         let changed = cache.generation() != before;
         // Sent while the cache lock is held, so a subscriber never sees a gap or a repeat.
-        let _ = self.tx.send(Arc::new(data.to_vec()));
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = tx.send(Arc::new(data.to_vec()));
+        }
         changed
     }
 
@@ -256,10 +265,12 @@ impl HevcFeed {
             .generation()
     }
 
-    /// A snapshot to start from, and everything published after it.
+    /// A snapshot to start from, and everything published after it. After `close` the stream is already at its end.
     pub fn subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Arc<Vec<u8>>>) {
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        (cache.snapshot(), self.tx.subscribe())
+        let tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        let rx = tx.as_ref().map_or_else(|| broadcast::channel(1).1, |tx| tx.subscribe());
+        (cache.snapshot(), rx)
     }
 
     /// The coded picture size, from the latest SPS.
@@ -397,6 +408,19 @@ mod tests {
         );
         c.push(&nal(19, &[5]));
         assert!(!c.snapshot().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_closed_feed_ends_for_those_already_reading_and_for_later_ones() {
+        use tokio::sync::broadcast::error::RecvError;
+        let feed = HevcFeed::new();
+        let (_, mut reading) = feed.subscribe();
+        feed.publish(&nal(1, &[7]));
+        feed.close();
+        assert!(reading.recv().await.is_ok(), "what was sent before the end still arrives");
+        assert_eq!(reading.recv().await.unwrap_err(), RecvError::Closed);
+        assert_eq!(feed.subscribe().1.recv().await.unwrap_err(), RecvError::Closed);
+        feed.publish(&nal(1, &[8]));
     }
 
     #[tokio::test]

@@ -1240,6 +1240,62 @@ async fn android_only_commands_are_refused_for_an_iphone() {
     assert!(info.results[0].output.as_deref().unwrap_or("").contains("ios: 17.5"), "{:?}", info.results[0]);
 }
 
+/// One Android phone and one iPhone, both online, and an adb that says yes to everything.
+#[cfg(unix)]
+async fn an_android_phone_and_an_iphone() -> (AppState, Vec<String>) {
+    let (state, ids) = state_with_fake_phones(fake_adb("0", "0"), &["FAKE1", "IOS-UDID-2"]).await;
+    state.inner.devices.write().await[1].platform = adboard_protocol::Platform::Ios;
+    (state, ids)
+}
+
+/// Installs, files, stream options and virtual displays are built on adb and scrcpy: an iPhone among the targets is
+/// refused or left out by name, and the Android phone beside it is still done.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_iphone_among_the_targets_does_not_stop_the_android_phones() {
+    let (state, ids) = an_android_phone_and_an_iphone().await;
+    let (android, iphone) = (ids[0].clone(), ids[1].clone());
+
+    let installed = state.handle_install(ControlMode::Multi, &ids, "a.apk", b"PK").await.unwrap();
+    let row = |id: &str| installed.targets.iter().find(|t| t.device_id == id).unwrap().clone();
+    assert_eq!(row(&iphone).detail.as_deref(), Some("installing an APK is not available for iPhones"));
+    assert_ne!(row(&android).detail, row(&iphone).detail);
+    assert_eq!(installed.target_ids.len(), 2);
+
+    let pushed = state.push_file(&ids, "a.txt", "/sdcard/", b"x", crate::device_ops::Conflict::Overwrite).await.unwrap();
+    assert_eq!(pushed.results[1].error.as_deref(), Some("copying files is not available for iPhones"));
+    assert!(!pushed.results[0].error.as_deref().unwrap_or("").contains("iPhone"), "{:?}", pushed.results[0]);
+    let pulled = state.pull_file(&iphone, "/sdcard/a.txt").await.map(|_| ());
+    assert_eq!(pulled.unwrap_err(), "copying files is not available for iPhones");
+
+    let spec = crate::virtual_display::VirtualDisplaySpec { width: 720, height: 1280, dpi: 240, start_app: None, keep_content: false };
+    assert_eq!(state.create_virtual_display(&iphone, spec).await.unwrap_err(), "a virtual display is not available for iPhones");
+}
+
+/// Changing the quality restarts the pictures it applies to. An iPhone's is not one of them.
+#[cfg(unix)]
+#[tokio::test]
+async fn stream_options_leave_an_iphone_alone() {
+    let (state, ids) = an_android_phone_and_an_iphone().await;
+    let options = |targets: &[String]| ScrcpyOptionsRequest {
+        mode: ControlMode::Multi,
+        target_ids: targets.to_vec(),
+        quality: "high".into(),
+        audio: false,
+        screen_off: true,
+        max_size: None,
+        video_bit_rate: None,
+        max_fps: None,
+    };
+    let said = state.run_scrcpy_options(options(&ids[1..])).await.unwrap_err();
+    assert_eq!(said, "changing stream options is not available for iPhones");
+    assert_eq!(state.inner.sessions.prefs().await.quality, "balanced", "a refused change is not remembered either");
+    let both = state.run_scrcpy_options(options(&ids)).await.unwrap();
+    assert!(!both.restarted.contains(&"IOS-UDID-2".to_string()));
+    assert!(both.results.iter().all(|r| r.device_id != ids[1]), "{:?}", both.results);
+    assert_eq!(state.inner.sessions.prefs().await.quality, "high");
+}
+
 /* ---- virtual displays: adb only ever gets the phone's own serial ---- */
 
 /// One phone `PHONE` with virtual display 1 (Android display 7 when `id` is given), and an adb that writes down its calls.

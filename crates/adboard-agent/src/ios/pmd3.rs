@@ -27,7 +27,7 @@ impl Output {
     }
 }
 
-/// A long-running child (WebDriverAgent runner, a port forward).
+/// A long-running child (WebDriverAgent runner, a port forward). Dropping it stops it.
 pub trait Proc: Send {
     fn alive(&mut self) -> bool;
     /// The exit code once the process has ended (None while it runs, or when it was killed).
@@ -253,10 +253,10 @@ pub struct RealPmd3 {
 }
 
 impl RealPmd3 {
-    fn command(&self, args: &[String]) -> Result<tokio::process::Command, String> {
+    fn command(&self, module: [&str; 2], args: &[String]) -> Result<tokio::process::Command, String> {
         let python = super::tools::helper_python(&self.tools).ok_or_else(|| Problem::BrokenInstall.message())?;
         let mut cmd = tokio::process::Command::new(python);
-        cmd.args(["-m", "pymobiledevice3"]).args(args);
+        cmd.args(module).args(args);
         cmd.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8").env("NO_COLOR", "1").env("PYTHONUNBUFFERED", "1");
         cmd.stdin(std::process::Stdio::null()).kill_on_drop(true);
         #[cfg(windows)]
@@ -265,7 +265,11 @@ impl RealPmd3 {
     }
 }
 
+/// Runs the helper as its documentation does.
+const MODULE: [&str; 2] = ["-m", "pymobiledevice3"];
+
 struct RealProc {
+    /// Holds the write end of the helper's input too, which is what ties it to the agent outside Windows (`tie`).
     child: tokio::process::Child,
     log: PathBuf,
 }
@@ -310,7 +314,7 @@ impl RealPmd3 {
 impl Pmd3 for RealPmd3 {
     fn run(&self, args: Vec<String>, limit: Duration) -> BoxFuture<'_, Result<Output, String>> {
         Box::pin(async move {
-            let mut cmd = self.command(&args)?;
+            let mut cmd = self.command(MODULE, &args)?;
             cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
             let out = tokio::time::timeout(limit, cmd.output())
                 .await
@@ -332,9 +336,15 @@ impl Pmd3 for RealPmd3 {
         let log = self.logs.join(format!("{safe}.log"));
         let file = std::fs::File::create(&log).map_err(|e| format!("cannot write {}: {e}", log.display()))?;
         let err = file.try_clone().map_err(|e| e.to_string())?;
-        let mut cmd = self.command(&args)?;
+        #[cfg(windows)]
+        let mut cmd = self.command(MODULE, &args)?;
+        #[cfg(not(windows))]
+        let mut cmd = self.command(["-c", super::tie::TETHERED], &args)?;
+        #[cfg(not(windows))]
+        cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(file).stderr(err);
         let child = cmd.spawn().map_err(|e| format!("cannot start pymobiledevice3: {e}"))?;
+        super::tie::to_agent(&child);
         Ok(Box::new(RealProc { child, log }))
     }
 }

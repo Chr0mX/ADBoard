@@ -9,18 +9,23 @@ import { recoveryCopy } from "@/lib/ui/phone-recovery";
 export function RecoveryDialog({
   reconnect,
   restartAdb,
+  leftOut = null,
   busy,
   onCancel,
   onConfirm,
 }: {
   reconnect?: Device[];
   restartAdb?: Device[];
+  /** A line about phones that were picked but are left out. */
+  leftOut?: string | null;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
   const copy = recoveryCopy({ reconnect, restartAdb });
-  const lines = [...copy.lines, displayWarning("reconnect", reconnect ?? []), displayWarning("restartAdb", restartAdb ?? [])].filter((line) => line !== null);
+  const lines = [...copy.lines, displayWarning("reconnect", reconnect ?? []), displayWarning("restartAdb", restartAdb ?? []), leftOut].filter(
+    (line) => line !== null,
+  );
   return (
     <ConfirmDialog
       title={copy.title}

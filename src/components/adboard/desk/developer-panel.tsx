@@ -2,10 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { devicesClient } from "@/lib/api/client";
-import { useDesk } from "@/components/adboard/desk/desk-context";
+import type { Device } from "@/lib/devices/types";
+import { AndroidPhonesOnly, useDesk } from "@/components/adboard/desk/desk-context";
 import { DeveloperDiagnostics } from "@/components/adboard/desk/developer-diagnostics";
 import { LogcatView } from "@/components/adboard/desk/logcat-view";
 import {
+  IphonesLeftOut,
   PanelFrame,
   PrimaryButton,
   ResultList,
@@ -29,7 +31,17 @@ function readHistory(): string[] {
   }
 }
 
+/** The shell, logcat and diagnostics need adb, so they list Android phones; the session logs are for every phone. */
 export function DeveloperPanel() {
+  const { devices } = useDesk();
+  return (
+    <AndroidPhonesOnly>
+      <DeveloperTabs everyPhone={devices} />
+    </AndroidPhonesOnly>
+  );
+}
+
+function DeveloperTabs({ everyPhone }: { everyPhone: Device[] }) {
   const desk = useDesk();
   const [tab, setTab] = useState(
     desk.focusTool === "logs" || desk.focusTool === "info" || desk.focusTool === "logcat" ? desk.focusTool : "shell",
@@ -148,10 +160,15 @@ export function DeveloperPanel() {
           </pre>
         </form>
       )}
-      {tab === "logcat" && <LogcatView devices={desk.devices} preferred={desk.activeDevice} />}
+      {tab === "logcat" && (
+        <>
+          <IphonesLeftOut />
+          <LogcatView devices={desk.devices} preferred={desk.activeDevice} />
+        </>
+      )}
       {tab === "logs" && (
         <ul data-session-logs className="flex flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4 font-mono text-xs">
-          {desk.devices.map((device) => {
+          {everyPhone.map((device) => {
             const session = desk.sessions.get(device.serial);
             return (
               <li key={device.id} className="rounded-lg border border-[var(--pc-line)] p-2">

@@ -18,6 +18,7 @@ import { SettingsDesktop } from "@/components/adboard/desk/settings-desktop";
 import { StoragePanel } from "@/components/adboard/desk/storage-panel";
 import {
   AdminPhonesOnly,
+  AndroidPhonesOnly,
   DESK_SECTIONS,
   DeskProvider,
   asSection,
@@ -272,10 +273,16 @@ export function ADBoardApp() {
             )}
             {section === "apps" && (
               <AdminPhonesOnly>
-                <AppsPanel />
+                <AndroidPhonesOnly>
+                  <AppsPanel />
+                </AndroidPhonesOnly>
               </AdminPhonesOnly>
             )}
-            {section === "files" && <FilesPanel />}
+            {section === "files" && (
+              <AndroidPhonesOnly>
+                <FilesPanel />
+              </AndroidPhonesOnly>
+            )}
             {section === "macros" && <MacrosDesktop />}
             {section === "automate" && <AutomatePanel />}
             {section === "developer" && <DeveloperPanel />}

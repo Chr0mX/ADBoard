@@ -4,6 +4,7 @@ import { createContext, useContext, useMemo } from "react";
 import type { SelectionEvent } from "@/hooks/use-adboard";
 import type { Device, SessionStatus } from "@/lib/devices/types";
 import { canAdminister, sectionAllowed } from "@/lib/access/access-core";
+import { isIphone } from "@/lib/devices/phone-kind";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 
 export const DESK_SECTIONS = [
@@ -38,6 +39,8 @@ export interface DeskValue {
   targets: Device[];
   sessions: Map<string, SessionStatus>;
   lastSeen: Record<string, number>;
+  /** iPhones are connected, but this page does not list them (`AndroidPhonesOnly`). */
+  iphonesLeftOut?: boolean;
   open: (section: DeskSection, tool?: string, deviceId?: string) => void;
   selectDevice: (event: SelectionEvent) => void;
 }
@@ -82,6 +85,18 @@ export function useSectionAllowed(section: string): boolean {
   return sectionAllowed(section, isGlobalAdmin, capabilities) && (authRequired || !ACCOUNT_SECTIONS.has(section));
 }
 
+/** The same desk with only some of its phones. */
+function withPhones(desk: DeskValue, keep: (device: Device) => boolean): DeskValue {
+  const devices = desk.devices.filter(keep);
+  const ids = new Set(devices.map((device) => device.id));
+  return {
+    ...desk,
+    devices,
+    targets: desk.targets.filter((device) => ids.has(device.id)),
+    activeDevice: desk.activeDevice && ids.has(desk.activeDevice.id) ? desk.activeDevice : null,
+  };
+}
+
 /**
  * Power, installs and similar tools act on phones the person is Full Admin of: for anyone but a Global Admin the page
  * below sees only those phones (the agent refuses the rest anyway).
@@ -89,16 +104,20 @@ export function useSectionAllowed(section: string): boolean {
 export function AdminPhonesOnly({ children }: { children: React.ReactNode }) {
   const desk = useDesk();
   const { isGlobalAdmin } = useAgentSessionInfo();
-  const restricted = useMemo<DeskValue>(() => {
-    const devices = desk.devices.filter(canAdminister);
-    const ids = new Set(devices.map((device) => device.id));
-    return {
-      ...desk,
-      devices,
-      targets: desk.targets.filter((device) => ids.has(device.id)),
-      activeDevice: desk.activeDevice && ids.has(desk.activeDevice.id) ? desk.activeDevice : null,
-    };
-  }, [desk]);
+  const restricted = useMemo(() => withPhones(desk, canAdminister), [desk]);
   if (isGlobalAdmin) return <>{children}</>;
   return <DeskProvider value={restricted}>{children}</DeskProvider>;
+}
+
+/**
+ * Apps, files, shell jobs and logcat need adb, which an iPhone does not have: the page below does not list iPhones, and
+ * its phone picker says so (`IphonesLeftOut`).
+ */
+export function AndroidPhonesOnly({ children }: { children: React.ReactNode }) {
+  const desk = useDesk();
+  const android = useMemo<DeskValue>(
+    () => ({ ...withPhones(desk, (device) => !isIphone(device)), iphonesLeftOut: desk.devices.some(isIphone) }),
+    [desk],
+  );
+  return <DeskProvider value={android}>{children}</DeskProvider>;
 }

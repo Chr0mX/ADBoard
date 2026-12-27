@@ -1258,6 +1258,9 @@ impl SessionManager {
     }
 
     pub async fn pull_clipboard(&self, serial: &str) -> Result<String, String> {
+        if self.ios_for(serial).is_some() {
+            return Err("the clipboard cannot be read from an iPhone".into());
+        }
         let sender = {
             let guard = self.sessions.read().await;
             guard.get(serial).and_then(|live| live.control.clone())
@@ -1488,6 +1491,13 @@ impl SessionManager {
         x: f64,
         y: f64,
     ) -> InjectResult {
+        if let Some(ios) = self.ios_for(serial) {
+            // An iPhone takes the point as it is, so this also works before its picture is up.
+            if matches!(phase, PointerPhase::Down | PointerPhase::Up) {
+                self.video_hub.note_input(serial).await;
+            }
+            return Self::ios_result(ios.pointer(serial, phase, x, y).await);
+        }
         let Some((width, height)) = self.video_display_size(serial).await else {
             return InjectResult {
                 status: InjectStatus::Error,

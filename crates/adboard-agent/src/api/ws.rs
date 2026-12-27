@@ -156,6 +156,10 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
         }
         return;
     }
+    if crate::ios::is_ios_serial(&serial) {
+        let _ = sender.send(note("logcat is not available for iPhones".into())).await;
+        return;
+    }
     let filter =
         match tokio::time::timeout(std::time::Duration::from_secs(5), receiver.next()).await {
             Ok(Some(Ok(Message::Text(text)))) => {

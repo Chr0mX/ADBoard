@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useBackCloses } from "@/hooks/use-back-closes";
 import { useFocusTrap } from "@/hooks/use-focus-trap";
 import { useDesk, useDeskOptional } from "@/components/adboard/desk/desk-context";
+import { isIphone } from "@/lib/devices/phone-kind";
 import { compareTargets, startingTargets } from "@/lib/ui/control-targets";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import type { Device, DeviceOpResult } from "@/lib/devices/types";
@@ -112,6 +113,18 @@ export function ControlTargetsLine({
   );
 }
 
+/** Beside a list of Android phones (`devices`): says why a connected iPhone is not in it. */
+export function IphonesLeftOut({ devices }: { devices?: Device[] }) {
+  const desk = useDeskOptional();
+  const missing = desk?.iphonesLeftOut || (devices && desk?.devices.some((phone) => isIphone(phone) && !devices.some((device) => device.id === phone.id)));
+  if (!missing) return null;
+  return (
+    <p className="text-meta text-[var(--pc-muted)]" data-iphones-left-out>
+      iPhones are not listed: this works on Android phones only.
+    </p>
+  );
+}
+
 /** `compare` off: a list that is not about to act on the phones (a group being put together). */
 export function TargetChecks({
   devices,
@@ -142,12 +155,13 @@ export function TargetChecks({
             }}
           />
           <span className="font-medium">{device.name}</span>
-          {device.platform === "ios" && <span className="text-meta text-[var(--pc-muted)]">iPhone</span>}
+          {isIphone(device) && <span className="text-meta text-[var(--pc-muted)]">iPhone</span>}
  <span className={`ml-auto text-meta ${device.status === "online" ? "text-[var(--pc-signal)]" : "text-[var(--pc-muted)]"}`}>
             {sentenceCase(device.status)}
           </span>
         </label>
       ))}
+      <IphonesLeftOut devices={devices} />
     </fieldset>
   );
 }

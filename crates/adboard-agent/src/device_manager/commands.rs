@@ -140,11 +140,10 @@ impl AppState {
                 Err(error) => op_error(device, error),
             };
         }
-        // iPhones have no adb: only touch gestures and the device info are answered here.
+        // iPhones have no adb: only touch gestures, typing and the device info are answered here.
         // Everything else is an Android feature (apps, files, shell, screen size, power) and says so.
         if device.platform == adboard_protocol::Platform::Ios {
             match op {
-                "deviceInfo" => return op_error(device, "\"deviceInfo\" is not available for iPhones"),
                 "info" => {
                     return op_ok(
                         device,
@@ -158,6 +157,16 @@ impl AppState {
                     )
                 }
                 "tap" | "swipe" | "longPress" => {}
+                "text" if self.inner.ios.handle(&device.serial).is_some() => {
+                    let text = arg.unwrap_or("");
+                    if text.is_empty() {
+                        return op_error(device, "missing text");
+                    }
+                    return match self.inner.sessions.inject_text(&device.serial, text).await {
+                        Ok(()) => op_ok(device, "typed".into()),
+                        Err(error) => op_error(device, error),
+                    };
+                }
                 // Made on the ADBoard computer from the phone's picture (files go to the Files folder).
                 "screenshot" | "recordStart" | "recordStop" | "rotate" if self.inner.ios.handle(&device.serial).is_some() => {
                     let ios = &self.inner.ios;

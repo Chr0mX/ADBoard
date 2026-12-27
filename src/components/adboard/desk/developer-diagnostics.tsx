@@ -7,6 +7,7 @@ import { useAgentLink } from "@/lib/api/agent-link";
 import { getNode, type NodeInfo } from "@/lib/api/node";
 import { filterProps, parseDiagnostics, rowsOf, type Diagnostics } from "@/lib/desk/diagnostics-core";
 import { formatUptime } from "@/lib/desk/node-core";
+import { androidPhones } from "@/lib/devices/phone-kind";
 import type { Device } from "@/lib/devices/types";
 import { EmptyState } from "@/components/adboard/desk/bits";
 
@@ -312,7 +313,7 @@ export function DeveloperDiagnostics({
   preferred: Device | null;
   onHardware: (deviceId: string) => void;
 }) {
-  const android = devices.filter((device) => device.platform !== "ios");
+  const android = androidPhones(devices);
   const [picked, setPicked] = useState(preferred?.id ?? "");
   const device = android.find((d) => d.id === picked) ?? android.find((d) => d.status === "online") ?? android[0] ?? null;
 

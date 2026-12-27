@@ -5,6 +5,7 @@ import { CheckCheck, RotateCw, Users, X } from "lucide-react";
 import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
 import { devicesClient } from "@/lib/api/client";
 import { useLibrary } from "@/lib/desk/store";
+import { canDo } from "@/lib/devices/phone-kind";
 import type { ControlMode, Device } from "@/lib/devices/types";
 import { failureText } from "@/lib/ui/op-results";
 import { RECOVERY } from "@/lib/ui/phone-recovery";
@@ -14,8 +15,9 @@ import { RECOVERY } from "@/lib/ui/phone-recovery";
  * - Select all / Clear tick every online phone (Multi) or none.
  * - Groups apply a saved device group (Automate → Groups) as the Multi set.
  * - Reconnect video restarts the video session on the targets; offline ticked
- *   phones get Restart ADB instead. It asks first and says which phones get
- *   which. Offline phones are never sent input.
+ *   phones get Restart ADB instead (an iPhone has no ADB link, so it gets
+ *   Reconnect video too). It asks first and says which phones get which.
+ *   Offline phones are never sent input.
  */
 export function MultiDeviceToolbar({
   devices,
@@ -44,16 +46,18 @@ export function MultiDeviceToolbar({
   const [asking, setAsking] = useState(false);
   const online = devices.filter((d) => d.status === "online");
   const allTicked = online.length > 0 && online.every((d) => selectedIds.has(d.id)) && controlMode === "multi";
-  // Ticked phones that dropped off: try to bring their ADB link back.
+  // Ticked phones that dropped off: try to bring their ADB link back, or an iPhone's session.
   const offlineTicked = devices.filter((d) => selectedIds.has(d.id) && d.status !== "online");
+  const restartAdb = offlineTicked.filter((d) => canDo("restartAdb", d));
+  const reconnect = [...targets, ...offlineTicked.filter((d) => !canDo("restartAdb", d))];
 
-  async function reconnect() {
+  async function bringBack() {
     setBusy(true);
     setNote(null);
     try {
       const results = [];
-      if (targets.length > 0) results.push(...(await devicesClient.runCommand(targets, "reconnect")).results);
-      if (offlineTicked.length > 0) results.push(...(await devicesClient.runCommand(offlineTicked, "restartAdb")).results);
+      if (reconnect.length > 0) results.push(...(await devicesClient.runCommand(reconnect, "reconnect")).results);
+      if (restartAdb.length > 0) results.push(...(await devicesClient.runCommand(restartAdb, "restartAdb")).results);
       if (results.length === 0) {
         setNote("No phone to reconnect");
       } else {
@@ -106,11 +110,11 @@ export function MultiDeviceToolbar({
       </div>
       {asking && (
         <RecoveryDialog
-          reconnect={targets}
-          restartAdb={offlineTicked}
+          reconnect={reconnect}
+          restartAdb={restartAdb}
           busy={busy}
           onCancel={() => setAsking(false)}
-          onConfirm={() => void reconnect()}
+          onConfirm={() => void bringBack()}
         />
       )}
       {library.groups.length > 0 && (
