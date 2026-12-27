@@ -70,7 +70,8 @@ fn world_on(state: AppState, env: Env, role: UserRole) -> World {
         .unwrap();
     let store: &'static SharedStore = Box::leak(Box::new(SharedStore::new(scratch.join("data"))));
     let runs: &'static MacroRuns = Box::leak(Box::new(MacroRuns::default()));
-    let cx = Context::new(state, auth).apart(store, runs, scratch.join("files"));
+    let events: &'static EventLog = Box::leak(Box::new(EventLog::in_memory(crate::events::Retention::default())));
+    let cx = Context::new(state, auth).apart(store, runs, scratch.join("files"), events);
     World {
         app: add_route(Router::new(), cx.clone()),
         cx,
@@ -258,7 +259,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 20, "{listed}");
+    assert_eq!(tools.len(), 25, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -894,4 +895,244 @@ async fn a_display_only_account_cannot_restart_apps_on_the_phone_or_picture_its_
     }
     world.grant("s24", Level::Control);
     world.ok("open_app", app(true)).await;
+}
+
+/* ------------------------------ diagnostics ------------------------------ */
+
+fn seen(category: &str, kind: &str, severity: crate::events::Severity, phone: Option<&str>, detail: &str) -> crate::events::Event {
+    let event = crate::events::Event::new(category, kind, severity, format!("{kind} on {}", phone.unwrap_or("ADBoard"))).detail(detail);
+    match phone {
+        Some(id) => event.device(id, id),
+        None => event,
+    }
+}
+
+/// A crash on each of three phones, a macro failure, a command's output and something about ADBoard itself.
+fn some_history(world: &World) {
+    use crate::events::Severity::{Error, Info, Warning};
+    let log = world.cx.event_log();
+    for phone in ["s24", "s23", "pixel"] {
+        log.record(seen("app", "app.crashed", Error, Some(phone), &format!("trace of {phone}")).meta("package", "com.game").source("crash-watch"));
+    }
+    log.record(seen("macro", "macro.failed", Error, Some("s24"), "Step 3: “OK” not found").run("run-1"));
+    log.record(seen("device", "device.tweak", Info, Some("s24"), "output of a shell command").source("commands"));
+    log.record(seen("system", "system.unclean_shutdown", Warning, None, "a path on this computer"));
+}
+
+#[tokio::test]
+async fn a_user_reads_only_their_phones_events_and_crashes() {
+    let world = mock_world(UserRole::Standard, |_| {});
+    some_history(&world);
+    assert_eq!(world.ok("get_events", json!({})).await["total"], 0, "no phone, no events, not even how many");
+    world.grant("s24", Level::View);
+    world.grant("s23", Level::Admin);
+
+    let all = world.ok("get_events", json!({})).await;
+    let kinds: Vec<(&str, &str)> = all["events"].as_array().unwrap().iter().map(|e| (e["kind"].as_str().unwrap(), e["deviceId"].as_str().unwrap())).collect();
+    assert_eq!(kinds, [("device.tweak", "s24"), ("macro.failed", "s24"), ("app.crashed", "s23"), ("app.crashed", "s24")]);
+    assert_eq!(all["total"], 4);
+    let text = all.to_string();
+    // What the shell or the log said needs Full Admin; what ADBoard itself says does not.
+    assert!(!text.contains("trace of s24") && !text.contains("output of a shell") && !text.contains("pixel") && !text.contains("a path on this"), "{text}");
+    assert!(text.contains("trace of s23") && text.contains("Step 3"), "{text}");
+    assert_eq!(all["events"][0]["detailHidden"], true);
+
+    let one = world.ok("get_events", json!({ "deviceId": "s24", "severity": "error", "category": "macro, app", "limit": 1 })).await;
+    assert_eq!((one["events"].as_array().unwrap().len(), one["total"].as_u64()), (1, Some(2)));
+    assert_eq!(world.ok("get_events", json!({ "device": "s24", "run": "run-1" })).await["total"], 1, "the short names work too");
+    assert_eq!(world.ok("get_events", json!({ "since": 9_999_999_999_999u64 })).await["total"], 0);
+    // A phone they may not see answers like one that is not there.
+    for tool in ["get_events", "get_crashes", "get_logcat"] {
+        assert_eq!(world.error_of(tool, json!({ "deviceId": "pixel" })).await, "notFound", "{tool}");
+    }
+    assert_eq!(world.error_of("get_events", json!({ "severity": "loud" })).await, "invalidArgs");
+    assert_eq!(world.error_of("get_events", json!({ "category": "app,gossip" })).await, "invalidArgs");
+
+    let crashes = world.ok("get_crashes", json!({})).await;
+    let list = crashes["crashes"].as_array().unwrap();
+    assert_eq!((crashes["total"].as_u64(), list.len()), (Some(2), 2), "{crashes}");
+    assert_eq!((list[0]["deviceId"].as_str(), list[0]["trace"].as_str(), list[0]["traceHidden"].as_bool()), (Some("s23"), Some("trace of s23"), Some(false)));
+    assert_eq!((list[1]["trace"].is_null(), list[1]["traceHidden"].as_bool(), list[1]["packageName"].as_str()), (true, Some(true), Some("com.game")));
+    assert_eq!(world.ok("get_crashes", json!({ "packageName": "com.other" })).await["total"], 0);
+}
+
+#[tokio::test]
+async fn a_global_admin_reads_everything_within_the_limits() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    some_history(&world);
+    let all = world.ok("get_events", json!({})).await;
+    assert_eq!(all["total"], 6);
+    assert!(all.to_string().contains("a path on this computer") && all.to_string().contains("trace of pixel"));
+    // More than one page of other app events lies above the crashes.
+    for n in 0..450 {
+        world.cx.event_log().record(seen("app", "app.installed", crate::events::Severity::Info, Some("s24"), &"x".repeat(3000)).run(&n.to_string()));
+    }
+    assert_eq!(world.ok("get_crashes", json!({ "limit": 2 })).await["total"], 3);
+    let many = world.ok("get_events", json!({ "limit": 5000 })).await;
+    let list = many["events"].as_array().unwrap();
+    assert_eq!((list.len(), many["total"].as_u64()), (100, Some(456)));
+    assert!(list.iter().all(|e| e["detail"].as_str().unwrap().chars().count() <= 1_501));
+}
+
+#[tokio::test]
+async fn a_log_needs_full_admin_and_is_one_short_look() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    for level in [Level::View, Level::Control] {
+        world.grant("s24", level);
+        assert_eq!(world.error_of("get_logcat", json!({ "deviceId": "s24" })).await, "forbidden", "{level:?}");
+    }
+    world.grant("s24", Level::Admin);
+    let log = world.ok("get_logcat", json!({ "deviceId": "s24", "packageName": "com.game", "level": "w", "lines": 1 })).await;
+    let lines = log["lines"].as_array().unwrap();
+    assert!(lines.len() == 1 && lines[0].as_str().unwrap().contains("Process: com.game"), "{log}");
+    for bad in [json!({ "level": "loud" }), json!({ "packageName": "com.game; rm" })] {
+        let mut args = json!({ "deviceId": "s24" });
+        args.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert_eq!(world.error_of("get_logcat", args).await, "invalidArgs");
+    }
+    let mut limited = false;
+    for _ in 0..8 {
+        limited |= world.tool("get_logcat", json!({ "deviceId": "s24" })).await.1.as_deref() == Some("rateLimited");
+    }
+    assert!(limited);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_log_is_read_with_a_command_that_ends() {
+    let (world, log) = recorded_world(|_| {}).await;
+    world.ok("get_logcat", json!({ "deviceId": "fake-0", "level": "E" })).await;
+    assert_eq!(std::fs::read_to_string(log).unwrap().trim(), "-s FAKE1 logcat -d -v threadtime -t 5000 *:E");
+}
+
+/* ------------------------------ authoring ------------------------------ */
+
+fn good_flow() -> Value {
+    json!({ "schema": 2, "limits": { "maxSteps": 10, "maxRuntimeMs": 60000 }, "steps": [tap_step("a")] })
+}
+
+#[tokio::test]
+async fn installing_and_saving_need_a_global_admin_and_allow_control() {
+    let install = json!({ "deviceId": "s24", "file": "APKs/game.apk" });
+    let save = json!({ "name": "New", "flow": good_flow() });
+    let apk = |world: &World| {
+        std::fs::create_dir_all(world.scratch.join("files/APKs")).unwrap();
+        std::fs::write(world.scratch.join("files/APKs/game.apk"), b"PK\x03\x04rest").unwrap();
+    };
+    for (role, control) in [(UserRole::GlobalAdmin, false), (UserRole::Standard, true), (UserRole::Standard, false)] {
+        let world = mock_world(role, |s| s.control = Some(control));
+        world.grant("s24", Level::Admin);
+        apk(&world);
+        assert_eq!(world.error_of("install_apk", install.clone()).await, "forbidden", "{role:?} {control}");
+        assert_eq!(world.error_of("save_macro", save.clone()).await, "forbidden", "{role:?} {control}");
+        assert!(world.cx.store().get("macros").unwrap().value.is_null(), "nothing was written");
+    }
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    apk(&world);
+    world.ok("save_macro", save).await;
+    // Allowed; the mock fleet only has no adb to install with.
+    assert_eq!(world.error_of("install_apk", install).await, "unavailable");
+}
+
+#[tokio::test]
+async fn a_wrong_flow_is_refused_before_anything_is_written() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    world.save_macros(json!([flow_tab("farm", json!([tap_step("a")])), { "id": "old", "name": "Old", "reference": { "width": 1, "height": 1 }, "stop": { "mode": "cycles" }, "steps": [] }]));
+    let before = world.cx.store().get("macros").unwrap();
+    let mut wrong = good_flow();
+    wrong["steps"][0]["onSuccess"] = json!({ "go": "step", "stepId": "nowhere" });
+    let (answer, code) = world.tool("save_macro", json!({ "macroId": "farm", "flow": wrong })).await;
+    assert_eq!(code.as_deref(), Some("validationFailed"));
+    assert_eq!(answer["error"]["issues"][0]["stepId"], "a", "it says which step: {answer}");
+    let mut unknown_picture = good_flow();
+    unknown_picture["steps"] = json!([{ "id": "p", "kind": "act", "find": "templateMatch", "template": { "image": "kept:0123456789abcdef", "screenWidth": 1, "screenHeight": 1 }, "action": { "type": "none" } }]);
+    for (args, expected) in [
+        (json!({ "flow": good_flow() }), "invalidArgs"),
+        (json!({ "macroId": "gone", "flow": good_flow() }), "notFound"),
+        (json!({ "macroId": "old", "flow": good_flow() }), "invalidArgs"),
+        (json!({ "macroId": "farm", "flow": good_flow(), "targetIds": ["nobody"] }), "notFound"),
+        (json!({ "macroId": "farm", "flow": good_flow(), "ifUpdatedAt": 5 }), "conflict"),
+        (json!({ "macroId": "farm", "flow": unknown_picture }), "invalidArgs"),
+    ] {
+        assert_eq!(world.error_of("save_macro", args.clone()).await, expected, "{args}");
+    }
+    assert_eq!(world.cx.store().get("macros").unwrap(), before);
+    assert!(world.cx.store().history("macros").unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_saved_flow_runs_and_the_earlier_version_can_be_put_back() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let mut tab = flow_tab("farm", json!([tap_step("a")]));
+    tab["notes"] = json!("by hand");
+    tab["resumeOnRestart"] = json!(true);
+    world.save_macros(json!([tab]));
+
+    let changed = world.ok("save_macro", json!({ "macroId": "farm", "name": "Farm better", "flow": good_flow() })).await;
+    assert_eq!((changed["created"].as_bool(), changed["previousRevision"].as_u64(), changed["libraryRevision"].as_u64()), (Some(false), Some(1), Some(2)), "{changed}");
+    let macro_ = world.ok("get_macro", json!({ "macroId": "farm" })).await["macro"].clone();
+    assert_eq!((macro_["name"].as_str(), macro_["notes"].as_str(), macro_["flow"]["revision"].as_u64()), (Some("Farm better"), Some("by hand"), Some(1)));
+    assert_eq!((macro_["targetIds"].clone(), macro_["resumeOnRestart"].clone()), (json!(["s24", "s23"]), json!(true)), "what was not named stays");
+    // The answer's time is what a careful client sends with its next change.
+    world.ok("save_macro", json!({ "macroId": "farm", "flow": good_flow(), "ifUpdatedAt": changed["updatedAt"], "targetIds": ["s24"] })).await;
+
+    let new = world.ok("save_macro", json!({ "name": "farm better", "flow": good_flow() })).await;
+    assert_eq!((new["name"].as_str(), new["created"].as_bool(), new["targetIds"].clone()), (Some("farm better 2"), Some(true), json!([])));
+    let run = world.ok("start_macro", json!({ "deviceId": "s24", "macroId": new["macroId"] })).await;
+    assert_eq!(run["dryRun"], true);
+    assert_eq!(world.run_ended("s24").await["status"], "done");
+
+    let store = world.cx.store();
+    assert_eq!(store.history("macros").unwrap().iter().map(|h| h.rev).collect::<Vec<_>>(), [3, 2, 1]);
+    store.restore("macros", 1).unwrap();
+    assert_eq!(world.ok("get_macro", json!({ "macroId": "farm" })).await["macro"]["name"], "farm");
+    let log = std::fs::read_to_string(&world.auth_log).unwrap();
+    assert!(log.contains("mcp save_macro") && !log.contains("Farm better"), "the change is logged, not what was in it: {log}");
+}
+
+#[tokio::test]
+async fn pictures_are_named_not_sent() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let picture = {
+        let pixels = (0..20u32 * 20).flat_map(|i| [(i * 7 % 256) as u8, (i * 3 % 256) as u8, if i % 20 > 9 { 200 } else { 10 }]).collect();
+        let image = crate::ocr::RgbImage { width: 20, height: 20, pixels };
+        crate::flow::template::cut(&image, crate::ocr::Area::FULL).unwrap().0
+    };
+    let steps = json!([{ "id": "p", "kind": "act", "find": "templateMatch", "template": { "image": picture, "screenWidth": 100, "screenHeight": 200 }, "action": { "type": "none" } }]);
+    world.save_macros(json!([flow_tab("farm", steps)]));
+    let sent = world.ok("get_macro", json!({ "macroId": "farm" })).await;
+    assert!(!sent.to_string().contains(&picture) && sent.to_string().contains("kept:"), "{sent}");
+    let mut flow = sent["macro"]["flow"].clone();
+    flow["steps"][0]["template"]["minSimilarity"] = json!(0.9);
+    assert_eq!(world.ok("validate_flow", json!({ "flow": flow })).await["valid"], true);
+    world.ok("save_macro", json!({ "macroId": "farm", "flow": flow })).await;
+    let stored = world.cx.store().get("macros").unwrap().value;
+    let template = &stored["tabs"][0]["flow"]["steps"][0]["template"];
+    assert_eq!((template["image"].as_str(), template["minSimilarity"].as_f64()), (Some(picture.as_str()), Some(0.9)));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn only_an_apk_from_the_apks_folder_is_installed() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    let files = world.scratch.join("files");
+    std::fs::create_dir_all(files.join("APKs")).unwrap();
+    std::fs::write(files.join("APKs/game.apk"), b"PK\x03\x04rest").unwrap();
+    std::fs::write(files.join("APKs/fake.apk"), b"not a zip").unwrap();
+    std::fs::write(files.join("Downloads/game.apk"), b"PK\x03\x04rest").unwrap();
+    for (file, expected) in [
+        ("Downloads/game.apk", "invalidArgs"),
+        ("APKs/../Downloads/game.apk", "invalidArgs"),
+        ("/etc/passwd", "invalidArgs"),
+        ("https://example.com/game.apk", "invalidArgs"),
+        ("APKs/fake.apk", "invalidArgs"),
+        ("APKs/none.apk", "notFound"),
+    ] {
+        assert_eq!(world.error_of("install_apk", json!({ "deviceId": "fake-0", "file": file })).await, expected, "{file}");
+    }
+    let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(!calls().contains("install"), "{}", calls());
+    world.ok("install_apk", json!({ "deviceId": "fake-0", "file": "APKs/game.apk" })).await;
+    let sent = calls();
+    assert!(sent.lines().filter(|l| l.contains("install")).count() == 1 && sent.lines().all(|l| l.starts_with("-s FAKE1 ")), "{sent}");
 }

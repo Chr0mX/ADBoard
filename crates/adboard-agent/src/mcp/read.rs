@@ -515,7 +515,7 @@ impl Server {
     }
 
     #[tool(
-        description = "One saved macro with all its steps.",
+        description = "One saved macro with all its steps. Pictures a flow looks for are shown as kept:… names.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_macro(
@@ -523,7 +523,13 @@ impl Server {
         Parameters(args): Parameters<MacroArgs>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        reply(async { done(json!({ "macro": find_tab(&self.cx, &caller(&context)?, &args.macro_id).await?.0 })) }.await)
+        reply(
+            async {
+                let (tab, _) = find_tab(&self.cx, &caller(&context)?, &args.macro_id).await?;
+                done(json!({ "macro": super::authoring::without_pictures(tab) }))
+            }
+            .await,
+        )
     }
 
     #[tool(
@@ -561,8 +567,11 @@ impl Server {
         reply(
             async {
                 self.cx.admin(&caller(&context)?, "mcp validate_flow")?;
+                let mut flow = Value::Object(args.flow);
+                let library = self.cx.store().get("macros").map(|s| s.value).unwrap_or(Value::Null);
+                super::authoring::with_pictures(&mut flow, &library)?;
                 done(
-                    match crate::flow::validate::parse(&Value::Object(args.flow)) {
+                    match crate::flow::validate::parse(&flow) {
                         Ok(_) => json!({ "valid": true, "issues": [] }),
                         Err(issues) => json!({ "valid": false, "issues": issues }),
                     },

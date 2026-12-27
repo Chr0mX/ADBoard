@@ -77,33 +77,43 @@ fn frame(value: serde_json::Value) -> String {
     value.to_string()
 }
 
+/// The ways to narrow logcat to `package`, best first (everything when it is empty).
+async fn scopes_for(adb: &Path, serial: &str, package: &str) -> Result<Vec<Scope>, String> {
+    if package.is_empty() {
+        return Ok(vec![Scope::All]);
+    }
+    if !valid_package(package) {
+        return Err("package name is not valid".into());
+    }
+    let shell = |command: String| async move { adb_text(adb, &["-s".into(), serial.into(), "shell".into(), command]).await.unwrap_or_default() };
+    let listed = shell(format!("cmd package list packages -U {package}")).await;
+    let pid = shell(format!("pidof {package}; true")).await;
+    let mut scopes = Vec::new();
+    if let Some(uid) = parse_uid(&listed, package) {
+        scopes.push(Scope::Uid(uid));
+    }
+    if let Some(pid) = pid.split_whitespace().next().filter(|p| p.chars().all(|c| c.is_ascii_digit())) {
+        scopes.push(Scope::Pid(pid.to_string()));
+    }
+    if scopes.is_empty() {
+        return Err(format!("{package} is not installed or not running on this phone"));
+    }
+    Ok(scopes)
+}
+
 /// Run logcat for `serial` until the receiver goes away. Frames are JSON text.
 pub async fn stream(adb: Option<PathBuf>, serial: String, filter: Filter, tx: mpsc::Sender<String>) {
     let Some(adb) = adb else {
         mock_stream(filter, tx).await;
         return;
     };
-    let package = filter.package.trim().to_string();
-    let mut scopes = vec![Scope::All];
-    if !package.is_empty() {
-        if !valid_package(&package) {
-            let _ = tx.send(frame(serde_json::json!({ "note": "package name is not valid" }))).await;
+    let scopes = match scopes_for(&adb, &serial, filter.package.trim()).await {
+        Ok(scopes) => scopes,
+        Err(why) => {
+            let _ = tx.send(frame(serde_json::json!({ "note": why }))).await;
             return;
         }
-        let listed = adb_text(&adb, &["-s".into(), serial.clone(), "shell".into(), format!("cmd package list packages -U {package}")]).await.unwrap_or_default();
-        let pid = adb_text(&adb, &["-s".into(), serial.clone(), "shell".into(), format!("pidof {package}; true")]).await.unwrap_or_default();
-        scopes = Vec::new();
-        if let Some(uid) = parse_uid(&listed, &package) {
-            scopes.push(Scope::Uid(uid));
-        }
-        if let Some(pid) = pid.split_whitespace().next().filter(|p| p.chars().all(|c| c.is_ascii_digit())) {
-            scopes.push(Scope::Pid(pid.to_string()));
-        }
-        if scopes.is_empty() {
-            let _ = tx.send(frame(serde_json::json!({ "note": format!("{package} is not installed or not running on this phone") }))).await;
-            return;
-        }
-    }
+    };
     for (i, scope) in scopes.iter().enumerate() {
         let last = i + 1 == scopes.len();
         match run_logcat(&adb, &serial, scope, &filter.level, &tx).await {
@@ -184,8 +194,122 @@ async fn run_logcat(adb: &Path, serial: &str, scope: &Scope, level: &str, tx: &m
     Err(if error.trim().is_empty() { "logcat printed nothing".into() } else { error.trim().to_string() })
 }
 
+/* ------------------------------ one look ------------------------------ */
+
+/// Most lines [`snapshot`] returns, and characters of each.
+pub const MAX_SNAPSHOT_LINES: usize = 500;
+const MAX_LINE: usize = 500;
+/// The newest lines looked through: logcat counts them before it leaves out lower levels.
+const SCANNED: &str = "5000";
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(12);
+/// Another computer sends its lines as a stream. It is done when it goes quiet for the first of these, or after the second.
+const REMOTE_QUIET: Duration = Duration::from_millis(800);
+const REMOTE_TIMEOUT: Duration = Duration::from_secs(4);
+
+fn snapshot_args(serial: &str, scope: &Scope, level: &str) -> Vec<String> {
+    let mut args: Vec<String> = ["-s", serial, "logcat", "-d", "-v", "threadtime", "-t", SCANNED].iter().map(|s| s.to_string()).collect();
+    match scope {
+        Scope::All => {}
+        Scope::Uid(uid) => args.push(format!("--uid={uid}")),
+        Scope::Pid(pid) => args.push(format!("--pid={pid}")),
+    }
+    args.push(level_spec(level).to_string());
+    args
+}
+
+/// The last `keep` real lines, each cut to a sane length and without passwords and tokens.
+fn newest<'a>(lines: impl DoubleEndedIterator<Item = &'a str>, keep: usize) -> Vec<String> {
+    let mut out: Vec<String> = lines
+        .rev()
+        .filter(|l| !l.trim().is_empty() && !l.starts_with("--------- "))
+        .take(keep.clamp(1, MAX_SNAPSHOT_LINES))
+        .map(|l| crate::events::redact(&l.trim_end().chars().take(MAX_LINE).collect::<String>()))
+        .collect();
+    out.reverse();
+    out
+}
+
+/// The newest `keep` lines of a phone's log, oldest first, wherever the phone is. Nothing keeps running afterwards.
+pub async fn snapshot(state: &AppState, serial: &str, filter: Filter, keep: usize) -> Result<Vec<String>, String> {
+    if crate::ios::is_ios_serial(serial) {
+        return Err("logcat is not available for iPhones".into());
+    }
+    if let Some(host) = state.remote_owner(serial).await {
+        let base = state.remote_http_base(&host).await.ok_or_else(|| format!("the ADBoard on {host} cannot be reached"))?;
+        let url = crate::api::http_to_ws_device_url(&base, serial, "logcat");
+        let request = crate::mesh_client::ws_request_with_token(&url, state.api_token()).map_err(|e| e.to_string())?;
+        return remote_snapshot(request, &filter, keep).await.map_err(|e| format!("{host}: {e}"));
+    }
+    let Some(adb) = state.inner.adb_path.clone() else {
+        return Ok(newest(mock_lines(&filter, 0).iter().map(String::as_str), keep));
+    };
+    // The log is the phone's, also when a virtual display of it was asked.
+    let serial = crate::virtual_display::phone_serial(serial);
+    let look = async {
+        let mut why = String::new();
+        // Older logcat has no --uid: it refuses, and the pid is tried.
+        for scope in scopes_for(&adb, serial, filter.package.trim()).await? {
+            match crate::device_ops::adb_bytes(&adb, &snapshot_args(serial, &scope, &filter.level)).await {
+                Ok(bytes) => return Ok(newest(String::from_utf8_lossy(&bytes).lines(), keep)),
+                Err(error) => why = error,
+            }
+        }
+        Err(if why.is_empty() { "logcat gave no answer".into() } else { why })
+    };
+    tokio::time::timeout(SNAPSHOT_TIMEOUT, look).await.unwrap_or_else(|_| Err(format!("logcat did not answer within {} s", SNAPSHOT_TIMEOUT.as_secs())))
+}
+
+/// The same from the ADBoard that has the phone, over its live log.
+async fn remote_snapshot(request: tokio_tungstenite::tungstenite::handshake::client::Request, filter: &Filter, keep: usize) -> Result<Vec<String>, String> {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    let connect = tokio::time::timeout(REMOTE_TIMEOUT, tokio_tungstenite::connect_async(request));
+    let (mut socket, _) = connect.await.map_err(|_| "no answer".to_string())?.map_err(|e| e.to_string())?;
+    let ask = serde_json::json!({ "package": filter.package, "level": filter.level }).to_string();
+    socket.send(Message::Text(ask.into())).await.map_err(|e| e.to_string())?;
+    let until = tokio::time::Instant::now() + REMOTE_TIMEOUT;
+    let (mut lines, mut note) = (Vec::<String>::new(), None);
+    loop {
+        let patience = if lines.is_empty() { REMOTE_TIMEOUT } else { REMOTE_QUIET };
+        let next = tokio::time::timeout_at(until.min(tokio::time::Instant::now() + patience), socket.next()).await;
+        let Ok(Some(Ok(message))) = next else { break };
+        let Message::Text(text) = message else { continue };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(text.as_str()) else { continue };
+        if let Some(said) = value["note"].as_str() {
+            note = Some(said.to_string());
+        }
+        lines.extend(value["lines"].as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)));
+        // A log that never pauses: only the newest are wanted.
+        if lines.len() > 4 * MAX_SNAPSHOT_LINES {
+            lines.drain(..lines.len() - MAX_SNAPSHOT_LINES);
+        }
+    }
+    let _ = tokio::time::timeout(Duration::from_millis(500), socket.close(None)).await;
+    match note {
+        Some(why) if lines.is_empty() => Err(why),
+        _ => Ok(newest(lines.iter().map(String::as_str), keep)),
+    }
+}
+
 /// The mock fleet's logcat: made-up lines at every level, so the tab can be tried.
 async fn mock_stream(filter: Filter, tx: mpsc::Sender<String>) {
+    let _ = tx.send(frame(serde_json::json!({ "note": "mock phone: sample lines" }))).await;
+    let mut n = 0u64;
+    loop {
+        let lines = mock_lines(&filter, n);
+        n += lines.len() as u64;
+        if !lines.is_empty() && tx.send(frame(serde_json::json!({ "lines": lines }))).await.is_err() {
+            return;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
+            _ = tx.closed() => return,
+        }
+    }
+}
+
+/// One round of them, numbered on from `n`.
+fn mock_lines(filter: &Filter, mut n: u64) -> Vec<String> {
     let package = if filter.package.trim().is_empty() { "com.example.app" } else { filter.package.trim() };
     let wanted = level_rank(level_spec(&filter.level).trim_start_matches("*:"));
     let samples = [
@@ -195,24 +319,14 @@ async fn mock_stream(filter: Filter, tx: mpsc::Sender<String>) {
         ("W", "System", "A resource failed to call close.".to_string()),
         ("E", "AndroidRuntime", format!("Process: {package}, PID: 4242 (mock error line)")),
     ];
-    let _ = tx.send(frame(serde_json::json!({ "note": "mock phone: sample lines" }))).await;
-    let mut n = 0u64;
-    loop {
-        let mut lines = Vec::new();
-        for (level, tag, message) in &samples {
-            if level_rank(level) >= wanted {
-                n += 1;
-                lines.push(format!("10-30 12:00:{:02}.{:03}  4242  4242 {level} {tag}: {message} #{n}", (n / 10) % 60, (n * 37) % 1000));
-            }
-        }
-        if !lines.is_empty() && tx.send(frame(serde_json::json!({ "lines": lines }))).await.is_err() {
-            return;
-        }
-        tokio::select! {
-            _ = tokio::time::sleep(Duration::from_millis(500)) => {}
-            _ = tx.closed() => return,
+    let mut lines = Vec::new();
+    for (level, tag, message) in &samples {
+        if level_rank(level) >= wanted {
+            n += 1;
+            lines.push(format!("10-30 12:00:{:02}.{:03}  4242  4242 {level} {tag}: {message} #{n}", (n / 10) % 60, (n * 37) % 1000));
         }
     }
+    lines
 }
 
 fn level_rank(level: &str) -> u8 {
@@ -374,6 +488,21 @@ mod tests {
             ["-s", "R5", "logcat", "-v", "threadtime", "-T", "300", "--uid=10234", "*:E"]
         );
         assert_eq!(logcat_args("R5", &Scope::Pid("77".into()), "").last().map(String::as_str), Some("*:V"));
+    }
+
+    #[test]
+    fn a_snapshot_is_the_newest_lines_cleaned_and_bounded() {
+        assert_eq!(snapshot_args("R5", &Scope::Pid("77".into()), "W"), ["-s", "R5", "logcat", "-d", "-v", "threadtime", "-t", "5000", "--pid=77", "*:W"]);
+        let long = format!("x E A: {}", "a".repeat(3000));
+        let lines = ["--------- beginning of main", "1 I A: old", "2 I A: login password=hunter2 ok", "", long.as_str()];
+        let out = newest(lines.into_iter(), 2);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0], "2 I A: login password=[hidden] ok");
+        assert_eq!(out[1].chars().count(), MAX_LINE);
+        assert_eq!(newest(lines.into_iter(), 0).len(), 1);
+        let many: Vec<String> = (0..2000).map(|n| n.to_string()).collect();
+        let kept = newest(many.iter().map(String::as_str), 9999);
+        assert_eq!((kept.len(), kept[0].as_str(), kept[499].as_str()), (MAX_SNAPSHOT_LINES, "1500", "1999"));
     }
 
     #[test]

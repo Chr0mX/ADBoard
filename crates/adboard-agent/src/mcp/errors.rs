@@ -3,7 +3,7 @@
 
 use rmcp::model::{CallToolResult, ContentBlock};
 use rmcp::ErrorData;
-use serde_json::json;
+use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
@@ -14,6 +14,7 @@ pub enum Code {
     DeviceOffline,
     StaleFrame,
     DeviceBusy,
+    Conflict,
     Unavailable,
     RateLimited,
     Timeout,
@@ -31,6 +32,7 @@ impl Code {
             Code::DeviceOffline => "deviceOffline",
             Code::StaleFrame => "staleFrame",
             Code::DeviceBusy => "deviceBusy",
+            Code::Conflict => "conflict",
             Code::Unavailable => "unavailable",
             Code::RateLimited => "rateLimited",
             Code::Timeout => "timeout",
@@ -44,6 +46,8 @@ impl Code {
 pub struct ToolError {
     pub code: Code,
     pub message: String,
+    /// More than a sentence, such as what is wrong with each step of a flow.
+    more: Option<(&'static str, Value)>,
 }
 
 pub type ToolResult = Result<CallToolResult, ToolError>;
@@ -53,7 +57,14 @@ impl ToolError {
         Self {
             code,
             message: redact(message.into()),
+            more: None,
         }
+    }
+
+    /// With `name` beside the code and the message.
+    pub fn with(mut self, name: &'static str, value: Value) -> Self {
+        self.more = Some((name, value));
+        self
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -82,8 +93,11 @@ impl ToolError {
             self.code.as_str(),
             self.message
         ))]);
-        result.structured_content =
-            Some(json!({ "error": { "code": self.code.as_str(), "message": self.message } }));
+        let mut error = json!({ "code": self.code.as_str(), "message": self.message });
+        if let Some((name, value)) = self.more {
+            error[name] = value;
+        }
+        result.structured_content = Some(json!({ "error": error }));
         result
     }
 

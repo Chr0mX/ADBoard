@@ -151,7 +151,7 @@ fn run_device(device: &Device) -> RunDevice {
     }
 }
 
-fn busy(device: &Device) -> ToolError {
+pub(super) fn busy(device: &Device) -> ToolError {
     ToolError::new(
         Code::DeviceBusy,
         format!(

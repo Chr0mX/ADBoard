@@ -95,7 +95,7 @@ fn list(root: &Path, dir: &str) -> ToolResult {
 }
 
 /// A plain file in the Files folder, no larger than `max`.
-fn read_for_push(root: &Path, rel: &str, max: u64) -> Result<(String, Vec<u8>), ToolError> {
+pub(super) fn read_for_push(root: &Path, rel: &str, max: u64) -> Result<(String, Vec<u8>), ToolError> {
     let path = inside(root, rel)?;
     let meta =
         std::fs::metadata(&path).map_err(|_| ToolError::not_found("No such file in Files."))?;
@@ -160,7 +160,7 @@ fn keep_download(
     ))
 }
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, ToolError> + Send + 'static,
 ) -> Result<T, ToolError> {
     tokio::task::spawn_blocking(work)

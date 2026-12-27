@@ -29,6 +29,7 @@ pub(crate) use auth::{host_is_direct, host_name, percent_encode, tokens_match};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 pub(crate) use input::validate_apk_upload;
+pub(crate) use ws::http_to_ws_device_url;
 use monitoring::*;
 use ws::*;
 use wireless::*;

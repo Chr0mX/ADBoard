@@ -1225,7 +1225,7 @@ pub(super) async fn proxy_remote_stream(
     }
 }
 
-pub(super) fn http_to_ws_device_url(http_base: &str, serial: &str, channel: &str) -> String {
+pub(crate) fn http_to_ws_device_url(http_base: &str, serial: &str, channel: &str) -> String {
     let base = http_base.trim_end_matches('/');
     let ws = if let Some(rest) = base.strip_prefix("https://") {
         format!("wss://{rest}")

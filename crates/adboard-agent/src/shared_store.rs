@@ -555,6 +555,16 @@ impl SharedStore {
 
     /// Save `value` if `base_rev` is the current revision. Returns the new rev.
     pub fn put(&self, name: &str, value: Value, base_rev: u64) -> Result<u64, PutError> {
+        self.put_with(name, value, base_rev, false)
+    }
+
+    /// The same, but nothing is written unless the copy it replaces could be kept first: for changes no person looks at
+    /// while they are made.
+    pub fn put_reversible(&self, name: &str, value: Value, base_rev: u64) -> Result<u64, PutError> {
+        self.put_with(name, value, base_rev, true)
+    }
+
+    fn put_with(&self, name: &str, value: Value, base_rev: u64, reversible: bool) -> Result<u64, PutError> {
         if !valid_name(name) {
             return Err(PutError::UnknownName);
         }
@@ -573,7 +583,12 @@ impl SharedStore {
         let mut files = entry.files.clone();
         let mut absorbed = entry.absorbed.clone();
         if previous.rev > 0 && !previous.value.is_null() {
-            self.keep_history(name, &previous);
+            if let Err(error) = self.keep_history(name, &previous) {
+                if reversible {
+                    return Err(PutError::Io(format!("nothing was changed: the earlier version could not be kept ({error})")));
+                }
+                tracing::warn!(%name, %error, "an earlier version could not be kept");
+            }
         }
         match layout(name).expect("valid name") {
             Layout::File(file) => {
@@ -710,18 +725,18 @@ impl SharedStore {
         self.sub("backups").join("history")
     }
 
-    fn keep_history(&self, name: &str, entry: &StoredValue) {
+    fn keep_history(&self, name: &str, entry: &StoredValue) -> Result<(), String> {
         let dir = self.history_dir();
         let kept = StoredValue { warnings: Vec::new(), ..entry.clone() };
-        if let Ok(bytes) = serde_json::to_vec(&kept) {
-            let _ = write_atomic(&dir.join(format!("{name}.{}.json", entry.rev)), &bytes);
-        }
+        let bytes = serde_json::to_vec(&kept).map_err(|e| e.to_string())?;
+        write_atomic(&dir.join(format!("{name}.{}.json", entry.rev)), &bytes)?;
         let mut revs = self.history_revs(name);
         revs.sort_unstable();
         while revs.len() > HISTORY_LIMIT {
             let old = revs.remove(0);
             let _ = std::fs::remove_file(dir.join(format!("{name}.{old}.json")));
         }
+        Ok(())
     }
 
     fn history_revs(&self, name: &str) -> Vec<u64> {

@@ -6,7 +6,9 @@
 //! session, so a change to an account takes effect on the next call.
 
 mod auth;
+mod authoring;
 mod control;
+mod diagnostics;
 mod errors;
 mod files;
 mod read;
@@ -22,6 +24,7 @@ pub use settings::{resolve, Account, Effective, Env, McpConfig, Saved, VAR_TOKEN
 use crate::access::Level;
 use crate::auth_log;
 use crate::device_manager::AppState;
+use crate::events::EventLog;
 use crate::macro_runner::{MacroRuns, RunControl};
 use crate::shared_store::SharedStore;
 use crate::web_auth::WebAuth;
@@ -73,6 +76,7 @@ pub struct Context {
     store: Option<&'static SharedStore>,
     pub runs: &'static MacroRuns,
     files_root: Option<PathBuf>,
+    event_log: Option<&'static EventLog>,
     events: Arc<Mutex<HashMap<String, VecDeque<FlowEvent>>>>,
     /// Input this server is sending right now, so `stop_run` can lift those fingers too.
     inflight: Arc<Mutex<HashMap<String, Vec<Arc<RunControl>>>>>,
@@ -86,21 +90,27 @@ impl Context {
             store: None,
             runs: crate::macro_runner::runs(),
             files_root: None,
+            event_log: None,
             events: Arc::default(),
             inflight: Arc::default(),
         }
     }
 
-    /// Its own macro store, run registry and Files folder.
+    /// Its own macro store, run registry, Files folder and event history.
     #[cfg(test)]
     fn apart(
         mut self,
         store: &'static SharedStore,
         runs: &'static MacroRuns,
         files_root: PathBuf,
+        event_log: &'static EventLog,
     ) -> Self {
-        (self.store, self.runs, self.files_root) = (Some(store), runs, Some(files_root));
+        (self.store, self.runs, self.files_root, self.event_log) = (Some(store), runs, Some(files_root), Some(event_log));
         self
+    }
+
+    pub fn event_log(&self) -> &'static EventLog {
+        self.event_log.unwrap_or_else(crate::events::log)
     }
 
     pub fn store(&self) -> &'static SharedStore {
@@ -293,9 +303,9 @@ impl Drop for InputGuard {
     }
 }
 
-/// Tools that send something to a phone or write a file. They need `ADBOARD_MCP_CONTROL=1`; so does a live
+/// Tools that send something to a phone, or write a file or a macro. They need `ADBOARD_MCP_CONTROL=1`; so does a live
 /// `start_macro`, which checks for itself. `stop_run` does not: stopping is always allowed.
-const NEEDS_CONTROL: [&str; 8] = [
+const NEEDS_CONTROL: [&str; 10] = [
     "tap",
     "long_press",
     "swipe",
@@ -304,11 +314,13 @@ const NEEDS_CONTROL: [&str; 8] = [
     "open_app",
     "push_file",
     "pull_file",
+    "install_apk",
+    "save_macro",
 ];
 
 fn time_limit(tool: &str) -> Duration {
     Duration::from_secs(match tool {
-        "push_file" | "pull_file" => 600,
+        "push_file" | "pull_file" | "install_apk" => 600,
         "read_screen" => 90,
         "screenshot" => 45,
         _ => 30,
@@ -323,7 +335,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(cx: Context) -> Self {
-        let tools = Self::read_tools() + Self::control_tools() + Self::file_tools();
+        let tools = Self::read_tools() + Self::diagnostic_tools() + Self::control_tools() + Self::file_tools() + Self::authoring_tools();
         Self {
             cx,
             tools: Arc::new(tools),
@@ -407,10 +419,10 @@ impl Server {
             } else {
                 format!("{mode}: {outcome}")
             };
-            let event = if matches!(tool, "push_file" | "pull_file") {
-                auth_log::FILE_ACTION
-            } else {
-                auth_log::DEVICE_ACTION
+            let event = match tool {
+                "push_file" | "pull_file" | "install_apk" => auth_log::FILE_ACTION,
+                "save_macro" => auth_log::SETTINGS_CHANGED,
+                _ => auth_log::DEVICE_ACTION,
             };
             caller
                 .ctx(&self.cx.auth)
@@ -436,7 +448,8 @@ impl ServerHandler for Server {
             .with_instructions(
                 "Android (and iPhone) phones connected to ADBoard. Call list_devices first and use a phone's id. \
                  Positions are 0 to 1 across the screen, as in screenshot and read_screen results. \
-                 start_macro is a dry run unless dryRun is false. stop_run stops at once.",
+                 start_macro is a dry run unless dryRun is false. stop_run stops at once. \
+                 When something went wrong, get_events, get_crashes and get_logcat say what.",
             )
     }
 
@@ -467,7 +480,9 @@ impl ServerHandler for Server {
             ));
         }
         let argument = |key: &str| request.arguments.as_ref().and_then(|a| a.get(key)).cloned();
+        // The phone, or for `save_macro` the macro it is about.
         let device = argument("deviceId")
+            .or_else(|| argument("macroId").filter(|_| name == "save_macro"))
             .and_then(|v| v.as_str().map(errors::short))
             .unwrap_or_default();
         let dry_run = (name == "start_macro").then(|| {

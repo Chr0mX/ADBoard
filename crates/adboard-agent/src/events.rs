@@ -460,13 +460,18 @@ impl EventLog {
     }
 
     pub fn query(&self, query: &Query) -> Page {
+        self.query_where(query, |_| true)
+    }
+
+    /// The same, of the events `allowed` lets through (a user's own phones); the others are not even counted.
+    pub fn query_where(&self, query: &Query, allowed: impl Fn(&Event) -> bool) -> Page {
         let inner = self.lock();
         let limit = query.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         let mut total = 0;
         let mut events = Vec::with_capacity(limit);
         let mut has_more = false;
         // Newest first; one pass counts every match and collects the page.
-        for event in inner.events.iter().rev().filter(|e| query.matches(e)) {
+        for event in inner.events.iter().rev().filter(|e| query.matches(e) && allowed(e)) {
             total += 1;
             if query.before.is_some_and(|cursor| event.id >= cursor) {
                 continue;
