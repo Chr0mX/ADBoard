@@ -188,6 +188,7 @@ async fn view_only_can_watch_but_every_control_is_refused_by_the_server() {
         ("POST", "/api/device/command", Some(serde_json::json!({ "targetIds": ids, "op": "screenshot" }))),
         ("POST", "/api/device/command", Some(serde_json::json!({ "targetIds": ids, "op": "launch", "arg": "com.a.b" }))),
         ("POST", "/api/device/command", Some(serde_json::json!({ "targetIds": ids, "op": "shell", "arg": "id" }))),
+        ("POST", "/api/device/command", Some(serde_json::json!({ "targetIds": ids, "op": "appState", "arg": "com.a.b", "arg2": "uninstallUser" }))),
         ("POST", "/api/scrcpy/options", Some(serde_json::json!({ "targetIds": ids, "quality": "balanced", "audio": false, "screenOff": false }))),
         ("POST", "/api/macro/runs", Some(serde_json::json!({ "tab": {}, "deviceIds": ids }))),
         ("POST", "/api/macro/devices/s24/stop", None),
@@ -227,7 +228,7 @@ async fn control_can_operate_but_not_administer_a_phone() {
         assert!(allowed(r.status()), "{method} {path} -> {}", r.status());
     }
     // Phone-wide and riskier operations need Full Admin on the phone.
-    for op in ["shell", "uninstall", "clearData", "files", "delete", "displaySize", "reboot", "tweak"] {
+    for op in ["shell", "uninstall", "clearData", "files", "delete", "displaySize", "reboot", "tweak", "appState", "appop", "permission", "standby", "batteryExempt", "netBlock"] {
         let r = w.send("POST", "/api/device/command", &alice, &[], Some(serde_json::json!({ "targetIds": ["s24"], "op": op, "arg": "x" }))).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN, "{op}");
         assert_eq!(json(r).await["have"], "control");

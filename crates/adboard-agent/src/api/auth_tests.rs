@@ -236,16 +236,19 @@ async fn state_changing_operations_are_logged_with_who_did_them_and_never_their_
     // A shell command and typed text: logged as the kind of action only.
     let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"shell","arg":"echo hunter2-secret"}"#)).await;
     let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"delete","arg":"/sdcard/Download/old.zip"}"#)).await;
+    let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"appState","arg":"com.game","arg2":"disable"}"#)).await;
     // Reading is not logged (the Files panel lists a folder with one on every click).
     let _ = rig.send(call(r#"{"targetIds":["nope"],"op":"filesDetail","arg":"/sdcard"}"#)).await;
 
     let entries = rig.events("device_action");
-    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(entries.len(), 3, "{entries:?}");
     assert!(entries.iter().all(|e| e["username"] == "server"), "{entries:?}");
     let shell = entries.iter().find(|e| e["action"] == "shell").expect("shell logged");
     assert!(!shell.to_string().contains("hunter2"), "the command text stays out of the log: {shell}");
     let delete = entries.iter().find(|e| e["action"] == "delete").expect("delete logged");
     assert!(delete["reason"].as_str().unwrap().contains("/sdcard/Download/old.zip"), "{delete}");
+    let state = entries.iter().find(|e| e["action"] == "appState").expect("a change to an app's state is logged");
+    assert!(state["reason"].as_str().unwrap().starts_with("disable com.game: "), "{state}");
 }
 
 #[tokio::test]

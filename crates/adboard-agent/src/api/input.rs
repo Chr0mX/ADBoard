@@ -175,7 +175,7 @@ pub(super) async fn device_command(
     ctx: Ctx,
     Json(body): Json<DeviceCommandRequest>,
 ) -> Result<Json<adboard_protocol::DeviceCommandResponse>, (StatusCode, String)> {
-    let (op, arg) = (body.op.clone(), body.arg.clone());
+    let (op, arg, arg2) = (body.op.clone(), body.arg.clone(), body.arg2.clone());
     let targets = body.target_ids.join(",");
     // Status reads of Shizuku and the phone tweaks change nothing, and neither do diagnostics.
     let read_only = match op.as_str() {
@@ -191,15 +191,17 @@ pub(super) async fn device_command(
     if !read_only && !op_is_read_only(op.trim()) {
         // Paths and package names are worth keeping; typed text, shell commands and clipboard are not.
         let detail = match op.trim() {
-            "delete" | "rename" | "mkdir" | "copy" | "uninstall" | "launch" | "forceStop" | "clearData" => arg.as_deref().unwrap_or(""),
-            _ => "",
+            "delete" | "rename" | "mkdir" | "copy" | "uninstall" | "launch" | "forceStop" | "clearData" => arg.unwrap_or_default(),
+            // The second argument says what was done to the app: suspend, disable, uninstallUser, ...
+            "appState" => format!("{} {}", arg2.unwrap_or_default(), arg.unwrap_or_default()),
+            _ => String::new(),
         };
         let outcome = match &result {
             Ok(response) if response.results.iter().all(|r| r.ok) => "ok",
             Ok(_) => "failed on some phones",
             Err(_) => "failed",
         };
-        let note = if detail.is_empty() { outcome.to_string() } else { format!("{detail}: {outcome}") };
+        let note = if detail.trim().is_empty() { outcome.to_string() } else { format!("{}: {outcome}", detail.trim()) };
         ctx.audit(auth_log::DEVICE_ACTION, &targets, op.trim(), &note);
     }
     result.map(Json).map_err(|e| (StatusCode::BAD_REQUEST, e))
