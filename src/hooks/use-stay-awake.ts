@@ -4,6 +4,7 @@ import { canAdminister } from "@/lib/access/access-core";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { devicesClient } from "@/lib/api/client";
 import type { Device } from "@/lib/devices/types";
+import { allFailed, failureText, settingFromResults, type OpResult } from "@/lib/ui/op-results";
 
 /*
  * "Stay awake" is device state (`svc power stayon`), so it is read from the
@@ -22,13 +23,18 @@ function keyFor(targets: Device[]) {
     .join(",");
 }
 
+/** Show what the phones answered. When none did, the switch stays where it was. */
+function report(key: string, results: OpResult[]) {
+  const on = settingFromResults(results);
+  if (on === null) return;
+  state.set(key, on);
+  emit();
+}
+
 /** Read the phones' setting into the shared value (no React state). */
 async function readStatus(online: Device[], key: string) {
   try {
-    const response = await devicesClient.runCommand(online, "stayAwake", "status");
-    const ok = response.results.filter((r) => r.ok);
-    state.set(key, ok.length > 0 && ok.every((r) => (r.output ?? "").trim() === "on"));
-    emit();
+    report(key, (await devicesClient.runCommand(online, "stayAwake", "status")).results);
   } catch {
     // Unknown: leave the toggle as it is.
   }
@@ -57,13 +63,14 @@ export function useStayAwake(targets: Device[]) {
       }
       setBusy(true);
       try {
-        const response = await devicesClient.runCommand(online, "stayAwake", arg);
-        const ok = response.results.filter((r) => r.ok);
-        const failed = response.results.filter((r) => !r.ok);
-        // On only when every phone that answered is on.
-        state.set(key, ok.length > 0 && ok.every((r) => (r.output ?? "").trim() === "on"));
-        emit();
-        if (failed.length > 0) setNote(failed.map((r) => `${r.deviceName}: ${r.error || "failed"}`).join(" · "));
+        const { results } = await devicesClient.runCommand(online, "stayAwake", arg);
+        report(key, results);
+        const failed = failureText(results);
+        if (allFailed(results)) {
+          setNote(`Stay awake did not change. ${failed}`);
+          // A phone may have taken it and failed to confirm it: ask what is true.
+          await readStatus(online, key);
+        } else if (failed) setNote(`Stay awake did not change on ${failed}`);
         else setNote(arg === "on" ? "Phones stay awake (screen state unchanged)" : "Stay awake off");
       } catch (error) {
         setNote(error instanceof Error ? error.message : "Stay awake failed");

@@ -205,7 +205,7 @@ export function PhoneScreen({
   const noAdmin = offline || (!!device && !canAdminister(device));
   // An iPhone has no APKs, scrcpy options or restart/power-off from here; everything else works for it.
   const isIos = device?.platform === "ios";
-  const controlGroup = controlGroupLabel(controlMode, broadcastTargets?.length ?? 0);
+  const controlGroup = controlGroupLabel(controlMode, broadcastTargets ?? [], device?.id);
   const offlineCopy = offlineOverlayCopy(device);
   const captureTargets =
     desk?.targets?.length
@@ -296,8 +296,10 @@ export function PhoneScreen({
 
   useEffect(() => {
     if (!moreOpen) return;
+    // A question asked from in here (screen size) is on top: it takes Escape and clicks, and its answer shows in here.
+    const asking = () => document.querySelector("[data-confirm-open]") !== null;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || asking()) return;
       // Capture phase: close the menu instead of sending Escape to the phone.
       event.preventDefault();
       event.stopPropagation();
@@ -306,7 +308,7 @@ export function PhoneScreen({
     };
     const onOutside = (event: PointerEvent) => {
       const target = event.target as Element | null;
-      if (moreRef.current?.contains(target) || target?.closest?.("[data-more-tools]")) return;
+      if (asking() || moreRef.current?.contains(target) || target?.closest?.("[data-more-tools]")) return;
       setMoreOpen(false);
     };
     window.addEventListener("keydown", onKey, true);

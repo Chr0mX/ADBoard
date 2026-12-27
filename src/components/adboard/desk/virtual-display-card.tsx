@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useStoredString } from "@/hooks/use-stored-flag";
 import { NO_AGENT, hasAgent } from "@/lib/events/client";
+import { sizeText } from "@/lib/devices/display-size";
 import {
   DEFAULTS_KEY,
   SIZE_PRESETS,
@@ -118,9 +119,9 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
       )}
 
       <div className="flex flex-col gap-2" data-virtual-defaults>
-        <h4 className="t-label text-[var(--pc-ink)]">New display starts as</h4>
+        <h4 className="t-label text-[var(--pc-ink)]">New displays start as</h4>
         <label className="flex flex-col gap-1 text-xs text-[var(--pc-muted)]">
-          Size
+          Size of the new display
           <select
             className={FIELD}
             value={presetIdFor(spec)}
@@ -159,7 +160,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
           />
         </label>
         <p className={cn("text-meta", problem ? "text-[var(--pc-warn)]" : "text-[var(--pc-muted)]")}>
-          {problem ?? "Saved in this browser. The Add dialog also remembers what you used last."}
+          {problem ?? "Only for displays you add; the phones' own screens keep their size. Saved in this browser. The Add dialog also remembers what you used last."}
         </p>
       </div>
 
@@ -187,7 +188,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
                   {d.phoneName} · display {d.index}
                 </span>
                 <span className="truncate text-meta text-[var(--pc-muted)]">
-                  {d.width} × {d.height}, {d.dpi} dpi{d.startApp ? `, ${d.startApp}` : ""}
+                  {sizeText(d.width, d.height, d.dpi)}{d.startApp ? `, ${d.startApp}` : ""}
                   {d.displayId !== null ? `, id ${d.displayId}` : ""}
                 </span>
               </span>

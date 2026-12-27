@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { saveTextFile } from "@/lib/api/download";
 import { ALL_MACROS_FILE, UNTITLED_MACRO, macroFileName, safeFileStem, uniqueName } from "@/lib/adboard-files";
-import { devicesClient } from "@/lib/api/client";
+import { canAdminister } from "@/lib/access/access-core";
+import { referenceSize, resizeTargets, sizeText } from "@/lib/devices/display-size";
 import {
   enabledCount,
   stepCount,
@@ -69,6 +70,7 @@ import type { Device } from "@/lib/devices/types";
 import { cn, sentenceCase } from "@/lib/utils";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { ConfirmDialog, PanelFrame } from "@/components/adboard/desk/bits";
+import { ResizePhonesDialog } from "@/components/adboard/resize-phones-dialog";
 import { Card, GhostButton, IconButton, NumField, Segmented, formatMs } from "@/components/adboard/macros/fields";
 import { LivePreview, MacroPreview, type FingerEnd } from "@/components/adboard/macros/preview";
 import { AddStepBar, StepList, makeStep } from "@/components/adboard/macros/step-list";
@@ -906,7 +908,7 @@ export function RunCard({ tab, devices, targets }: { tab: MacroTab; devices: Dev
 /**
  * Density the macro was made at. Touch positions only scale with resolution,
  * but games lay out their buttons in dp: a phone at the same resolution and
- * another density shows them elsewhere. "Match phones" sets both.
+ * another density shows them elsewhere. "Set this macro's phones to" sets both.
  */
 function ReferenceDensity({
   tab,
@@ -918,27 +920,11 @@ function ReferenceDensity({
   onChange: (change: (tab: MacroTab) => MacroTab) => void;
 }) {
   const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const dpi = tab.referenceDpi;
-  const phones = devices.filter((d) => tab.targetIds.includes(d.id) && d.status === "online");
-  const match = async () => {
-    if (!dpi || phones.length === 0) return;
-    setBusy(true);
-    try {
-      const result = await devicesClient.runCommand(phones, "displaySize", `${tab.reference.width}x${tab.reference.height}@${dpi}`);
-      const failed = result.results.filter((r) => !r.ok);
-      setNote(
-        failed.length === 0
-          ? `${phones.length} phone${phones.length === 1 ? "" : "s"} set to ${tab.reference.width}×${tab.reference.height} @ ${dpi} dpi`
-          : failed.map((r) => `${r.deviceName}: ${r.error || "failed"}`).join(" · "),
-      );
-    } catch (error) {
-      setNote(error instanceof Error ? error.message : "Could not set the screen");
-    } finally {
-      setBusy(false);
-    }
-  };
+  const { width, height } = tab.reference;
+  const targets = devices.filter((d) => tab.targetIds.includes(d.id));
+  const phones = resizeTargets(targets, canAdminister).phones;
   return (
     <div className="flex flex-col gap-1.5" data-macro-dpi>
       <div className="flex flex-wrap items-end gap-2">
@@ -961,36 +947,28 @@ function ReferenceDensity({
         <button
           type="button"
           className="pc-toggle pc-toggle-md"
-          disabled={!dpi || phones.length === 0 || busy}
+          disabled={!dpi || phones.length === 0}
           onClick={() => setAsking(true)}
-          title="Set this tab's phones to the reference resolution and density (wm size + wm density)"
           data-macro-match-screen
         >
-          Match phones to {tab.reference.width}×{tab.reference.height}
-          {dpi ? ` @ ${dpi}` : ""}
+          Set this macro&apos;s phones to {sizeText(width, height, dpi)}
         </button>
       </div>
       <p className="text-meta leading-relaxed text-[var(--pc-muted)]">
-        {dpi
-          ? `Made for ${tab.reference.width}×${tab.reference.height} @ ${dpi} dpi. Touches scale with resolution; matching the density keeps game buttons where the macro expects them.`
-          : "Optional: the dpi of the screen the macro was made on (e.g. 320 for a 900×1600 emulator). 0 = not set."}
+        {!dpi
+          ? "Optional: the dpi of the screen the macro was made on (e.g. 320 for a 900 × 1600 emulator). 0 = not set."
+          : phones.length === 0
+            ? "Tick an online phone in Run to set its screen to this size."
+            : `Made for ${sizeText(width, height, dpi)}. Touches scale with resolution; matching the density keeps game buttons where the macro expects them.`}
       </p>
-      {note && <p className="font-mono text-meta text-[var(--pc-muted)]" data-macro-dpi-note>{note}</p>}
-      {asking && (
-        <ConfirmDialog
-          title="Change the screen size of these phones?"
-          body={
-            <>
-              {phones.map((d) => d.name).join(", ")} will be set to {tab.reference.width}×{tab.reference.height} @ {dpi} dpi. Everything on
-              their screens changes size until you reset it (Match screen size → Each phone, in the stream options).
-            </>
-          }
-          confirmLabel="Change screen size"
-          onCancel={() => setAsking(false)}
-          onConfirm={() => {
-            setAsking(false);
-            void match();
-          }}
+      {note && <p role="status" className="font-mono text-meta text-[var(--pc-muted)]" data-macro-dpi-note>{note}</p>}
+      {asking && dpi && (
+        <ResizePhonesDialog
+          scope="macro"
+          devices={targets}
+          size={referenceSize(width, height, dpi)}
+          onClose={() => setAsking(false)}
+          onDone={(outcome) => setNote(outcome.note)}
         />
       )}
     </div>

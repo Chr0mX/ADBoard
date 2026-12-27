@@ -7,12 +7,31 @@ export interface OpResult {
   ok: boolean;
   deviceId?: string;
   deviceName?: string;
+  output?: string | null;
   error?: string | null;
 }
 
 /** There were results, and none of them succeeded. */
 export function allFailed(results: ReadonlyArray<OpResult> | null | undefined): boolean {
   return !!results && results.length > 0 && results.every((r) => !r.ok);
+}
+
+/** "S24: offline · S9: refused", or "" when nothing failed. */
+export function failureText(results: ReadonlyArray<OpResult> | null | undefined): string {
+  return (results ?? [])
+    .filter((r) => !r.ok)
+    .map((r) => `${r.deviceName || "Phone"}: ${r.error || "failed"}`)
+    .join(" · ");
+}
+
+/**
+ * An on/off setting as the phones report it after a read or a change: on only when every phone that answered is on.
+ * Null when no phone answered, so the switch keeps what it showed instead of claiming "off".
+ */
+export function settingFromResults(results: ReadonlyArray<OpResult> | null | undefined): boolean | null {
+  const answered = (results ?? []).filter((r) => r.ok);
+  if (answered.length === 0) return null;
+  return answered.every((r) => (r.output ?? "").trim() === "on");
 }
 
 /**

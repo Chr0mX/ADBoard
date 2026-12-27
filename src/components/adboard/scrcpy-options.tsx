@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { Toggle } from "@/components/ui/toggle";
 import { useDesk } from "@/components/adboard/desk/desk-context";
-import { ConfirmDialog } from "@/components/adboard/desk/bits";
-import { devicesClient } from "@/lib/api/client";
+import { ResizePhonesDialog } from "@/components/adboard/resize-phones-dialog";
+import { canAdminister } from "@/lib/access/access-core";
+import { PHONE_SIZES, resizeTargets } from "@/lib/devices/display-size";
 import {
   eventsWsUrlAsync,
   postClipboard,
@@ -21,7 +22,6 @@ import {
   useScrcpyOptions,
 } from "@/hooks/use-scrcpy-options";
 import { useStayAwake } from "@/hooks/use-stay-awake";
-import { allFailed } from "@/lib/ui/op-results";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
 import { QuietRepeat } from "@/components/adboard/quiet-repeat";
 import { Moon } from "lucide-react";
@@ -30,14 +30,6 @@ import { CLIPBOARD_SYNC_KEY, useClipboardSyncStatus } from "@/hooks/use-clipboar
 import { SwitchRow } from "@/components/ui/switch";
 
 const SIZE_KEY = "adboard-display-size";
-const DISPLAY_SIZES = [
-  { id: "native", label: "Each phone", arg: "reset" },
-  { id: "900x1600", label: "900×1600", arg: "900x1600" },
-  { id: "1080x1920", label: "16:9", arg: "1080x1920" },
-  { id: "1080x2400", label: "20:9", arg: "1080x2400" },
-  // Size and density, for macros made on a 900×1600, 320 dpi emulator.
-  { id: "900x1600@320", label: "900×1600 · 320 dpi", arg: "900x1600@320" },
-] as const;
 
 export function ScrcpyOptions({
   targetIds,
@@ -64,22 +56,33 @@ export function ScrcpyOptions({
   const [displaySize, setDisplaySize] = useState(() => {
     try {
       const stored = localStorage.getItem(SIZE_KEY);
-      if (stored && DISPLAY_SIZES.some((item) => item.id === stored)) return stored;
+      if (stored && PHONE_SIZES.some((item) => item.id === stored)) return stored;
     } catch {
       // private mode
     }
     return "native";
   });
-  const [sizing, setSizing] = useState(false);
   // A size choice waits here for a yes: it changes every online phone, not only the targets.
   const [pendingSize, setPendingSize] = useState<string | null>(null);
+  const pending = PHONE_SIZES.find((item) => item.id === pendingSize);
   const desk = useDesk();
+  const resizable = resizeTargets(desk.devices, canAdminister).phones.length > 0;
   const targetDevices = desk.devices.filter((device) => targetIds.includes(device.id));
   const stayAwake = useStayAwake(targetDevices);
   const quiet = useQuietMode();
   const [clipboardSync, setClipboardSync] = useStoredFlag(CLIPBOARD_SYNC_KEY, false);
   const clipboardStatus = useClipboardSyncStatus();
   const custom = options.quality === "custom";
+  // What was switched last speaks last: an older note must not hide a refusal.
+  const clearNotes = () => {
+    setNote(null);
+    stayAwake.clearNote();
+    quiet.clearNote();
+  };
+  const change = (next: typeof options) => {
+    clearNotes();
+    void apply(next);
+  };
 
   useEffect(() => {
     if (!serial) return;
@@ -123,36 +126,6 @@ export function ScrcpyOptions({
       socket?.close();
     };
   }, [serial]);
-
-  const matchSize = async (id: string) => {
-    const choice = DISPLAY_SIZES.find((item) => item.id === id) ?? DISPLAY_SIZES[0];
-    const online = desk.devices.filter((device) => device.status === "online");
-    if (online.length === 0) {
-      setNote("No online phones to resize.");
-      return;
-    }
-    setSizing(true);
-    try {
-      const result = await devicesClient.runCommand(online, "displaySize", choice.arg);
-      const error = firstError(result.results);
-      // The choice is remembered only if at least one phone took it.
-      if (!allFailed(result.results)) {
-        setDisplaySize(choice.id);
-        try {
-          localStorage.setItem(SIZE_KEY, choice.id);
-        } catch {
-          // private mode
-        }
-      }
-      if (error) setNote(error);
-      else if (choice.id === "native") setNote("Each phone is back to its own screen.");
-      else setNote(`Every online phone is ${choice.label}. Streams restart on the new size.`);
-    } catch (err) {
-      setNote(err instanceof Error ? err.message : "Could not set the screen size");
-    } finally {
-      setSizing(false);
-    }
-  };
 
   const sendToPhone = async (paste: boolean) => {
     let text = clip;
@@ -204,23 +177,23 @@ export function ScrcpyOptions({
 
   return (
     <div className={cn("flex w-full shrink-0 flex-col gap-1", start ? "items-stretch" : "items-center")} data-scrcpy-options data-align={align}>
-      {pendingSize && (
-        <ConfirmDialog
-          title="Change the screen size of every online phone?"
-          body={
-            <>
-              This sets <b>{DISPLAY_SIZES.find((item) => item.id === pendingSize)?.label ?? pendingSize}</b> on all{" "}
-              {desk.devices.filter((device) => device.status === "online").length} online phones, not only the ones you are controlling
-              (it runs <code>wm size</code> on each). Choose Native to put them back.
-            </>
-          }
-          confirmLabel="Change size"
-          busy={sizing}
-          onCancel={() => setPendingSize(null)}
-          onConfirm={() => {
-            const id = pendingSize;
-            setPendingSize(null);
-            void matchSize(id);
+      {pending && (
+        <ResizePhonesDialog
+          scope="all"
+          devices={desk.devices}
+          size={pending}
+          onClose={() => setPendingSize(null)}
+          onDone={({ changed, note: said }) => {
+            clearNotes();
+            setNote(said);
+            // The choice is remembered only if at least one phone took it.
+            if (!changed) return;
+            setDisplaySize(pending.id);
+            try {
+              localStorage.setItem(SIZE_KEY, pending.id);
+            } catch {
+              // private mode
+            }
           }}
         />
       )}
@@ -242,7 +215,7 @@ export function ScrcpyOptions({
             disabled={disabled}
             value={options.quality}
             onChange={(event) => {
-              void apply({ ...options, quality: event.target.value });
+              change({ ...options, quality: event.target.value });
             }}
             className="h-8 bg-transparent text-xs text-[var(--pc-ink)] outline-none"
           >
@@ -253,21 +226,25 @@ export function ScrcpyOptions({
             <option value="custom">Custom</option>
           </select>
         </label>
-        <label className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)]/70 px-2">
- <span className="hidden text-meta text-[var(--pc-muted)] lg:inline">
-            Size
-          </span>
+        {/* Its label always shows, on phones too: unlike the controls beside it, this one is not about the targets. */}
+        <label
+          className={cn(
+            "flex min-h-11 shrink-0 gap-x-1.5 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)]/70 px-2",
+            start ? "flex-col py-1" : "items-center",
+          )}
+        >
+          <span className="text-meta text-[var(--pc-muted)]">Size on all phones</span>
           <select
-            aria-label="Match screen size"
+            aria-label="Screen size of all online phones"
             data-display-size
-            disabled={disabled || sizing || desk.devices.every((device) => device.status !== "online")}
+            disabled={disabled || !resizable}
             value={displaySize}
             onChange={(event) => {
               if (event.target.value !== displaySize) setPendingSize(event.target.value);
             }}
             className="h-8 bg-transparent text-xs text-[var(--pc-ink)] outline-none"
           >
-            {DISPLAY_SIZES.map((item) => (
+            {PHONE_SIZES.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.label}
               </option>
@@ -276,9 +253,7 @@ export function ScrcpyOptions({
         </label>
         <Toggle
           pressed={options.audio}
-          onPressedChange={(on) => {
-            void apply({ ...options, audio: on });
-          }}
+          onPressedChange={(on) => change({ ...options, audio: on })}
           disabled={disabled}
           aria-label="Audio forwarding"
           data-scrcpy-audio
@@ -288,9 +263,7 @@ export function ScrcpyOptions({
         </Toggle>
         <Toggle
           pressed={options.screenOff}
-          onPressedChange={(on) => {
-            void apply({ ...options, screenOff: on });
-          }}
+          onPressedChange={(on) => change({ ...options, screenOff: on })}
           disabled={disabled}
           aria-label="Screen off"
           data-scrcpy-screen
@@ -300,7 +273,10 @@ export function ScrcpyOptions({
         </Toggle>
         <Toggle
           pressed={stayAwake.on}
-          onPressedChange={(on) => stayAwake.setOn(on)}
+          onPressedChange={(on) => {
+            clearNotes();
+            stayAwake.setOn(on);
+          }}
           disabled={disabled || stayAwake.busy || !stayAwake.available}
           aria-label="Stay awake"
           title="Keep the phone awake while connected (does not turn the screen off)"
@@ -311,7 +287,10 @@ export function ScrcpyOptions({
         </Toggle>
         <Toggle
           pressed={quiet.on}
-          onPressedChange={(on) => quiet.toggle(on)}
+          onPressedChange={(on) => {
+            clearNotes();
+            quiet.toggle(on);
+          }}
           disabled={quiet.busy || !quiet.available}
           aria-label="Quiet mode: all screens off and muted"
           title="Every online phone (not just the targets): screen off and sound muted"
@@ -360,7 +339,7 @@ export function ScrcpyOptions({
           maxSize={options.maxSize ?? CUSTOM_DEFAULTS.maxSize}
           videoBitRate={options.videoBitRate ?? CUSTOM_DEFAULTS.videoBitRate}
           maxFps={options.maxFps ?? CUSTOM_DEFAULTS.maxFps}
-          onApply={(values) => void apply({ ...options, ...values })}
+          onApply={(values) => change({ ...options, ...values })}
         />
       ) : (
         <p data-scrcpy-quality-hint className={cn("text-meta text-[var(--pc-muted)]", start && "px-0.5")}>

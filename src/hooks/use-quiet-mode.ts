@@ -101,6 +101,7 @@ export function useQuietMode() {
     note,
     available: online.length > 0,
     toggle: (next: boolean) => void toggle(next),
+    clearNote: () => setStatus(null),
     /** Show the state the Quiet Mode Loop put the phones in (without sending anything). */
     adopt: (value: boolean) => setOn(value),
   };

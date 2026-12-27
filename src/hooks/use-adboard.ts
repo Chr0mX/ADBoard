@@ -31,6 +31,7 @@ import type {
   TapBroadcast,
 } from "@/lib/devices/types";
 import { useStoredFlag, useStoredString } from "@/hooks/use-stored-flag";
+import { CONTROL_MODE_KEY } from "@/lib/prefs-keys";
 import {
   inKeyboardSurface,
   isKeyboardRelease,
@@ -65,7 +66,7 @@ function storedMode(value: string | null): ControlMode {
 
 function readControlMode(): string | null {
   try {
-    return localStorage.getItem("adboard-control-mode");
+    return localStorage.getItem(CONTROL_MODE_KEY);
   } catch {
     return null;
   }
@@ -111,7 +112,7 @@ export function useADBoard({ keyboardScope = true }: ADBoardOptions = {}) {
   const error = unreachableMessage(fleet) ?? actionError;
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [storedControlMode, writeControlMode] = useStoredString("adboard-control-mode");
+  const [storedControlMode, writeControlMode] = useStoredString(CONTROL_MODE_KEY);
   const controlMode = storedMode(storedControlMode);
   const setControlMode = useCallback(
     (mode: ControlMode) => writeControlMode(mode),

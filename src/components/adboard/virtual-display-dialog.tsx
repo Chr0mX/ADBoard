@@ -152,7 +152,7 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
             }}
           >
             <label className="flex flex-col gap-1 text-sm text-[var(--pc-ink)]">
-              Size
+              Size of the new display
               <select
                 className={FIELD}
                 value={preset}
@@ -193,7 +193,11 @@ export function VirtualDisplayDialog({ device, onClose }: { device: Device; onCl
                 data-mono
               />
             </label>
-            {problem && <p className="text-xs text-[var(--pc-warn)]">{problem}</p>}
+            {problem ? (
+              <p className="text-xs text-[var(--pc-warn)]">{problem}</p>
+            ) : (
+              <p className="text-xs text-[var(--pc-muted)]">The phone&apos;s own screen keeps its size.</p>
+            )}
             <div className="flex flex-wrap gap-2">
               <button
                 className="pc-toggle pc-toggle-md"

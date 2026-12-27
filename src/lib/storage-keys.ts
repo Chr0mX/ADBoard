@@ -8,7 +8,6 @@ export const LEGACY_KEYS: Record<string, string> = {
   "phonecontrol-desk": "adboard-desk",
   "phonecontrol-section": "adboard-section",
   "phonecontrol-active-device": "adboard-active-device",
-  "phonecontrol-control-mode": "adboard-control-mode",
   "phonecontrol-keyboard": "adboard-keyboard",
   "phonecontrol-fill-window": "adboard-fill-window",
   "phonecontrol-screens-collapsed": "adboard-screens-collapsed",

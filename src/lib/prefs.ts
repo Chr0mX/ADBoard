@@ -1,6 +1,7 @@
 "use client";
 
 import { createAgentSync } from "@/lib/sync/agent-store";
+import { BROWSER_KEYS, BUILDER_KEYS, USER_KEYS } from "@/lib/prefs-keys";
 import { migrateLegacyKeys } from "@/lib/storage-keys";
 
 /*
@@ -17,51 +18,9 @@ import { migrateLegacyKeys } from "@/lib/storage-keys";
  * - builder-state → config/builder_state.json: per browser Shell Automation
  *   and Touch Macros editor state (open job, preview phone, selected step).
  *
+ * Which key belongs where, and which never leave the browser: lib/prefs-keys.ts.
  * Nothing secret is stored: no passwords, tokens or cookies.
  */
-
-export const USER_KEYS = [
-  "adboard-control-mode",
-  "adboard-keyboard",
-  "adboard-cursor-mode",
-  "adboard-scrcpy",
-  "adboard-display-size",
-  "adboard-clipboard-sync",
-  "adboard-quiet-mode",
-  "adboard-taskbar-pins",
-  "adboard-taskbar-hidden",
-  "adboard-grid-layout",
-  "adboard-grid-bar",
-  "adboard-mobile-stats-mode",
-  "adboard-touch-diagnostics",
-  "adboard-shell-history",
-  "adboard-mono-font",
-  "adboard-theme-mode",
-  "adboard-theme-dark",
-  "adboard-theme-light",
-] as const;
-
-export const BROWSER_KEYS = [
-  "adboard-section",
-  "adboard-active-device",
-  "adboard-fill-window",
-  "adboard-screens-collapsed",
-  "adboard-devices-collapsed",
-  // Phone Tools as a rail or a bottom panel: depends on this screen.
-  "adboard-tools-layout",
-  "adboard-grid-view",
-  "adboard-macro-dock",
-  "adboard-files-path",
-  // Background video (Settings → Video / Performance): a property of this browser and machine.
-  "adboard-video-bg-pause",
-  "adboard-video-bg-fps",
-  // The mobile app (/m) keeps its own layout so the two UIs never move each other.
-  "adboard-m-section",
-  "adboard-m-macro-dock",
-  "adboard-m-grid-view",
-] as const;
-
-export const BUILDER_KEYS = ["adboard-automate-view", "adboard-shell-builder", "adboard-macro-view"] as const;
 
 const ID_KEY = "adboard-browser-id";
 const STAMPS_KEY = "adboard-prefs-stamps";

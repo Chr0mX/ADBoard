@@ -40,7 +40,7 @@ export function SettingsDesktop() {
   const hasAccount = session.authRequired || session.canSetPassword;
 
   const entries: Entry[] = [
-    { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "Quality, audio and screen-off for the target phones. Screen size and Quiet Mode change every online phone.", body: <StreamBody /> },
+    { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "Quality, audio and screen-off for the target phones. Size on all phones and Quiet Mode change every online phone.", body: <StreamBody /> },
     { id: "virtual", label: "Virtual displays", group: "Phones", title: "Virtual displays", blurb: "Extra Android screens that run their own apps.", body: <VirtualDisplayCard bare /> },
     { id: "ios", label: "iPhone tools", group: "Phones", title: "iPhone tools", blurb: "What iPhones need on this computer, with a download for the parts ADBoard can fetch.", body: <IosToolsCard bare /> },
     { id: "control", label: "Control", group: "Controls", title: "Control", blurb: "Keyboard, touch diagnostics, cursor, stats and the phone Tools layout.", body: <ControlBody /> },

@@ -79,11 +79,25 @@ export function ControlPanelFloat({
   const stayAwake = useStayAwake((desk?.devices ?? []).filter((d) => targetIds.includes(d.id)));
   const { pins, togglePin, resetPins, atLimit, maxPins } = useTaskbarPins();
   // Called here, not in a layout: phone audio plays from this hook and must survive folding.
-  const { options, apply, note, audioNote, audioError } = useScrcpyOptions({
+  const { options, apply, note, setNote, audioNote, audioError } = useScrcpyOptions({
     targetIds,
     serial,
     disabled: offline,
   });
+  // What was switched last speaks last: an older note must not hide a refusal.
+  const clearNotes = () => {
+    setNote(null);
+    stayAwake.clearNote();
+    quiet.clearNote();
+  };
+  const change = (next: typeof options) => {
+    clearNotes();
+    void apply(next);
+  };
+  const setQuiet = (on: boolean) => {
+    clearNotes();
+    quiet.toggle(on);
+  };
 
   const hide = useCallback(() => {
     setOpen(false);
@@ -109,13 +123,13 @@ export function ControlPanelFloat({
       cursorMode,
       fullscreen,
       pip,
-      quiet: { on: quiet.on, disabled: quietDisabled, toggle: (on) => void quiet.toggle(on) },
+      quiet: { on: quiet.on, disabled: quietDisabled, toggle: setQuiet },
       pagesOpen,
       onPages: setPagesOpen,
     }),
     stream: {
       quality: options.quality,
-      setQuality: (quality) => void apply({ ...options, quality }),
+      setQuality: (quality) => change({ ...options, quality }),
       offline,
       custom:
         options.quality === "custom"
@@ -126,14 +140,17 @@ export function ControlPanelFloat({
             }
           : null,
       message: note || audioError || audioNote || stayAwake.note || quiet.note || null,
-      audio: { on: options.audio, disabled: offline, set: (on) => void apply({ ...options, audio: on }) },
-      screenOff: { on: options.screenOff, disabled: offline, set: (on) => void apply({ ...options, screenOff: on }) },
+      audio: { on: options.audio, disabled: offline, set: (on) => change({ ...options, audio: on }) },
+      screenOff: { on: options.screenOff, disabled: offline, set: (on) => change({ ...options, screenOff: on }) },
       stayAwake: {
         on: stayAwake.on,
         disabled: offline || stayAwake.busy || !stayAwake.available,
-        set: (on) => void stayAwake.setOn(on),
+        set: (on) => {
+          clearNotes();
+          stayAwake.setOn(on);
+        },
       },
-      quiet: { on: quiet.on, disabled: quietDisabled, set: (on) => void quiet.toggle(on) },
+      quiet: { on: quiet.on, disabled: quietDisabled, set: setQuiet },
       editInSettings: () => {
         // The phone's Settings lists Stream first; the desktop page shows the category asked for.
         setSettingsCategory("stream");
