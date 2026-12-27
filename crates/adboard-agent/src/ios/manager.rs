@@ -385,20 +385,6 @@ pub async fn discover(pmd3: &Arc<dyn Pmd3>) -> Result<Vec<UsbPhone>, Problem> {
     Err(pmd3::problem_from(&out.text(), "Could not list the iPhones on USB"))
 }
 
-/// Why iPhones cannot be searched for yet, or None when the tools are in place.
-fn missing_tools() -> Option<String> {
-    let tools = crate::paths::ios_tools_dir();
-    match super::tools::pmd3_state(&tools) {
-        super::tools::Pmd3State::Working => {}
-        super::tools::Pmd3State::Broken => return Some(Problem::BrokenInstall.message()),
-        super::tools::Pmd3State::Missing => return Some("pymobiledevice3 is not downloaded. See Settings > iPhone tools.".into()),
-    }
-    if !super::tools::usbmux_reachable() {
-        return Some(Problem::NoUsbDriver.message());
-    }
-    None
-}
-
 /// Keeps each watched iPhone's picture in step with its WebDriverAgent: start it as soon as WDA is ready (its
 /// port changes whenever WDA restarts) and start it again when the phone turns.
 #[derive(Default)]

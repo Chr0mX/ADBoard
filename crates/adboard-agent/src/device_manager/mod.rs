@@ -945,23 +945,6 @@ fn resolve_api_token() -> String {
     }
 }
 
-#[allow(dead_code)]
-pub fn inject_summary(targets: &[MappedTap]) -> String {
-    let ok = targets
-        .iter()
-        .filter(|t| t.inject == InjectStatus::Ok)
-        .count();
-    let stub = targets
-        .iter()
-        .filter(|t| t.inject == InjectStatus::Stub)
-        .count();
-    let err = targets
-        .iter()
-        .filter(|t| t.inject == InjectStatus::Error)
-        .count();
-    format!("inject ok={ok} stub={stub} error={err}")
-}
-
 #[cfg(test)]
 mod tests;
 

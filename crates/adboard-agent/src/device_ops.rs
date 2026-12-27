@@ -435,7 +435,6 @@ pub async fn run_adb_op(
         }
         "info" => device_info(adb, serial).await,
         "displaySize" => set_display_size(adb, serial, arg.unwrap_or("")).await,
-        "push" => Err("use the file upload".into()),
         // Only `am start` has a display to go to; the rest of `intent` is in app_controls.
         "intent" if display.is_some() => {
             let line = format!("am start {}", crate::app_controls::intent_args(arg2.unwrap_or(""))?);

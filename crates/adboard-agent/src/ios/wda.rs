@@ -284,10 +284,6 @@ impl Wda {
         self.session_call("POST", "/wda/lock", None).await.map(|_| ())
     }
 
-    pub async fn unlock(&mut self) -> Result<(), WdaError> {
-        self.session_call("POST", "/wda/unlock", None).await.map(|_| ())
-    }
-
     /// PNG screenshot of the screen.
     pub async fn screenshot(&mut self) -> Result<Vec<u8>, WdaError> {
         let payload = self.request("GET", "/screenshot", None).await?;

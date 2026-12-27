@@ -7,7 +7,7 @@
 //! rebuilds its filtered snapshot instead. Nothing is checked per frame or per chunk: the cost of a stream is the cost it
 //! always had.
 
-use super::guard::{device_json, visible_ids, visible_devices};
+use super::guard::{device_json, visible_devices};
 use super::*;
 use crate::access::{Level, Snapshot};
 use crate::principal::Principal;
@@ -150,9 +150,4 @@ pub(super) async fn event_frame(state: &AppState, live: &Live, event: &ServerEve
         // Echoes of what somebody tapped, and server notices, are for admins.
         ServerEvent::TapResult { .. } | ServerEvent::NavResult { .. } | ServerEvent::Notice { .. } => admin.then(|| serde_json::to_string(event).ok()).flatten(),
     }
-}
-
-#[allow(dead_code)]
-fn _uses(_: &std::collections::HashSet<String>) {
-    let _ = visible_ids;
 }

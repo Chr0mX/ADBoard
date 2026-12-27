@@ -141,10 +141,6 @@ fn note_reason(reasons: &mut Vec<String>, reason: &str) {
 }
 
 impl ResetGate {
-    pub(super) fn new(gap: Duration) -> Self {
-        Self::with_deadline(gap, DEFAULT_DEADLINE)
-    }
-
     pub(super) fn with_deadline(gap: Duration, deadline: Duration) -> Self {
         Self { gap, deadline, generation: 0, phones: HashMap::new() }
     }

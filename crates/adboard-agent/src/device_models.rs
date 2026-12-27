@@ -165,13 +165,6 @@ fn current() -> Option<Arc<CacheFile>> {
     DB.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The cache as it stands now. Safe to call from any thread.
-// Used by the Hosts tab once it shows model names.
-#[allow(dead_code)]
-pub fn state() -> CacheState {
-    state_at(current().as_deref(), now_secs())
-}
-
 /// Brand and marketing name for a model code, if the cache has it.
 /// ADB reports `SM S921B`; the database keys are `SM-S921B`, so both spellings are tried.
 pub fn lookup(model: &str) -> Option<ModelName> {

@@ -92,21 +92,6 @@ impl MeshRegistry {
         })
     }
 
-    #[allow(dead_code)]
-    pub fn local_host_id(&self) -> &str {
-        &self.local_host_id
-    }
-
-    #[allow(dead_code)]
-    pub fn local_host_name(&self) -> &str {
-        &self.local_host_name
-    }
-
-    #[allow(dead_code)]
-    pub fn local_os(&self) -> &str {
-        &self.local_os
-    }
-
     pub async fn register(
         &self,
         host_id: String,
@@ -311,21 +296,6 @@ impl MeshRegistry {
                 .any(|d| d.serial == serial_or_id || d.id == serial_or_id)
             {
                 return Some(h.host_id.clone());
-            }
-        }
-        None
-    }
-
-    #[allow(dead_code)]
-    pub async fn resolve_remote_serial(&self, id_or_serial: &str) -> Option<(String, String)> {
-        let hosts = self.hosts.read().await;
-        for h in hosts.values() {
-            if let Some(d) = h
-                .devices
-                .iter()
-                .find(|d| d.serial == id_or_serial || d.id == id_or_serial)
-            {
-                return Some((h.host_id.clone(), d.serial.clone()));
             }
         }
         None
