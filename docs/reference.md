@@ -85,7 +85,7 @@ Every route needs the token in `x-adboard-token` (a WebSocket sends it as the su
 | GET | `/api/devices/{id}/info` | signed in | Device management → Information for one phone; `?refresh=1` reads it again. Also answers for an unplugged phone, from its last snapshot |
 | GET | `/api/device-info` | signed in | The snapshots of phones that are not connected now |
 | GET | `/api/hosts` | signed in | Local + registered agents |
-| GET | `/api/sessions` · `/api/sessions/{id}` | signed in · View | State of the live streams, or of one |
+| GET | `/api/sessions` · `/api/sessions/{id}` | signed in · View | State of the live streams, or of one (the page reads only the whole list) |
 | POST | `/api/sessions/{id}/start` | View | Start the phone's stream. The page has no call for it: opening the video socket starts it |
 | POST | `/api/sessions/{id}/stop` · `/api/sessions/{id}/restart` | Control | Stop it, or start it again. The page has no call for these either: **Reconnect video** sends the `reconnect` operation |
 | GET / POST | `/api/scrcpy/options` | signed in / Full Admin | Quality, audio and screen-off: `{targetIds, quality, audio, screenOff, maxSize?, videoBitRate?, maxFps?}`. The agent keeps one set for all its phones; the ones named restart or change at once, the others follow at their next start |
@@ -116,7 +116,7 @@ All `POST`, with `{mode, targetIds, …}` (`mode` is `selected`, `multi` or `all
 | GET | `/api/device/pull` | Full Admin | `?deviceId=&path=`: a file from a phone |
 | PUT | `/api/uploads/{id}` | Full Admin of a phone | One chunk of a large upload (the page sends 32 MB, at most 64 MB) at `x-adboard-offset`. The real call follows with `x-adboard-upload: {id}` and an empty body. At most 256 MB a file; staged files are removed after an hour |
 | GET / POST / DELETE | `/api/host/files` | Global Admin | The Files folder on the ADBoard computer: list `?path=`, upload (`x-adboard-filename`, `x-adboard-dir`, `x-adboard-conflict`), delete `?path=` |
-| POST | `/api/host/files/op` | Global Admin | `{op, path, dest}`: `mkdir`, `rename`, `move` or `copy` |
+| POST | `/api/host/files/op` | Global Admin | `{op, path, dest}`: `mkdir`, `rename`, `move` or `copy` (the page sends only the first two) |
 | GET | `/api/host/files/raw` | Global Admin | `?path=`: one file, with `Range`. A phone's own screenshots and recordings also for Control on that phone |
 | GET | `/api/apps/icon` · `/api/apps/meta` | View | An app's icon and name, read from the phone's APK and cached (`?serial=&package=`) |
 | POST | `/api/shizuku/release` | Full Admin of a phone | Fetch or confirm the Shizuku-Next APK before installing it |
