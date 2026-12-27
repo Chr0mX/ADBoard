@@ -2,7 +2,7 @@ Back to the [guide index](README.md)
 
 # Manage
 
-The Manage tab is where you look after your phones as devices. You can reconnect them, restart their ADB link, reboot or shut them down, read basic phone details and add phones over Wi-Fi. **Information** shows the one phone you pick; **Actions** and **Tweaks** work on the phones you tick.
+The Manage tab is where you look after your phones as devices. You can restart their live picture or their ADB link, reboot or shut them down, read their details and add phones over Wi-Fi. **Information** shows the one phone you pick; **Actions** and **Tweaks** work on the phones you tick.
 
 
 **ADB** (Android Debug Bridge) is the tool ADBoard uses to talk to your phones. "ADB link" below means that connection between the ADBoard computer and one phone.
@@ -24,7 +24,7 @@ The page title is **Device management**. Under it are the buttons **Information*
 
 **Information** has a list of phones: pick the one to inspect. **Actions** and **Tweaks** show **Batch selected (N)** with a tick box per phone. A result list and, if any phone is offline, the recovery list follow.
 
-When you open Manage, the phones you already had selected on the Control tab are ticked. If none were, the phone you were last looking at is ticked.
+The list starts with the phones Control drives, or the phone you opened Manage for from its menu. If you then tick others, a line says **Not the same phones as Control** and **Use Control targets** puts Control's back. **Tweaks** lists Android phones only.
 
 ## Actions
 
@@ -34,12 +34,14 @@ When you open Manage, the phones you already had selected on the Control tab are
 
 | Button | What it does |
 |---|---|
-| Reconnect | Restarts ADBoard's live session with each ticked phone (the screen stream and control link). Works on phones that are currently offline too. |
-| Restart ADB | Tells ADB to reconnect to each ticked phone. Works on offline phones too. |
-| Reboot | Restarts the phone. Asks you to confirm first. |
-| Shutdown | Powers the phone off. Asks you to confirm first. A powered-off phone has to be switched on by hand. |
+| Reconnect video | Restarts the live picture and touch of each ticked phone. They stop for a moment. Works on phones that are offline too. |
+| Restart ADB | Drops the ADB link of each ticked phone and brings it back. The phone goes offline for a few seconds, and installs, file transfers and macros running there are interrupted. Works on offline phones too. |
+| Reboot | Restarts the phone. |
+| Shutdown | Powers the phone off. A powered-off phone has to be switched on by hand. |
 
-Reboot and Shutdown always show a confirmation box first:
+All four ask first, name the phones and say what is interrupted. An iPhone can only do **Reconnect video**; for the other three the box says which iPhones are left out. If a [virtual display](control.md#virtual-displays) is ticked, the box says that the whole phone is affected.
+
+Reboot and Shutdown ask a little more:
 
 - With one phone ticked, the box is titled "Reboot Device?" or "Shut down device?" and lists the phone's name. Press **Reboot** or **Shutdown** in the box to go ahead, or **Cancel** (or the Escape key) to back out.
 - With several phones ticked, the box is titled "Reboot 3 devices?" (or "Shut down 3 devices?"), lists every name and warns that this affects every checked phone. The confirm button stays greyed out until you type the word `reboot` or `shutdown` in the box.
@@ -80,7 +82,7 @@ First, on the phone: open Developer options and turn on Wireless debugging. (Dev
 | Pairing port | The "pairing" port shown on the phone's pairing screen (a different number from the connect port). Only needed with a pairing code. |
 | Pairing code | The 6-digit code shown on the phone. Needs the pairing port too. |
 | Add device | Connects (and pairs first, if you filled in the pairing port and code). The button reads "Connecting..." while it works. |
-| Remove (next to a saved address) | Disconnects that phone and forgets the address. |
+| Remove (next to a saved address) | Disconnects that phone and forgets the address, after asking. |
 
 Messages appear under the form: grey for normal news, orange for errors. Successfully added phones are remembered in a saved list at the bottom of the form, so ADBoard can reconnect to them later.
 
@@ -100,13 +102,13 @@ The card also shows whether **Shizuku** is running, with **Start** when it isn't
 
 ## Recovery list
 
-Whenever a phone is not online, an orange card appears at the bottom of every Manage sub-tab. It reads "<phone name> Offline" and "Last seen:" with a time. It has three buttons:
+Whenever a phone is not online, an orange card appears at the bottom of every Manage sub-tab. It says which phone is offline and when it was last seen. It has three buttons:
 
 | Button | What it does |
 |---|---|
-| Reconnect | Same as the Actions button, for this phone only. |
+| Reconnect video | Same as the Actions button, for this phone only. |
 | Restart ADB | Same as the Actions button, for this phone only. |
-| View Logs | Opens Developer, Logs for this phone. See the [Developer guide](developer.md). |
+| View logs | Opens Developer, Logs for this phone. See the [Developer guide](developer.md). |
 
 ## How to
 
@@ -134,6 +136,6 @@ Once a phone has been paired, you can connect later by entering just the address
 ## Good to know
 
 - Nothing happens until at least one phone is ticked. Buttons do nothing with an empty selection.
-- Reboot and Shutdown always ask first. With more than one phone you must also type the word to confirm.
-- The result list shows one line per phone: a tick and the outcome, a cross and the error, or a dash and "Skipped" for phones you did not tick. A ticked phone that is offline shows "No result", because ADBoard does not send commands to phones that are not online. The exceptions are Reconnect and Restart ADB, which do try offline phones.
+- Every action asks first. For Reboot and Shutdown of more than one phone you must also type the word to confirm.
+- The result list shows one line per phone: a tick and the outcome, a cross and the error, or a dash and "Skipped" for phones you did not tick. A ticked phone that is offline shows "No result", because ADBoard does not send commands to phones that are not online. The exceptions are Reconnect video and Restart ADB, which do try offline phones.
 - Phones on another computer ("host") are handled by that computer. If it cannot be reached, the result line says so. See the [Hosts guide](hosts.md).

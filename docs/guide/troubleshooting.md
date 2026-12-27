@@ -5,18 +5,18 @@ Back to the [guide index](README.md).
 ## No phone appears
 
 1. Check that **USB debugging** is on (see [Getting started](getting-started.md)) and the cable carries data, not only power. Try another cable or port.
-2. Look at the phone: accept the **Allow USB debugging?** prompt. A phone that hasn't accepted it shows **unauthorized** in ADBoard, with the hint to unlock USB debugging. Accept the prompt, then press **Reconnect**.
-3. Open **Manage → Actions** with the phone ticked and press **Reconnect**, then **Restart ADB** if it still doesn't show.
+2. Look at the phone: accept the **Allow USB debugging?** prompt. A phone that hasn't accepted it shows **unauthorized** in ADBoard, with the hint to unlock USB debugging. Accept the prompt, then press **Reconnect video**.
+3. Open **Manage → Actions** with the phone ticked and press **Reconnect video**, then **Restart ADB** if it still doesn't show.
 4. Make sure no other program (another ADB, an emulator tool) is holding the phone.
 5. On the PC, check that `vendor\adb\adb.exe` exists. Without ADB, ADBoard can't see real phones.
 
 ## A phone shows "offline"
 
-The PC can't reach it: reconnect the cable or Wi-Fi, then **Reconnect**. For a Wi-Fi phone, pair it again in **Manage → Wireless**. Offline phones are skipped when you run macros or scripts.
+The PC can't reach it: reconnect the cable or Wi-Fi, then press **Restart ADB** (in the phone's ⋯ menu, or on the orange card in Manage). For a Wi-Fi phone, pair it again in **Manage → Wireless**. Offline phones are skipped when you run macros or scripts.
 
 ## The screen is black, frozen or says "recovering"
 
-Press **Refresh** under the phone, or **Reconnect** in the Devices column. The stream restarts. If the picture never appears, check that your browser supports H.264 video (Chrome, Edge, Safari). Some headless or locked-down browsers can't show it.
+Press **Refresh** under the phone, or **Reconnect video** in the Devices column. The stream restarts. If the picture never appears, check that your browser supports H.264 video (Chrome, Edge, Safari). Some headless or locked-down browsers can't show it.
 
 **A phone whose stream failed to start tries again by itself.** If the screen shows a stream error (the agent log says `scrcpy raw capture failed`), ADBoard retries the start while the phone is online and a page is showing it: after 3 s, then 6, 12 and 24 s, and every 30 s after that. Each retry first ends a scrcpy server an earlier run may have left on the phone, and the log says `retrying the start of a phone's stream` with the attempt number. You do not need to reload the page. If it never recovers, send the log lines around `scrcpy raw capture failed`.
 
@@ -40,7 +40,8 @@ To see where a frozen picture is held, open the page with `?perf=1` and run `JSO
 
 ## Taps or typing don't reach the phone
 
-- Make sure **Touch** (and, for typing, **Keyboard**) is switched on under the phone.
+- Make sure **Touch** (and, for typing, **Keyboard**) is switched on under the phone. When Touch is off the picture says **Touch is off** with **Turn on** beside it; the choice is remembered, also after a reload.
+- For typing on a computer, the picture must have the focus: click it, and a ring shows around it.
 - Check who is being controlled: **Selected** sends to one phone, **Multi** to the ticked phones, **All** to every online phone.
 
 ## A macro does nothing
@@ -72,9 +73,12 @@ The message under **Add virtual display** says why:
 
 - **"Android API … is too old"**: virtual displays need Android 13 or newer.
 - **"scrcpy-server … is too old"**: they need scrcpy 3.0 or newer. Run `fetch-deps` again and restart ADBoard. It installs the version pinned in `scripts/deps.versions` (checked against `scripts/deps.sha256`); set `SCRCPY_VERSION` to try another one, with `FETCH_ALLOW_UNVERIFIED=1` if its checksum is not listed.
-- **"already has 1 virtual display(s)"**: the phone is at its limit. Close one, or raise **Displays per phone** in [Settings](settings.md#virtual-displays).
-- **"not a phone on this computer"**: a phone plugged into another computer has to get its display from that computer's ADBoard.
+- **"already has 1 virtual display(s)"**: the phone is at its limit. Close one, or raise **Displays per phone** in [Settings](settings.md#virtual-displays). For a phone on another computer, that computer's own limit counts.
+- **"agent upgrade required"**: the phone is on another computer whose ADBoard is older than virtual displays. Update ADBoard there.
+- **"not available for iPhones"**: virtual displays exist on Android only.
 - **"is not online"**: the phone must show as online first.
+
+**"the virtual display's number is not known yet"** when you open an app or type: the display has only just started. Try again in a moment, or close it and add it again. ADBoard never opens the app on the phone's own screen instead.
 
 If the display starts but an app won't open on it, or shows black, that app may not support a second screen. Try another app, or start it from the display's menu with its full `package/.Activity` name.
 

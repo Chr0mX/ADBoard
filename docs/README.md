@@ -9,7 +9,7 @@ Auth for the agent lives in `src/lib/api/auth.ts` (`x-adboard-token` from `/api/
 
 Video is a separate WS: `src/lib/video/hub.ts` → `/ws/devices/{serial}/video` (Annex-B H264 + WebCodecs, MSE on plain-http LAN).
 Each phone has one socket and one decoder per page, shared by every view of it (main screen, grid tile, macro preview) through `src/hooks/use-device-video.ts`; live fps/bitrate come from `useVideoStats`, which re-renders only the stats line.
-The decoder holds at most 3 frames (`src/lib/video/backpressure.ts`). Past that, or while the page is hidden, frames are dropped until the next keyframe, and the agent is asked for one so the picture comes back quickly.
+The decoder holds at most 12 frames (`src/lib/video/backpressure.ts`). Past that, frames are dropped until the next keyframe, which the agent is asked for once the queue is down to 6. A hidden page keeps decoding at full speed; see [performance.md](./performance.md).
 
 ## Phone controls
 
@@ -24,7 +24,7 @@ Every on/off control uses one of four shared looks, defined in `src/app/globals.
 | Toggle button | toolbar, taskbar and grid bar actions that stay on | `.pc-toggle` + `.pc-toggle-sm` (36px) / `-md` (44px) / `-lg` (48px), `.pc-toggle-icon` for square, `.pc-toggle-warn` for recording; `<Toggle size tone shape>`; `PC_HIT_*` in `src/lib/ui/control-chrome.ts` |
 | Switch | a setting with a text label | `<Switch>` / `<SwitchRow>` (`.pc-switch`, a native checkbox with `role="switch"`) |
 | Checkbox | picking items from a list | `<Checkbox>` / `<CheckRow>` (`.pc-checkbox`); `<CheckboxVisual>` inside a button |
-| Segmented | one of N | `.pc-segmented` track with `.pc-segment` items |
+| Segmented | one of N | `.pc-segmented` track with `.pc-segment` items, inside a `<ChoiceGroup>`: one Tab stop, arrow keys inside it |
 
 The phone's Tools (bottom panel and side rail) use their own keys, `.pc-key`: no border, accent colour and a dot when on, and in pin mode only a filled pin mark.
 

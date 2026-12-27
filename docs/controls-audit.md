@@ -22,10 +22,10 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | Broadcast Input | Existing | Selected / Multi / All |
 | Device Manager | Existing | Manage |
 | Connect / Disconnect | Existing | Manage → Wireless: `adb pair`, `adb connect` and `adb disconnect`, plus QR pairing |
-| Reconnect | Existing | Sidebar, Device actions (⋮) and the device menu. Offline phones get `adb reconnect`. |
+| Reconnect video, Restart ADB | Existing | Sidebar, Device actions (⋮), the phone's ⋯ menu and Manage, under the same two names and always after a question. In the sidebar, offline phones get `adb reconnect`. |
 | Restart Device | Existing | Reboot, with confirmation |
 | Install APK | Existing | APK tool, Apps drop zone, device menu |
-| Uninstall APK | Existing | Apps → Uninstall (`pm uninstall`) |
+| Uninstall APK | Existing | Apps → Packages → Uninstall (`pm uninstall`), after a question |
 | File Transfer | Existing | Files panel: `adb push` / `pull`, browse, rename, delete |
 | Sync Control | Existing (as fan-out) | Multi / All send one input to every target, and grid tiles mirror to the group. There is no master→follower mode, and none was added. |
 
@@ -39,7 +39,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | Stay Awake | **Added** | `svc power stayon true/false`. The state is read back from `stay_on_while_plugged_in`. It does not change Screen off. (**device**) |
 | Screen Off | Existing | scrcpy `SET_DISPLAY_POWER`. Different from Power off (`reboot -p`). |
 | Quiet mode (all phones) | **Added** | One toggle for every online phone, whatever Selected / Multi / All says: screens off (scrcpy `SET_DISPLAY_POWER`; the mirror keeps working) and each phone's media sound muted (`cmd media_session volume --stream 3`). Turning it off restores each phone's previous volume. In floating Tools, More tools, Settings, and as a pin. Screen off needs that phone's live screen to be running. (**device**) |
-| Screenshot, Screen Recording | Existing | Use every control target |
+| Screenshot, Screen Recording | Existing (no button on Control any more) | Shell Automation steps, and the operations `screenshot`, `recordStart` and `recordStop` ([reference](reference.md#device-operations-and-files)) |
 | Quality Settings | Existing presets + **Custom added** | Each preset now shows its size, bitrate and FPS. Custom sends max size (0–4096, 0 = native), bitrate (0.25–40 Mbps) and FPS (5–120) to scrcpy-server, and the stream restarts. (**device**) |
 | Clipboard Sync | Manual existing + **auto added** | "Sync clipboard" switch:<br>• Phone copies go to the PC clipboard.<br>• Ctrl/Cmd+V pastes the PC clipboard on the targets (scrcpy `SET_CLIPBOARD` with paste).<br>The browser must allow clipboard access (HTTPS or localhost); otherwise it says so and Ctrl+V goes through as a key. |
 | Always on Top | **Added (touch control in Chrome and Edge)** | "Pop out": the live screen in the browser's picture-in-picture window, which stays on top. A page can't pin its own window, and the pop-out can't send input. |
@@ -61,7 +61,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | Shared macros | **Added** | Macros, the Shell Automation library (groups, variables), the queue, schedules and per-phone macro choices are kept on the agent (`adboard-data/` next to the executable, `/api/store/{name}`). Every browser on the same ADBoard sees and edits the same copy; each browser's storage is only a cache. When a browser's copy and the agent's differ, both are kept: tabs are joined by id, and the newer edit of the same tab wins. A browser holding only an empty starter never uploads it over real macros. |
 | Versions | **Added** | Macros → Versions. The agent keeps the last 20 saved copies (`backups\history` in the data folder), and each browser keeps its last 5 copies from before a shared copy replaced them. Either can be restored; a restore is itself a new version, so it can be undone. Import / Export are unchanged. |
 | Runs per phone | **Added** | Macros → Phones (also in the Macro dock). Each phone has its own macro (saved on the agent), its own Start / Pause / Stop and its own live status. Runs live on the agent (`/api/macro/runs`, `/api/macro/devices/{id}/start\|stop\|pause\|resume`), one per phone: a second start on a busy phone is refused. Different phones can play different macros at once. A run keeps going when every browser closes. Stopping, pausing, failing or disconnecting one phone leaves the others running. Before each step a run checks that its phone is still connected; if not, only that run ends ("Phone disconnected"). The tab Run card still works, and now starts one run per ticked phone, skipping busy ones. Runs end when ADBoard itself closes; the choices are kept, and runs are started again by hand. (**device**: real cable unplug) |
-| Density matching | **Added** | Touch positions scale with resolution, so dpi does not move them; but games lay out their buttons in dp. Size → "900×1600 · 320 dpi" sets `wm size` and `wm density` on every online phone. A macro tab can store the dpi it was made at, with "Match phones to this". "Each phone" resets both. (**device**) |
+| Density matching | **Added** | Touch positions scale with resolution, so dpi does not move them; but games lay out their buttons in dp. **Size on all phones** → "900 × 1600, 320 dpi" sets `wm size` and `wm density` on every online Android phone. A macro tab can store the dpi it was made at, with "Set this macro's phones to …". "Each phone's own" resets both. Each asks first. (**device**) |
 
 ## iPhone Home Screen app
 
@@ -75,7 +75,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 
 ## 5. Floating UI and taskbar
 
-Tools, taskbar customization, Stats, the Macro panel, Settings, Pin / Unpin, Collapse / Expand, Device Grid, Device Information, Device actions (⋮: Reconnect video, Restart ADB link, Power off; formerly "Quick actions"), and the Fill / Minimize layout controls already existed and are unchanged.
+Tools, taskbar customization, Stats, the Macro panel, Settings, Pin / Unpin, Collapse / Expand, Device Grid, Device Information, Device actions (⋮: Reconnect video, Restart ADB, Power off; formerly "Quick actions"), and the Fill / Minimize layout controls already existed and are unchanged.
 
 In the phone Tools, Rotate, Fullscreen and Pop out sit with the other view tools, and Stay awake with the stream switches.
 

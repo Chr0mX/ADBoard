@@ -2,12 +2,14 @@ Back to the [guide index](README.md)
 
 # Settings
 
-The **Settings** tab is one place for the choices that change how ADBoard looks and behaves: how the phone screens are streamed, how your keyboard and mouse reach the phones, how the grid and the phone taskbar are arranged, virtual displays, Discord notifications, and your account. Where ADBoard keeps your data is in the **Storage** tab. Every switch here is the same switch you find elsewhere in ADBoard (for example in Control), so a change made here shows up there too.
+The **Settings** tab is one place for the choices that change how ADBoard looks and behaves: how the phone screens are streamed, how your keyboard and mouse reach the phones, how the grid and the phone taskbar are arranged, the look, virtual displays, iPhone tools, Discord notifications, your account, and what this computer is (controller or agent). Where ADBoard keeps your data is in the **Storage** tab. Every switch here is the same switch you find elsewhere in ADBoard (for example in Control), so a change made here shows up there too.
 
 
-![The Settings tab with its cards](images/settings.jpg)
+On the desktop page the topics are listed on the left and one is open at a time. On the phone app and in a narrow window they are cards, one under the other. Some only appear in certain situations.
 
-*Settings: one card per topic. Some cards only appear in certain situations.*
+![The Settings tab as cards, in an older version](images/settings.jpg)
+
+*An older picture of the cards; the topics have grown since.*
 
 ## Contents
 
@@ -19,12 +21,14 @@ The **Settings** tab is one place for the choices that change how ADBoard looks 
 - [Video](#video)
 - [Appearance](#appearance)
 - [Virtual displays](#virtual-displays)
+- [iPhone tools](#iphone-tools)
 - [Discord notifications](#discord-notifications)
 - [Account](#account)
+- [Security, access and the sign-in log](#security-access-and-the-sign-in-log)
+- [MCP server](#mcp-server)
+- [Node mode and Controllers](#node-mode-and-controllers)
 - [Storage](../storage.md) (its own tab)
 - [What is shared by all browsers and what is remembered per browser](#what-is-shared-by-all-browsers-and-what-is-remembered-per-browser)
-
-The cards appear in this order. On a wide screen they sit in two columns.
 
 ## Install on iPhone
 
@@ -41,7 +45,7 @@ Once ADBoard is running as a Home Screen app, the card just says so. After an AD
 
 ## Stream
 
-These settings control how each phone's live screen is sent to your browser. A line at the top says which phones they apply to: the selected phone, or "N target phones" when several are targeted. The controls are greyed out when there is no phone.
+These settings control how each phone's live screen is sent to your browser. A line at the top says which phones they apply to: the selected phone, or "N target phones" when several are targeted. The controls are greyed out when there is no phone, and iPhones are left out: they have none of these settings.
 
 **Quality** sets the picture size, bitrate and frame rate together:
 
@@ -63,22 +67,22 @@ With **Custom**, three boxes appear:
 
 Press **Apply** to use them. A value outside the range is moved to the nearest allowed value rather than refused. The starting values are 1280, 4 Mbps and 30 fps.
 
-**Size** (labelled "Match screen size") changes the actual screen size of the phones. It applies to **every online phone**, not just the targets, and the streams restart on the new size. Choices:
+**Size on all phones** changes the actual screen size of the phones. It applies to **every online Android phone**, not just the targets, and the streams restart on the new size. ADBoard asks first, names the phones that change and says which are left out and why (a virtual display keeps its size, an iPhone's cannot be changed). Choices:
 
-- **Each phone**: puts every phone back to its own screen.
-- **900x1600**.
-- **16:9** (1080x1920).
-- **20:9** (1080x2400).
-- **900x1600 - 320 dpi**: size and density together, for macros that were made on a 900x1600 phone at 320 dpi.
+- **Each phone's own**: puts every phone back to its own screen.
+- **900 × 1600**, **1080 × 1920 (16:9)** and **1080 × 2400 (20:9)**.
+- **900 × 1600, 320 dpi**: size and density together, for macros that were made on a 900 × 1600 phone at 320 dpi.
 
-It is greyed out when no phone is online. ADBoard remembers your choice. A note says "No online phones to resize." if none are online.
+It is greyed out when no phone can be resized. ADBoard remembers your choice once a phone has taken it.
+
+Two other places set a size, for something else: a macro's **Set this macro's phones to …** changes only that macro's phones ([Macros](macros.md#settings)), and **Size of the new display** belongs to a virtual display and never changes the phone.
 
 The row of switches:
 
 - **Audio**: sends the phone's sound to your computer. If it cannot start, a note says why.
 - **Screen off**: turns the phone's own screen off while the picture in ADBoard stays on ("Device screen off. The mirror stays on.").
-- **Stay awake**: keeps the phone awake while it is connected (it does not turn the screen off). This is a setting on the phone itself, read from the phone, not saved in your browser.
-- **Quiet mode**: for **every** online phone, not just the targets, turns the screens off and mutes the sound. Turning it off puts the screens back on and restores the volume. Phones that are offline are left out.
+- **Stay awake**: keeps the phone awake while it is connected (it does not turn the screen off). This is a setting on the phone itself, read from the phone, not saved in your browser. If a phone refuses the change, the switch goes back and a note says why.
+- **Quiet Mode**: for **every** online Android phone, not just the targets, turns the screens off and mutes the sound. Turning it off puts the screens back on and restores the volume. Phones that are offline are left out.
 - **Quiet Mode Loop** (under Quiet Mode): turn it on and every online phone goes quiet **at once**: the screen goes off and the sound is muted. **Quiet for** (minutes or hours, default 1 hour) is the full time the phones stay quiet. Then the screen comes on for **then screen on for** (1 to 5 seconds, default 3) while the sound stays muted, the screen goes off again, and a completely new quiet time starts. The screen-on time is never counted in the quiet time. It repeats until you turn the loop off; turning it off puts the phones back (each phone's own volume restored, screens on). With 30 minutes and 3 seconds: off and muted 0:00 to 30:00, screen on 30:00 to 30:03, off again 30:03 to 60:03, and so on. The ADBoard agent keeps the times and the settings, so it carries on with the browser closed and continues in the right phase after an agent restart. A phone that connects or reconnects, even for a moment, gets the current phase at once. If the screen or sound change fails for a phone, only that change is retried. Turning Quiet Mode on or off by hand also stops the loop and leaves the phones as they are. Needs the ADBoard agent (not the in-browser demo).
 - **When a phone is unplugged**: the agent resets a display size it had changed and tries to turn the screen on (only possible while adb can still reach the phone), then retries `adb reconnect` on a growing delay (10 s, 20 s ... up to 5 minutes, 10 tries) without touching other phones. When the phone is back it gets its configured size and its screen on again, unless the Quiet Mode Loop is running (it then puts the phone into the current phase itself). A small alert at the bottom right tells you once when a phone disconnects and once when it is connected again.
 - **Clipboard** box with **To phone** and **From phone**: type or paste text in the box and press **To phone** to paste it on the target phones. **From phone** reads the first target phone's clipboard into the box and copies it to your computer's clipboard. If the box is empty, **To phone** tries to read your computer's clipboard (your browser may ask permission). On a narrow screen this box and its buttons are hidden.
@@ -87,11 +91,12 @@ Below the row is **Sync clipboard**: text a phone copies lands on your computer,
 
 ## Control
 
-Three switches and one choice:
+Switches, and one choice:
 
 | Setting | What it does |
 |---|---|
 | **Keyboard injection** | Typing on your computer goes to the target phones. On by default. |
+| **Touch** | Clicks and taps on the picture go to the target phones. Off, the picture is only for watching and says **Touch is off**. On by default; remembered for this browser. |
 | **Touch diagnostics** | Marks each tap and shows which control received it. Useful for checking taps on an iPhone. Off by default. |
 | **Tools on a phone screen** | **Side rail** (a strip on the right edge) or **Bottom panel** (the default). You can also switch from Tools itself. Remembered for this browser. |
 | **Cursor mode** | Sends clicks and taps as a mouse, so the phone shows a pointer. Off by default. |
@@ -124,15 +129,19 @@ A virtual display is a second, independent Android screen on a phone. It runs it
 
 This card has three parts:
 
-- **Displays per phone**: how many virtual displays each phone may have, from 1 to 4. **Default** uses the computer's `ADBOARD_MAX_VIRTUAL_DISPLAYS` setting, or 1 if that is not set. Each display is another video stream and another encode on the phone, so keep this low. Lowering it does not close displays that already exist; it only stops new ones.
-- **New display starts as**: the size preset (Phone 1080 x 1920, Landscape 1920 x 1080, Small 720 x 1280, Tablet 1600 x 2560), the width, height and density in dpi, and an optional app to start, such as `org.mozilla.firefox`. These are what the **Add virtual display** box starts from. Whatever you used last time is remembered too. Width and height are 120 to 4096; density is 72 to 640.
-- **Running now**: every virtual display on this computer, with its phone, size, app and Android display id. **Close** stops one and **Close all** stops them all. The apps on a display close with it.
+- **Displays per phone**: how many virtual displays each phone on this computer may have, from 1 to 4. **Default** uses the computer's `ADBOARD_MAX_VIRTUAL_DISPLAYS` setting, or 1 if that is not set. Each display is another video stream and another encode on the phone, so keep this low. Lowering it does not close displays that already exist; it only stops new ones. For phones on another computer that this ADBoard controls, a line shows that computer's own limit; change it in ADBoard there. If that computer's ADBoard is too old for virtual displays, the line says so.
+- **New displays start as**: the **Size of the new display** (Phone 1080 × 1920, Landscape 1920 × 1080, Small 720 × 1280, Tablet 1600 × 2560), the width, height and density in dpi, and an optional app to start, such as `org.mozilla.firefox`. These are what the **Add virtual display** box starts from, in every browser. Whatever you used last time is remembered too. Width and height are 120 to 4096; density is 72 to 640.
+- **Running now**: every virtual display on this computer and on the ones it controls, with its phone, size, app and Android display id. **Close** stops one and **Close all** stops them all. Both ask first and name the displays: the apps on a display close with it, and anything unsaved in them is lost.
 
 You can't change a display's size or density after it exists. Close it and add a new one. A display also closes by itself when its phone is unplugged.
 
+## iPhone tools
+
+What an iPhone needs on the ADBoard computer, with a tick for what is there and a **Download** button for what ADBoard can fetch itself. Android phones do not use any of it. See [iPhone support](../ios.md).
+
 ## Discord notifications
 
-ADBoard can post the events you choose, such as a phone going offline or a macro failing, to a Discord channel. This card holds the webhook address, the on/off switch, which kinds of event to send and at what level, and the offline-alert, message-detail and cooldown choices. The webhook address is kept on the ADBoard computer and never shown again once saved. The full steps are in [Events and Discord notifications](../monitoring.md#discord).
+ADBoard can post the events you choose, such as a phone going offline or a macro failing, to a Discord channel. This card holds the webhook address, the on/off switch, which kinds of event to send and at what level, and the offline-alert, message-detail and cooldown choices. The webhook address is kept on the ADBoard computer and never shown again once saved; **Remove webhook** forgets it, after asking. The full steps are in [Events and Discord notifications](../monitoring.md#discord).
 
 ## Account
 
@@ -142,6 +151,18 @@ This card only appears when a password is in use, or when you can still set one.
 - **Sign out** ends your session on this browser. It is shown when a password is set.
 
 A password is required to reach ADBoard from outside your home network. See [Remote access](../remote-access.md) for the full steps with Nginx Proxy Manager and Cloudflare. Your password is never stored in a readable form, only as a salted hash.
+
+## Security, access and the sign-in log
+
+These appear once a password is set: **Security** (your passkeys, and signing out your other browsers), **Access and proxy** (skipping sign-in on this computer, the public address, trusted proxies) and **Sign-in log** (who signed in, how and from where). They are explained in [Sign-in](../auth.md).
+
+## MCP server
+
+Lets AI clients see and control your phones as one of your accounts. Off unless you turn it on. See [MCP server](../mcp.md).
+
+## Node mode and Controllers
+
+**Node mode** says whether this ADBoard is a **Controller** (every phone and tool) or an **Agent** (it only serves this computer's phones to a controller). It changes at once, without a restart. **Controllers** holds the addresses and tokens of other controllers; as an agent, this computer follows the first enabled one. See [Hosts](hosts.md).
 
 ## Storage
 
@@ -192,18 +213,20 @@ ADBoard saves your choices in the data folder on the ADBoard computer, so they f
 **Shared by every browser** (the newest change wins, whichever browser made it):
 
 - Keyboard injection, Cursor mode and Touch diagnostics
-- Stream: quality (and the custom values), audio, screen off, the Size choice, Sync clipboard and Quiet mode
+- Stream: quality (and the custom values), audio, screen off, the Size on all phones choice, Sync clipboard and Quiet Mode
 - Stats on phones
 - The theme (mode, dark theme and light theme) and the font for technical values
 - Grid arrangement and whether the grid bar is shown
 - Phone taskbar pins
-- The control mode and the Shell Automation run history
+- What a new virtual display starts as
+- The Shell Automation run history
 
 **Remembered separately for each browser** (a browser is told apart by an anonymous id, with a label such as "Chrome on Windows"):
 
 - Layout and navigation: the open section, the last phone, folded panels, the grid view, the macro dock and your Files path
 - Editor state for Shell Automation and Macros: the open job, the preview phone, the selected step, and which sub-tab you were on
-- The size, density and app a new virtual display starts as
+
+**Kept in this browser only**, and never copied to another one: the control mode (**Selected**, **Multi** or **All**) and **Touch**. They decide which phones your touches reach, so nothing done in another browser may change them. A new browser starts with **Selected** and Touch on.
 
 A browser that opens ADBoard for the first time starts from the most recently used layout, so it does not start empty. **Stay awake** is not saved in any browser: it is a setting on the phones. The **Displays per phone** limit is saved by ADBoard on its own computer (`config\virtual-display.json` in the data folder), so it applies to every browser.
 

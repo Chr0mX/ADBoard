@@ -2,7 +2,7 @@ Back to the [guide index](README.md)
 
 # Developer
 
-The Developer tab is for people who want to look under the bonnet. **ADB Shell** runs a text command on one or more phones and shows what each one answers. **Logs** shows how each phone's live session is doing. **Device Information** takes you to the phone details page in Manage.
+The Developer tab is for people who want to look under the bonnet. **ADB Shell** runs a text command on one or more phones and shows what each one answers. **Logcat** follows a phone's own log, **Logs** shows how each phone's live session is doing, and **Diagnostics** reads facts about one phone and about ADBoard.
 
 **ADB** (Android Debug Bridge) is the tool ADBoard uses to talk to phones. The **shell** is the phone's command line.
 
@@ -15,22 +15,22 @@ The Developer tab is for people who want to look under the bonnet. **ADB Shell**
 - [How to](#how-to)
 - [Good to know](#good-to-know)
 
-The page title is **Developer**, with four buttons: **ADB Shell**, **Logcat**, **Logs** and **Diagnostics**.
+The page title is **Developer**, with four buttons: **ADB Shell**, **Logcat**, **Logs** and **Diagnostics**. iPhones appear only in **Logs**; the other three need adb and list Android phones.
 
 ## ADB Shell
 
-![The ADB Shell sub-tab with command box, history and RUN](images/developer-shell.jpg)
+![The ADB Shell sub-tab with command box, history and Run](images/developer-shell.jpg)
 
-*ADB Shell: type a command, tick phones, press RUN.*
+*ADB Shell: type a command, tick phones, press Run.*
 
 | Control | What it does |
 |---|---|
 | Command | The command to run. It starts with `pm list packages` (list the installed apps). The hint shows `dumpsys battery`. |
 | Recent commands (drop-down under "History") | Your last commands. Picking one puts it in the Command box; it does not run it. |
-| Target devices | Tick the phones to run it on. |
-| RUN | Runs the command on every ticked phone. Pressing Enter in the Command box does the same. |
+| Target devices | Tick the phones to run it on. The list starts with the phones Control drives. If you then tick others, a line says **Not the same phones as Control** and **Use Control targets** puts Control's back. |
+| Run | Runs the command on every ticked phone. Pressing Enter in the Command box does the same. |
 
-Below RUN you see two things:
+Below Run you see two things:
 
 - The **result list**: one line per phone with a tick and the phone's answer, or a cross and the error. Phones you did not tick show "Skipped".
 - A dark box that keeps a running log of this visit: each command, preceded by `$`, then one line per phone. The newest is on top, and it holds the latest 80 lines. It clears when you reload the page.
@@ -60,7 +60,7 @@ A phone's live log (Android's `logcat`). Choose the **Phone**, optionally an **A
 
 Logs lists every phone, one card each. The card shows the phone's name, its session state (for example streaming, or its online/offline state if it has no session), and the latest note ADBoard recorded for it, such as why a stream stopped. If there is no note yet, it says "No session note yet."
 
-This is a status view, not a stream of the phone's own system log. The View Logs button on an offline phone in Manage takes you here (see the [Manage guide](manage.md#recovery-list)).
+This is a status view, not a stream of the phone's own system log. The **View logs** button on an offline phone in Manage takes you here (see the [Manage guide](manage.md#recovery-list)).
 
 ## Diagnostics
 
@@ -80,12 +80,12 @@ A dash means unset or not reported. Hardware details stay in Manage, Information
 1. Open Developer, then **ADB Shell**.
 2. Type the command, or choose one under **Recent commands**.
 3. Tick the phones in **Target devices**.
-4. Press **RUN** and read the result list.
+4. Press **Run** and read the result list.
 
 ### Check a phone's battery
 
 1. Type `dumpsys battery` in the Command box.
-2. Tick one phone and press **RUN**.
+2. Tick one phone and press **Run**.
 3. Read the numbers (such as level and temperature) in the result line.
 
 ### See why a phone is not streaming

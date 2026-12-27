@@ -206,6 +206,7 @@ Agent API (the UI uses these; all need the session token):
 | `POST /api/macro/runs/{tabId}/stop\|pause\|resume\|forget` | Act on every phone running that tab |
 | `POST /api/macro/devices/{deviceId}/start` `{tab? \| tabId?, dryRun?, fromStepId?}` | Start one phone. No body plays its saved choice. 409 if it is busy, 400 if offline |
 | `POST /api/macro/devices/{deviceId}/stop\|pause\|resume` | Act on one phone only |
+| `POST /api/macro/queue/run\|stop` | Play the saved queue from the start, or end it (Global Admin). 409 when it is empty or already playing |
 | `GET /api/ocr/status` | Whether text steps can read screens (models found) |
 | `POST /api/macro/validate` `{flow}` | Errors and warnings of a flow (Global Admin) |
 | `POST /api/macro/convert` `{tab}` | An original macro as a new flow, or the steps that cannot be (Global Admin) |
@@ -286,7 +287,7 @@ Macros, the queue, schedules and phone choices are shared through ADBoard (`/api
 - A browser that only holds the empty starter tab never uploads it over real macros.
 - Before a shared copy replaces a browser's own, that browser keeps a backup (the last 5).
 - ADBoard keeps the last 20 saved copies in `backups\history` in the data folder.
-- **Versions** (next to Import / Export) lists both. **Restore** puts one back; a restore is itself a new version, so it can be undone.
+- **Versions** (next to Import / Export) lists both. **Restore** puts one back, after asking; a restore is itself a new version, so it can be undone.
 
 Macros lost before this protection existed were browser data, not code. Bring them back with **Import** from a saved `.json` (or older `.adboard-macros.json`) or Auto Clicker file.
 

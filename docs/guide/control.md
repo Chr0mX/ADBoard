@@ -7,13 +7,14 @@
 
 - [What you see on screen](#what-you-see-on-screen)
 - [Controlling the phone](#controlling-the-phone)
+- [iPhones](#iphones)
 - [Who gets your input: Selected, Multi and All](#who-gets-your-input-selected-multi-and-all)
 - [The tool row](#the-tool-row)
 - [More tools (the ^ button)](#more-tools-the--button)
 - [Virtual displays](#virtual-displays)
 - [App shortcut buttons](#app-shortcut-buttons)
 - [Grid view](#grid-view)
-- [Folding the side panels](#folding-the-side-panels)
+- [Folding the Devices column](#folding-the-devices-column)
 - [Fill window](#fill-window)
 - [Macro panel](#macro-panel)
 - [Keyboard shortcuts](#keyboard-shortcuts)
@@ -22,43 +23,40 @@
 
 ## What you see on screen
 
-On a desktop-sized window (1024 pixels wide or more) Control has three columns.
+On a desktop-sized window (1024 pixels wide or more) the phone is in the middle and the **Devices** column on the right.
 
-![The Control tab on a desktop window: Screens on the left, the phone in the middle, Devices on the right.](images/control.jpg)
+![The Control tab on a desktop window in an older version, with a Screens column on the left.](images/control.jpg)
 
-*The main Control view.*
+*An older picture: the Screens column on its left is gone, and the mode switch now sits above the phones.*
 
 | Area | What it holds |
 |---|---|
-| **Screens** (left column) | A small live picture of every online phone. Click one to show it in the big view. Offline phones are not listed; if none are online it says "No online screens". |
-| **Phone view** (middle) | The big live picture of the chosen phone. **Vol+** and **Vol-** sit on its left, **Power** on its right. Under it are **Back**, **Home** and **Recent**, then your app shortcut buttons, then the tool row. |
-| **Devices** (right column) | A card for every phone, then the control mode switch, **Select all**, **Clear**, **Reconnect** and any saved groups. |
+| **Phone view** | The big live picture of the chosen phone. **Vol+** and **Vol-** sit on its left, **Power** on its right. Under it are **Back**, **Home** and **Recent**, then your app shortcut buttons, then the tool row. |
+| **Devices** (right column) | Who gets your input (**Selected**, **Multi** or **All**), **Select all**, **Clear**, **Reconnect video** and any saved groups; under them every phone. |
 | **Stats line** (bottom of the window) | One line of live numbers for the chosen phone. See [The stats line](#the-stats-line). |
 
 The top of the window shows the section tabs (Control, Manage, Apps and so on) and an "online" counter, for example "3/4 online". If sign-in is turned on you also see your user name and **Sign out**.
 
-### Device cards
+### The phone list
 
-Each card in the Devices column shows:
+The phones are grouped under the computer they are plugged into. Each row shows:
 
 - a tick box (see [Multi](#who-gets-your-input-selected-multi-and-all)),
-- the phone's name,
-- its state: **Online**, **Offline** or **Unauthorized**,
-- its model and screen size,
-- battery and temperature when known,
-- a **...** button (also opens on right-click) with a menu of actions for that phone, such as Reconnect, Restart ADB, Reboot, Shutdown, Install APK, Open Shell, Device Information and [Add virtual display](#virtual-displays).
+- the phone's name with a dot: green when it is online,
+- its battery, model and screen size, or why it cannot be used ("Offline · device unreachable.", "Authorize USB debugging on the device."),
+- a **⋯** button (right-clicking the row does the same) with that phone's menu.
 
-If a phone is unauthorized, the card says "Authorize USB debugging on the device." If it cannot be reached, it says "Device unreachable."
+Click a row to make that phone the one you see and control. Ctrl-click, Shift-click or Cmd-click adds or removes it from the ticked set.
 
-Click a card to make that phone the one you see and control. Ctrl-click, Shift-click or Cmd-click adds or removes it from the ticked set.
+The menu has two parts. The first acts on the phone: **Reconnect video**, **Restart ADB**, **Reboot** and **Shutdown** (each asks first), [**Add virtual display**](#virtual-displays), and **Details and access** (its name, notes, groups and who may use it). The second opens another tab with this phone picked, and names the tab: **Install an APK** and **Start, stop or remove apps** (Apps), **ADB shell** (Developer), **Browse files** (Files), **Device information** (Manage).
 
-Above the cards, **Add wireless** lets you connect a phone over Wi-Fi without a cable. It guides you through pairing with a QR code, or with a pairing port and code, using Android's Wireless debugging. If your phones come from more than one computer, the cards are grouped under that computer's name.
+To add a phone over Wi-Fi, go to [Manage → Wireless](manage.md#wireless).
 
 ### What the phone view can show
 
 - The live picture, once the first video frame arrives. Until then you may see "Waiting for keyframe..." or "Connecting video...".
-- For an offline or unauthorized phone, an overlay with the reason and a **Reconnect** button.
-- If the video drops, a "Stream error" notice. Press **Refresh** or use Reconnect.
+- For an offline or unauthorized phone, an overlay with the reason and a **Reconnect video** button.
+- If the video drops, a "Stream error" notice. Press **Refresh** or use **Reconnect video**.
 - A thin red ring around the picture while you are recording touches.
 
 ## Controlling the phone
@@ -89,15 +87,21 @@ Turn **Keyboard** off when you want to use your keyboard for the page only, even
 
 On the phone app (`/m/`) there is no hardware keyboard to forward, so with **Keyboard** on a **Type on the phone** field sits under the screen: **Send** types the text, the two buttons beside it send Backspace and Enter. It types on the same phones the screen controls. If a phone does not take the text, the field keeps it and says why.
 
-When **All** or **Multi** is the control mode and more than one phone is controlled, the screen shows "Controlling N phones" in its corner, so a press there is never a surprise.
+When your input goes anywhere but to the phone you see, the picture says so in its corner: "Controlling 3 phones (all online phones)", or "Controlling S23, not the phone shown".
 
 ### Touch switch
 
-**Touch** is on by default. When it is off, clicking and dragging the picture does nothing, so you can look without touching. Starting **Record** turns Touch on for you.
+**Touch** is on by default. When it is off, clicking and dragging the picture does nothing, so you can look without touching. The picture then says **Touch is off**, with **Turn on** beside it, also in Grid view. The switch is in **Settings → Control** too. It is remembered in this browser only, so turning Touch on somewhere else never turns it on here. Starting **Record** turns Touch on for you.
 
 ### Cursor mode
 
 **Cursor** (in More tools) sends every click as a mouse click instead of a finger. Android then shows a mouse pointer on the phone, and moving your mouse over the picture moves it. Without Cursor mode, a mouse still works, but a touchscreen is treated as a finger.
+
+## iPhones
+
+An iPhone shows its picture and takes taps, swipes, typing, Back, Home, Recent and the volume keys. **Power** is called **Lock** for it. With iOS 27 or newer there are also **Mute**, **Wake** and **Rotate**.
+
+What Android does through ADB or scrcpy is not offered for an iPhone: quality, audio, screen off, stay awake, Quiet Mode, screen size, APK, app shortcuts, Restart device, Restart ADB, Power off and virtual displays. When you control several phones and an action leaves the iPhones out, the question before it says which. How to connect one is in [iPhone support](../ios.md).
 
 ## Who gets your input: Selected, Multi and All
 
@@ -111,15 +115,17 @@ The control mode decides which phones receive your taps, swipes, typing, Back/Ho
 
 Offline phones never receive input, in any mode.
 
+The mode belongs to this browser: another browser, or a new one, starts with **Selected**, whatever you chose here.
+
 The switch sits in the Devices column (and in the Grid view bar). Below it:
 
 | Button | What it does |
 |---|---|
 | **Select all** | Ticks every online phone and switches to Multi. |
 | **Clear** | Unticks everything and goes back to Selected. |
-| **Reconnect** (shows the count, for example "Reconnect 2 phones") | Restarts the live screen on the target phones. Ticked phones that have gone offline get an ADB reconnect instead. A short note under the buttons says how it went. |
+| **Reconnect video** (with the number of phones) | Restarts the live picture and touch on the target phones. Ticked phones that have gone offline get **Restart ADB** instead. It asks first and says which phones get which. A short note under the buttons says how it went. |
 
-Ticking a tick box, or Ctrl/Shift/Cmd-clicking a card or screen tile, adds a phone to the ticked set. If you were in Selected mode, ADBoard switches to Multi for you.
+Ticking a tick box, or Ctrl/Shift/Cmd-clicking a phone, adds it to the ticked set. If you were in Selected mode, ADBoard switches to Multi for you.
 
 ### Group control
 
@@ -166,11 +172,11 @@ The **^** button at the end of the tool row opens a panel with stream options an
 |---|---|
 | **Quality** | Low, Balanced, High, Original or Custom. A line under the controls shows what the choice means: Low is 720 px, 1 Mbps, 15 fps; Balanced is 1280 px with the default rate; High is 1920 px, 8 Mbps, 60 fps; Original is native size, 16 Mbps, 60 fps. A higher setting looks sharper but uses more bandwidth. |
 | **Custom** fields | When Quality is Custom: **Max size px** (longest side, 0 to 4096, 0 means the phone's own size), **Bitrate Mbps** (0.25 to 40), **FPS** (5 to 120), then **Apply**. Values outside the range are corrected for you. |
-| **Size** | Changes the screen size of every online phone: **Each phone** (back to normal), **900×1600**, **16:9**, **20:9**, or **900×1600 · 320 dpi**. This really changes the phone's display size, which is useful for matching macros made on one size. Streams restart afterwards. |
+| **Size on all phones** | Changes the screen size of **every online Android phone**, not only the targets: **Each phone's own** (back to normal), **900 × 1600**, **1080 × 1920 (16:9)**, **1080 × 2400 (20:9)**, or **900 × 1600, 320 dpi**. It asks first and names the phones. This really changes the phones themselves, which is useful for matching macros made on one size. Streams restart afterwards. |
 | **Audio** | Plays the phone's sound on your computer. |
 | **Screen off** | Turns the phone's own screen off while you keep controlling it. |
-| **Stay awake** | Stops the phone from going to sleep while connected. It does not turn the screen off. |
-| **Quiet mode** | Turns the screen off and mutes the sound on every online phone, not only the targets. |
+| **Stay awake** | Stops the phone from going to sleep while connected. It does not turn the screen off. The switch shows what the phone reports: if it refuses, the switch goes back and a note says why. |
+| **Quiet Mode** | Turns the screen off and mutes the sound on every online Android phone, not only the targets. |
 | **Clipboard** box, **To phone**, **From phone** | Type or paste text in the box and press **To phone** to paste it on the phone. **From phone** copies the phone's clipboard into the box (and your computer's clipboard). |
 | **Sync clipboard** | When on, anything copied on the phone lands on your computer, and Ctrl/Cmd+V on your computer pastes your computer's clipboard on the target phones. |
 
@@ -192,31 +198,33 @@ Then, after the label **Device actions**:
 
 | Button | What it does |
 |---|---|
-| **Reconnect video** | Restarts the live screen session. |
-| **Restart ADB link** | Reconnects ADB for the phone. |
-| **Power off** | Shuts the phone down, after a confirmation (type "power off" when it affects more than one phone). |
+| **Reconnect video** | Restarts the live picture and touch. |
+| **Restart ADB** | Drops the phone's ADB link and brings it back. The phone goes offline for a few seconds, and installs, file transfers and macros running there are interrupted. |
+| **Power off** | Shuts the phone down (type "power off" when it affects more than one phone). |
 
-These actions go to the current targets (see [Selected, Multi and All](#who-gets-your-input-selected-multi-and-all)) and skip offline phones. A line under the phone reports the result, with a **dismiss** link.
+All three ask first and name the phones. They go to the current targets (see [Selected, Multi and All](#who-gets-your-input-selected-multi-and-all)) and skip offline phones. A line under the phone reports the result, with a **dismiss** link.
 
 ## Virtual displays
 
 A virtual display is a second, independent Android screen on a phone. Use it to run an app on its own screen while the phone's own screen stays free. It needs Android 13 or newer and scrcpy 3.0 or newer, and it has no audio yet.
 
-**Add one:** in the Devices list, open the three dots (⋯) on a phone and choose **Add virtual display**. Pick a size, check the density, optionally type an app to start (a package name such as `org.mozilla.firefox`), and press **Create display** or Enter. The box starts from what you chose in [Settings → Virtual displays](settings.md#virtual-displays) and remembers your last choice. The new screen appears as another phone named like "Pixel (virtual 1)", with its own live picture, in the Devices list and in Grid view. Touch, swipe and typing on it go to that display only, never to the phone's own screen.
+**Add one:** in the Devices list, open the three dots (⋯) on a phone and choose **Add virtual display**. Pick the **Size of the new display** (the phone's own screen keeps its size), check the density, optionally type an app to start (a package name such as `org.mozilla.firefox`), and press **Create display** or Enter. The box starts from what you chose in [Settings → Virtual displays](settings.md#virtual-displays) and remembers your last choice. The new screen appears as another phone named like "Pixel (virtual 1)", with its own live picture, in the Devices list and in Grid view. Touch, swipe and typing on it go to that display only, never to the phone's own screen.
 
-**Use one:** open the three dots on the virtual display and choose **Virtual display**. **Start an app on this display** takes `package/.Activity`, for example `com.android.settings/.Settings`. **Close display** stops it, and the apps on it close with it.
+**Use one:** open the three dots on the virtual display and choose **Virtual display**. **Start an app on this display** takes `package/.Activity`, for example `com.android.settings/.Settings`. **Close display** stops it, after asking: the apps on it close with it, and anything unsaved in them is lost.
 
 Things to know:
 
 - Each phone may have only as many as the **Displays per phone** setting allows (1 by default). Close one before adding another, or raise the limit in Settings.
 - Size and density can't be changed later; close the display and add a new one.
-- The reboot, app-command and shell actions are for the phone itself and do not work on a virtual display yet.
+- Opening an app, typing, and `input` or `am start` commands sent to a virtual display act on that display. Anything that is about the whole phone (reboot, power off, installing, stopping or removing apps, files, other shell commands) is done by its phone, and the question before it says so.
+- Screenshots, screen recordings and macro steps that read text are not possible on a virtual display, because ADB only sees the phone's own screen. Choose the phone itself for those.
+- A phone plugged into another computer that this ADBoard controls can have virtual displays too. Its limit is set in ADBoard on that computer.
 - Some apps refuse to run on a second screen, or show black. Some phone makers limit second screens.
 - A virtual display closes when its phone is unplugged. See [Troubleshooting](troubleshooting.md#a-virtual-display-wont-start).
 
 ## App shortcut buttons
 
-Under the phone, above the tool row, you get one button per app saved on the **Apps** tab. Click a button to launch that app on the target phones. A note says "Opened <app>" or shows the error. The row scrolls sideways if you have many. It is hidden in Grid view and when no apps are saved.
+Under the phone, above the tool row, you get one button per app saved on the **Apps** tab. Click a button to launch that app on the target phones. A note says "Opened <app>" or shows the error. The row scrolls sideways if you have many. It is hidden in Grid view, for an iPhone, and when no apps are saved.
 
 Each button shows an icon and the app's name. The icon is chosen like this:
 
@@ -228,7 +236,7 @@ Hover over a button to see the app's package name.
 
 ## Grid view
 
-Grid view shows every phone as a live tile, so you can watch and drive many phones at once. Open it with the **Grid** button, with Alt+Shift+G, or from More tools -> **Arrangement**. Leave it with **Exit** in the bar or the same shortcut. While Grid view is open, the Screens and Devices columns and the tool row are hidden.
+Grid view shows every phone as a live tile, so you can watch and drive many phones at once. Open it with the **Grid** button, with Alt+Shift+G, or from More tools -> **Arrangement**. Leave it with **Exit** in the bar or the same shortcut. While Grid view is open, the Devices column and the tool row are hidden.
 
 ![Grid view with several phones.](images/control-grid.jpg)
 
@@ -275,20 +283,21 @@ What your touches do depends on the mode:
 
 Hover over the mode switch to see this explained for your current state, such as "Touch on a highlighted tile goes to 2 phones" or "No phones checked - tick Include on a tile". Ticking **Include** in Multi adds or removes a phone from the group. In All mode, unticking a tile means "all except this one": the other online phones are ticked and the mode switches to Multi.
 
-## Folding the side panels
+## Folding the Devices column
 
-On a desktop window, the **Screens** and **Devices** columns can be folded to give the phone more room.
+On a desktop window, the arrow in the header of **Devices** (or Alt+Shift+]) folds the column into a thin strip with its name and a count. Click the strip to open it again. While it is folded:
 
-- Click the arrow button in a column's header to fold it. It turns into a thin tall strip with the name and a count. Click the strip to open it again.
-- Or use Alt+Shift+[ for Screens and Alt+Shift+] for Devices.
+- the controls use the freed space: Back, Home, Recent, the tool buttons and the stream options move into a column on the right, one below another, with text labels, so the phone gets the full height. The More tools panel is not needed there, because its options are shown directly;
+- a row of phones above the picture lets you switch between them;
+- the Selected / Multi / All switch is hidden with the column. Use the Grid view bar, or unfold Devices.
 
-When a column is folded, the freed space is used for the controls: the Back/Home/Recent row, the app shortcuts, the tool buttons and the stream options all move into that column, one below another, with text labels, so the phone gets the full height. The More tools panel is not needed there, because its options are shown directly. If both columns are folded the controls go to the right. The fold state is remembered.
+Alt+Shift+[ moves the controls into a column on the left instead and leaves Devices open. A thin strip marked **Screens** then stands at the left edge; click it to put the controls back under the phone.
 
-While the Devices column is folded you cannot reach the Selected / Multi / All switch there. Use the Grid view bar, or unfold Devices.
+Both are remembered.
 
 ## Fill window
 
-**Fill** (or Alt+Shift+F) makes the phone take over the whole window and hides the section tabs, the Screens column and the Devices column. Back, Home, Recent, Vol-, Vol+ and Power form one row under the picture, followed by icon buttons: Refresh, Keyboard, APK, screenshot, screen recording, Screens (opens a list of phones), Grid, Record and Replay, and **Exit fill** to come back. The stream options and device actions appear under that row. Fill is available on desktop windows only. On a phone-sized screen the view always fills.
+**Fill** (or Alt+Shift+F) makes the phone take over the whole window and hides the section tabs and the Devices column. Back, Home, Recent, Vol-, Vol+ and Power form one row under the picture, followed by Refresh, Keyboard, APK, **Screens** (opens a list of phones), Grid, Record and Replay, and **Exit fill** to come back. The stream options and device actions appear under that row. Fill is available on desktop windows only. On a phone-sized screen the view always fills.
 
 ## Macro panel
 
@@ -308,10 +317,12 @@ These work in a desktop-sized window on the Control tab. They use Alt+Shift (Opt
 | Alt+Shift+G | Grid view on or off |
 | Alt+Shift+F | Fill window on or off (not in Grid view) |
 | Alt+Shift+M | More tools (open or close) |
-| Alt+Shift+[ | Fold or unfold the Screens panel |
-| Alt+Shift+] | Fold or unfold the Devices panel |
+| Alt+Shift+[ | Controls in a column on the left, or back under the phone |
+| Alt+Shift+] | Fold or unfold the Devices column |
 
-Back, Home and Recent do nothing when the phone is offline. The fold shortcuts work only while the side columns are shown.
+Back, Home and Recent do nothing when the phone is offline. The last two work only while the Devices column can be shown (not in Grid view or Fill).
+
+**Using ADBoard without a mouse.** Tab moves from control to control, and a group of choices (the mode switch, quality, tabs, themes) is one stop: the arrow keys, Home and End move inside it. Where a choice acts on phones, such as Selected / Multi / All, the arrows only move and Space or Enter chooses. Menus open with the first item ready: the arrows move, Esc closes the menu and returns you to its button. The phone's picture is a stop too (a ring shows it): there the keyboard belongs to the phone until **Shift+Esc**.
 
 ## The phone-sized layout
 
@@ -345,7 +356,7 @@ Folded, Tools is a small key marked **Tools** on the right edge of the screen. T
 
 *Tools as a side rail, with the View list open.*
 
-To switch, press **Side rail** in the bottom panel or **Bottom** on the rail, or choose under **Settings → Control**. The choice is remembered for this browser.
+To switch, press **Side rail** at the top right of the bottom panel or **Bottom** on the rail, or choose under **Settings → Control**. The choice is remembered for this browser.
 
 Stream settings are at the top of the bottom panel, or under **Stream** on the rail:
 
@@ -367,19 +378,19 @@ The tools are keys in the bottom panel and lists on the rail. A tool that is on 
 | **Pop out** | View | Keeps the picture on top of other windows. |
 | **Grid** | View | Grid view on or off. |
 | **Refresh** | View | Restarts the video. |
-| **Quiet** | View (a switch beside the keys in the bottom panel) | Every online phone: screen off and muted. |
+| **Quiet** | View (a switch beside the keys in the bottom panel) | Every online Android phone: screen off and muted. |
 | **Macros** | View | Opens the Macro sheet. |
 | **Manage** | View | Lists the other tabs (Manage, Apps, Files, Macros, Shell Automation, Developer, Hosts, Settings and the rest) so you can switch. |
 | **Record**, **Replay** | Capture | Record touches and play them back. |
 | **Install** (APK) | Capture | Install an APK file. |
 | **Stats** | Device | Shows or hides the stats line. |
-| **Devices** | Device | Opens the full-screen Devices list with cards, mode switch, Select all, Clear, Reconnect and groups. Choosing a phone closes it again; **Close** leaves it. |
+| **Devices** | Device | Opens the full-screen Devices list with cards, mode switch, Select all, Clear, Reconnect video and groups. Choosing a phone closes it again; **Close** leaves it. |
 | **Cursor** | Device | Cursor mode. |
 | **Restart** | Device | Reboots the target phones, after confirmation. |
 | **Info** | Device | Opens the info page for the phone. |
-| **Actions** | Device | Menu with **Reconnect video**, **Restart ADB link** and **Power off**. |
+| **Actions** | Device | Menu with **Reconnect video**, **Restart ADB** and **Power off**. Each asks first. |
 
-If the Pop out or Fullscreen features are not supported by your browser, those tools do not appear.
+If the Pop out or Fullscreen features are not supported by your browser, those tools do not appear. For an iPhone, only what it can do is shown (see [iPhones](#iphones)).
 
 ### Customising the taskbar
 

@@ -19,13 +19,11 @@ The Hosts tab lists the computers ADBoard knows about and the phones on each. Us
 
 ## What the list shows
 
-Under the title **Hosts** is a short note: "The Web UI never talks to USB or ADB. Each host agent runs ADB, scrcpy, discovery, files, and macros." (scrcpy is the tool that shows the phone screen.)
-
 Each computer gets a card with:
 
 - Its name, with a computer symbol for Windows or a penguin for Linux.
 - A line with the system (windows or linux), its state (for example online), and either "this controller" (the computer your browser is connected to) or "remote agent" (another computer that joined the controller).
-- A list of its phones. Each shows its name (or model code) on the left and its state on the right; **Online** is shown in green. A computer with no phones says "No devices reported."
+- A list of its phones, with their model, screen size and state; **Online** is shown in green. A computer with no phones says "No devices reported."
 
 If the list of hosts cannot be fetched, a red message shows the reason and the page falls back to grouping your phones by the host name each phone reports.
 
@@ -94,8 +92,8 @@ ADBOARD_TOKEN=<the same shared secret>
 
 ## Good to know
 
-- The browser always connects to the controller only. You never open the agent's address in the browser.
-- Anything you do to a phone on a remote agent (screenshot, install, shell, files) goes through the controller to that agent. If the agent cannot be reached the result line says so, for example "cannot reach remote host".
+- Open the controller's address in your browser. The agent's own address shows only a short page about its connection.
+- What you do to a phone on a remote agent (touch, install, shell, app commands, virtual displays) goes through the controller to that agent. Copying files to or from such a phone is not passed on: use ADBoard on its own computer for that. If the agent cannot be reached the result line says so, for example "cannot reach remote host".
 - An agent that is stopped or loses the network will show as not online, and its phones will be offline; commands are not sent to offline phones.
 - A phone is attached to one computer. Wireless phones (see the [Manage guide](manage.md#wireless)) belong to the computer whose ADB connected to them.
 - This tab is read only: there are no buttons to add, remove or restart hosts. That is done by starting or stopping the agent program on that computer.

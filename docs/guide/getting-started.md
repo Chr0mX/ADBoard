@@ -28,7 +28,7 @@ Your macros, scripts and settings are kept in the data folder, separate from the
 
 ## Your first phone
 
-1. Open the **Control** tab. Within a few seconds the phone appears under **Devices** (right) and **Screens** (left), with a green dot when it is online.
+1. Open the **Control** tab. Within a few seconds the phone appears under **Devices** on the right, with a green dot when it is online.
 2. Click it. Its screen appears in the middle.
 3. Click on the screen to tap; drag to swipe. Turn on **Keyboard** in the tool row, then type on your computer's keyboard to type on the phone.
 4. Use **Back**, **Home** and **Recent** under the screen for Android's navigation.
@@ -40,9 +40,8 @@ If the phone doesn't appear, see [Troubleshooting](troubleshooting.md).
 ## A tour of the screen
 
 - **Top bar:** the tabs, how many phones are online, and **Set password** (or your account name).
-- **Screens (left):** a small picture of each phone. Click one to control it. The arrow folds the column away.
-- **Middle:** the phone you are controlling, with its volume and power buttons, and under it Back / Home / Recent, your app buttons, and the tool row.
-- **Devices (right):** every phone, with its name, model, screen size, battery and temperature. Tick phones to send actions to several at once, and use **Selected / Multi / All** to choose who your taps go to. The arrow folds this column too.
+- **Left and middle:** the phone you are controlling, with its volume and power buttons, and under it Back / Home / Recent, your app buttons, and the tool row.
+- **Devices (right):** every phone, with its name, model, screen size and battery. Click one to control it. Tick phones to send actions to several at once, and use **Selected / Multi / All** to choose who your taps go to. The arrow folds the column away.
 
 The full details are in [control.md](control.md).
 

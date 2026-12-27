@@ -19,34 +19,46 @@ Application
 ├── Entry
 │   ├── crates/adboard-agent/src/main.rs
 │   └── src/app/page.tsx
-├── Core
-│   ├── device_manager.rs   fleet, commands, QR, mesh merge
-│   ├── session.rs          scrcpy / testpattern lifecycle
+├── Core (crates/adboard-agent/src)
+│   ├── device_manager/     fleet, commands, input, transfers, virtual displays, QR pairing, mesh merge
+│   ├── session/            scrcpy / testpattern lifecycle, one keyframe reset at a time per phone
 │   ├── scrcpy_video.rs / video.rs
 │   ├── scrcpy_control.rs
 │   ├── audio.rs            second scrcpy server (does not restart H264)
-│   └── adb.rs / device_ops.rs / host_files.rs / app_controls.rs / logcat.rs
+│   ├── virtual_display.rs  which operation of a virtual display goes to its phone, to it, or nowhere
+│   ├── ios/                iPhones: WebDriverAgent (iOS 26 and older) and ios/native (iOS 27+)
+│   └── adb.rs / device_ops.rs / device_info.rs / host_files.rs / app_controls.rs / logcat.rs
+├── Automation
+│   ├── macro_runner/ + macro_automation.rs   touch macros, queue, schedules
+│   ├── flow/ + ocr.rs      macros that react to the screen
+│   └── quiet_cycle/        the Quiet Mode Loop
 ├── Services
-│   ├── api.rs              HTTP + WS router, CORS, API token
-│   └── mesh.rs / mesh_client.rs
-├── UI
-│   ├── adboard-app.tsx
-│   ├── phone-screen.tsx
-│   ├── desk/*
-│   ├── hooks/use-device-video.ts   one shared stream per phone (lib/video/hub.ts)
+│   ├── api/mod.rs          HTTP + WS router, CORS; api/auth.rs checks the token, api/guard.rs who may use a route
+│   ├── web_auth.rs / users.rs / access.rs / passkeys.rs   accounts, sessions, access levels
+│   ├── mcp/                MCP server at /mcp (its own token)
+│   ├── events.rs / notify.rs   event history, Discord
+│   └── mesh.rs / mesh_client.rs / node.rs / controllers.rs
+├── UI (src)
+│   ├── components/adboard/adboard-app.tsx      desktop page /
+│   ├── components/adboard-m/mobile-app.tsx     phone app /m/
+│   ├── components/adboard/phone-screen.tsx     the phone picture and its tools, used by both
+│   ├── components/adboard/desk/*               the other tabs
+│   ├── hooks/use-device-video.ts               one shared stream per phone (lib/video/hub.ts)
 │   └── lib/api/{client,auth}.ts
 └── Data (data_dir.rs, shared_store.rs, migrate.rs; see docs/storage.md)
-    ├── %LOCALAPPDATA%\ADBoard\macros         one .json per touch macro
-    ├── …\shell_scripts                         one .json per script
-    ├── …\config, logs, backups, files, temp
-    └── browser storage adboard-*              working copy, mirrored to config\
+    ├── <data folder>/macros                    one .json per touch macro
+    ├── …/shell_scripts                         one .json per script
+    ├── …/config, logs, backups, files, device, cache, tools, temp
+    └── browser storage adboard-*               working copy, mirrored to config/
 ```
+
+The data folder is `ADBoard` in the repository root for the Windows pack and `adboard-data` beside the executable otherwise; [storage.md](storage.md) has the exact rules.
 
 ## Critical paths
 
 - **Video:** `WS /ws/devices/{serial}/video` sends text `VideoStatusFrame` then binary Annex-B access units. Handshake order for scrcpy is video socket, control socket, then the dummy byte. No `send_frame_meta` on the video path. Late subscribers request one keyframe (`RESET_VIDEO`) and drop P-frames until an IDR arrives.
 - **Touch:** UI posts normalized points to `POST /api/input/pointer`. The agent maps each target with that device's decoded frame size and writes scrcpy `INJECT_TOUCH_EVENT`.
-- **Auth:** Every `/api/*` and `/ws*` route except `/health`, `/api/health`, `/api/bootstrap`, `/api/session`, `/api/login`, `/api/logout` and `/api/account/password` (the sign-in routes check their own credentials) requires `x-adboard-token` (or `?token=` on `/ws` paths only). The UI reads its own token from `GET /api/bootstrap`; with no account yet that works only from the ADBoard computer itself (see [Sign-in](auth.md)). A WebSocket from another origin is refused. CORS allows `http://127.0.0.1:3847` and `http://localhost:3847` by default (`ADBOARD_DEV_ORIGINS`). `ADBOARD_TOKEN` is the shared token for remote agents.
+- **Auth:** Every `/api/*` and `/ws*` route requires `x-adboard-token` (on `/ws` paths the token travels as a WebSocket subprotocol, or as `?token=`). Without it only these answer: `/health`, `/api/health`, `/api/bootstrap`, `/api/session`, `/api/logout`, `/api/login` and everything under `/api/login/` (passkey sign-in, setup links), `/api/account/` (own password, passkeys, other sessions) and `/api/auth/` (sign-in log, access and MCP settings). They check for themselves who is asking: a session, a direct visit from this computer, the password, and `x-adboard-csrf` for changes. Three read-only downloads (`/api/host/files/raw`, `/api/device/pull`, `/api/apps/icon`) also accept a signed-in browser's cookie, so a plain link or `<video>` works. `/mcp` has its own bearer token ([mcp.md](mcp.md)). What a signed-in person may use is decided per route in one table (`api/guard.rs`), and a test fails for a route that is not in it. The UI reads its own token from `GET /api/bootstrap`; with no account yet that works only from the ADBoard computer itself (see [Sign-in](auth.md)). A WebSocket from another origin is refused. CORS allows `http://127.0.0.1:3847` and `http://localhost:3847` by default (`ADBOARD_DEV_ORIGINS`). `ADBOARD_TOKEN` is the shared token for remote agents.
 - **Wireless:** Address pairing and QR pairing (`WIFI:T:ADB;…`) live under `/api/devices/wireless`. Saved endpoints restore on startup.
 
 ## Connection detection and recovery

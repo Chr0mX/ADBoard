@@ -12,9 +12,9 @@ Back to the [README](../README.md). The set-up for publishing ADBoard (Nginx Pro
 
 ## Passwords
 
-Stored as an **Argon2id** hash (19 MiB, 2 passes, 1 lane) in `config/auth.json`. Hashes written by older versions (PBKDF2) still work and are replaced by Argon2id the next time you sign in. Checks are constant-time. Passwords and session cookies are never written to a log. `ADBOARD_PASSWORD` sets the first password; `ADBOARD_RESET_PASSWORD=1` replaces a forgotten one.
+Stored as an **Argon2id** hash (19 MiB, 2 passes, 1 lane) with the account in `config/auth.users.json`. Hashes written by older versions (PBKDF2) still work and are replaced by Argon2id the next time you sign in. Checks are constant-time. Passwords and session cookies are never written to a log. `ADBOARD_PASSWORD` sets the first password; `ADBOARD_RESET_PASSWORD=1` replaces a forgotten one.
 
-Because the file format changed, an install that has been upgraded cannot go back to a version older than this one without re-setting its password.
+`config/auth.json` is the account file of versions before users. It is read once, when `auth.users.json` does not exist yet, and never written again. An older version started on the same data therefore knows only the account and password from before the upgrade.
 
 ## Passkeys
 
@@ -47,6 +47,7 @@ ADBoard has several accounts. An account is either a **Global Admin** (the serve
 A group is also a tag: a phone can be in several, each with a name and a colour, and its badge shows wherever the phone is listed. Access can be given on a group (every phone in it) and on a single phone.
 
 - **Which level wins.** A level set on a phone for a person beats everything else, even when it is lower (an explicit No Access hides a phone that a group would show). Otherwise the **highest** level among the groups containing the phone applies, and with none, No Access. The Users page shows each phone's effective level and where it came from ("Set on this phone", "From group Lab").
+- **Virtual displays have their own access.** A [virtual display](virtual-display.md) is listed as one more phone and a person's level on it is set like a phone's; the level on its phone does not carry over, in either direction. Access to a display covers that screen: watching it, touching it, typing and opening apps on it. Whatever the phone itself has to do (power, settings, files, installs, stopping an app, any shell line, its log) needs the level on the phone. Closing a display and the list in Settings are Global Admin only.
 - **Who manages access.** Global Admins make, rename, colour and delete groups, create people and change anyone's access. A phone's Full Admin edits that phone's name, notes, groups and access list; a group's Full Admin edits that group's name, colour, phones and access list. Nobody can give more than they hold, and nobody but a Global Admin can change a Global Admin.
 - **Automation.** Standard Users run existing macros, and only on phones where they have Control. The macro library, shell scripts, schedules and queues (which run later with nobody present) are Global Admin only.
 - **Not shared with Standard Users.** The event history and notification settings, Hosts and wireless pairing, system storage and backup, the host Files folder, the sign-in log and the Settings pages. A Standard User can still fetch the screenshots and recordings of the phones they control.
@@ -63,7 +64,10 @@ A signed-in browser gets the `adboard_session` cookie: **HttpOnly**, **SameSite=
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `ADBOARD_SESSION_TTL_HOURS` | `720` (30 days) | How long a session lasts |
+| `ADBOARD_SESSION_TTL_HOURS` | `720` (30 days) | The longest a session lasts, however much it is used |
+| `ADBOARD_SESSION_IDLE_HOURS` | `168` (7 days) | A session nobody uses for this long ends |
+
+Both take whole hours from 1 to 8760 (a year); anything else is ignored and the default applies.
 
 Sign out ends that browser. **Settings → Security → Sign out other browsers** ends the rest, and so does changing the password. Changes to the account (password, passkeys) also need the page's per-session `x-adboard-csrf` header and a same-origin `Origin`, so another website cannot make them for you.
 

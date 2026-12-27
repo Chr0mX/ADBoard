@@ -1,6 +1,6 @@
 # iOS2: the native iPhone backend
 
-Branch `iOS2` (from `iOS` at `e606983`). **Nothing here has been run on a real iPhone.** Section "What is verified" says exactly what was and was not tested.
+Built on the branch `iOS2`, now part of `main`. **Nothing here has been run on a real iPhone.** Section "What is verified" says exactly what was and was not tested.
 
 ## Reference study: iPhone Link
 
@@ -25,7 +25,7 @@ ADBoard is MIT (`Cargo.toml`). iPhone Link is GPL-3.0, so **none of its code was
 |---|---|---|
 | USB discovery without Python | `ios/native/discover.rs` | usbmuxd device list; name, model and iOS version through lockdown (readable without pairing); `trusted` = a pair record exists in Apple's USB service |
 | Session: tunnel, screen stream, input | `ios/native/session.rs` | CoreDeviceProxy → software tunnel → RSD → DisplayService (audio stream, then video, same session id) → UDP RTP/HEVC → depacketiser; RTCP liveness every second; keyframe request (PLI+FIR); touch (single and multi-contact), keyboard, buttons. Runs on its own thread because `idevice`'s futures are not `Send` |
-| HEVC feed | `ios/native/feed.rs` | latest VPS/SPS/PPS + the pictures since the last keyframe, so a consumer can start at any time; counts size changes (rotation) |
+| HEVC feed | `ios/native/feed.rs` | latest VPS/SPS/PPS + the pictures since the last keyframe, so a consumer can start at any time; counts size changes (rotation); ends with the session, so the converter and a recording finish when the phone is unplugged |
 | HEVC → H.264 | `ios/native/transcode.rs` | ffmpeg (`libx264`, 1 thread, one slice per picture, a keyframe every second) → ADBoard's existing `start_annexb_reader_pump` → `VideoHub` → WebSocket. No parallel streaming system |
 | Input | `ios/native/input.rs`, `ios/native/keys.rs` | live touch that follows the pointer, up to five fingers for macros, Home / Power / volume buttons, Back (edge swipe), Recent (swipe up and hold), typing, Android keycodes → HID usages |
 | Per-phone state machine | `ios/native/runner.rs` | Trust → connect → wait for the first picture → Ready; reconnects with backoff; same `PhoneState` as the WebDriverAgent runner, so **Manage → iPhone** and the tile text work unchanged |
@@ -56,7 +56,7 @@ Integration points reused as they were: `SessionManager::start` / `ensure_stream
 | Lock | Consumer Control Power `0x0030`, held 500 ms; a second Lock while one is being sent is refused |
 | Wake | Consumer Control `0x0040`, 80 ms |
 
-Coordinates are the screen's 0..65535 space. They are written for the screen as the person sees it and turned into the phone's own space by the current orientation: portrait or landscape comes from the coded picture size (HEVC SPS), left or right and upside down from the last rotation the phone reported. The rotation formulas are unit-tested for consistency but **not verified on a phone**. Mute and Wake are new nav actions (`mute`, `wake`; Android maps them to `KEYCODE_VOLUME_MUTE` and `KEYCODE_WAKEUP`); the Control view shows Mute and Wake buttons for iPhones, and Power is labelled Lock.
+Coordinates are the screen's 0..65535 space. They are written for the screen as the person sees it and turned into the phone's own space by the current orientation: portrait or landscape comes from the coded picture size (HEVC SPS), left or right and upside down from the last rotation the phone reported. The rotation formulas are unit-tested for consistency but **not verified on a phone**. Mute and Wake are new nav actions (`mute`, `wake`; Android maps them to `KEYCODE_VOLUME_MUTE` and `KEYCODE_WAKEUP`); Control shows Mute and Wake for iPhones on this backend only, and Power is labelled Lock on every iPhone.
 
 ## Developer Disk Image
 
@@ -68,11 +68,12 @@ Coordinates are the screen's 0..65535 space. They are written for the screen as 
 |---|---|
 | Back, Home, Recent, Vol+, Vol−, Power | work (buttons; Back/Recent are edge swipes; Power locks) |
 | Typing, keyboard toggle, paste, macros, gestures | work |
-| **Screenshot** | a PNG made on the ADBoard computer from the stream, saved in the Files folder and downloaded |
-| **Screen record** | the stream is saved as an mp4 in `Files/Recordings/<serial>/` (HEVC as received, no re-encode); a rotation ends the file; native backend only |
-| **Rotate** | turns the phone a quarter turn through the CoreDevice orientation service; native backend only |
-| **Reconnect** | starts the stream again |
-| APK install, scrcpy options (quality, audio, screen off, screen size), Restart device, Add virtual display, Uninstall/Launch/Force-stop/Clear data, Shell, File manager | hidden or refused: they are Android features |
+| **Screenshot** (the `screenshot` operation of `POST /api/device/command`; Control has no button for it) | a PNG made on the ADBoard computer from the stream, saved in the Files folder |
+| **Screen record** (the `recordStart` and `recordStop` operations; Control has no button for it) | the stream is saved as an mp4 in `Files/Recordings/<serial>/` (HEVC as received, no re-encode); a rotation or unplugging the phone ends the file; native backend only |
+| **Rotate** | turns the phone a quarter turn through the CoreDevice orientation service; native backend only, and not shown for an older iPhone |
+| **Reconnect video** | starts the stream again |
+| APK install, scrcpy options (quality, audio, screen off, stay awake, screen size), Restart device, Restart ADB, Power off, Quiet Mode, virtual displays, Apps, Files, Shell Automation, ADB shell, Logcat | not offered for an iPhone, or iPhones are left out of the list and the page says so. The agent refuses them too. The rule is in one place: `src/lib/devices/phone-kind.ts` |
+| Text steps and flows in macros, the MCP tools `screenshot` and `read_screen` | refused with the reason: ADBoard reads the screen with adb |
 
 ## What is verified, and what is not
 

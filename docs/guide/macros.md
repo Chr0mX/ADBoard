@@ -132,7 +132,7 @@ The **Settings** card holds what applies to the whole macro.
 
 - **Width** and **Height** (100 to 8192 pixels).
 - **Preset or phone**: pick "Custom", a common size (for example 1080x2400) or one of the connected phones to copy its size.
-- **Made at density** (dpi, optional, 120 to 640): the screen density of the phone or emulator the macro was made on. Positions only scale with the resolution, but many games place their buttons by density. If a phone has the same resolution but a different density, your touches can land on the wrong button. When this number is set, **Match phones to WxH @ dpi** changes the screen size and density of the online phones ticked in Run to match, and reports the result under the button. This changes the phones' own display settings, so use it only on phones you are happy to change. Leave it at 0 if you do not need it.
+- **Made at density** (dpi, optional, 120 to 640): the screen density of the phone or emulator the macro was made on. Positions only scale with the resolution, but many games place their buttons by density. If a phone has the same resolution but a different density, your touches can land on the wrong button. When this number is set, **Set this macro's phones to** (with the size and density) changes the screen size and density of the online phones ticked in Run to match. It asks first and names them, and the result appears under the button. This changes the phones' own display settings, so use it only on phones you are happy to change. To undo it, choose **Each phone's own** under **Size on all phones** (Settings, Stream). Leave it at 0 if you do not need it.
 - **Move touches with the resolution** (a switch, on by default): when you change the reference size, ADBoard moves every touch so it stays on the same spot of the screen. Turn it off if you want the numbers to stay as they are and the touches to move instead. The switch is not saved; it is on each time you open the page.
 
 **Other screen shapes**: what happens on a phone whose shape differs from the reference screen.
@@ -157,7 +157,7 @@ If the macro came from an import, a small line at the bottom says "Imported from
 
 The **Run** card starts and stops the open macro.
 
-**Phones for this tab** lists every connected phone with a tick box, its screen size and its state. **All online** ticks every online phone. A phone's state reads "online" or "offline", or "other orientation" when it would be skipped, or "in "<macro>"" when another macro is already using it. The tick boxes are locked while the macro runs. If nothing is connected it says "No phones connected."
+**Phones for this tab** lists every connected phone with a tick box, its screen size and its state. **All online** ticks every online phone. When Control drives other phones than the ticked ones, a line says so, and **Use Control targets** ticks Control's. A phone's state reads "online" or "offline", or "other orientation" when it would be skipped, or "in "<macro>"" when another macro is already using it. The tick boxes are locked while the macro runs. If nothing is connected it says "No phones connected."
 
 **Repeat** decides how long the macro plays. Each time through all the enabled steps is one cycle.
 
@@ -290,7 +290,7 @@ Auto Clicker settings are carried over like this:
 - **Saved on ADBoard**: the last 20 saved states on ADBoard, newest first, each with its date and the number of macros in it.
 - **Kept in this browser**: backups this browser made for itself, for example just before a newer shared copy replaced its own.
 
-Click an entry to restore it. A message confirms what came back. A restore is itself a new version, so you can undo it by opening Versions again and choosing the state from just before. If a list is empty it says "No earlier versions yet." or "None.". If ADBoard cannot be reached, the menu says "ADBoard is not reachable".
+Click an entry to restore it. ADBoard asks first and says how many macros are replaced by how many. A message then confirms what came back. A restore is itself a new version, so you can undo it by opening Versions again and choosing the state from just before. If a list is empty it says "No earlier versions yet." or "None.". If ADBoard cannot be reached, the menu says "ADBoard is not reachable".
 
 ## The Macro panel in Control
 

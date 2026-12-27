@@ -22,6 +22,8 @@ ADBOARD_MCP_TOKEN=<a long random string>   # for example: openssl rand -hex 32
 ADBOARD_MCP_USER=<an ADBoard account>      # needed once ADBoard has accounts
 ```
 
+The two switches are `ADBOARD_MCP_CONTROL=1` and `ADBOARD_MCP_REMOTE=1`. Three limits exist only here: `ADBOARD_MCP_SNAPSHOT_MAX_PX` (longest side of a screenshot, 2048), `ADBOARD_MCP_SNAPSHOT_MAX_BYTES` (its size, 4 MB) and `ADBOARD_MCP_MAX_FILE_BYTES` (largest file for `push_file` and `pull_file`, 256 MB).
+
 ## Connect a client
 
 Claude Code:

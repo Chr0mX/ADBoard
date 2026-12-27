@@ -48,10 +48,6 @@ ADBoard remembers which sub-tab and which job you had open, so a reload brings y
 
 ## Library
 
-![The Library sub-tab with saved jobs and the list of actions](images/shell-library.jpg)
-
-*Library: saved jobs on top, the action catalogue below.*
-
 ### Saved jobs
 
 The top of the Library lists every saved job, grouped by **folder**. Only folders that contain jobs are shown. The heading shows how many jobs you have, for example "Saved jobs (3)". Each job shows its name, its number of steps and, if you set it, how many times it repeats (for example "x3").
@@ -81,7 +77,7 @@ If you have no jobs yet, the list says "No saved jobs yet. Add an action below, 
 **Import** works out what a file is from what is inside it, not from its name. It accepts:
 
 - A single job file (`<Name>.json`).
-- The whole-library file `adboard-library.json`. Only its jobs, apps, variables, groups, tags and profiles are added here. Touch macros in that file are not imported on this screen (use Settings, see [Data and storage](settings.md#data--storage)).
+- The whole-library file `adboard-library.json`. Only its jobs, apps, variables, groups, tags and profiles are added here. Touch macros in that file are not imported on this screen (use Settings, see [Data and storage](settings.md#storage)).
 - A desk export from an older version (it has jobs or apps in it), or a plain job file with a name and steps.
 
 Import only ever **adds**. It never replaces what you have.
@@ -231,7 +227,7 @@ The play button on a step runs just that step, once, on the phone shown in the p
 
 The **Run** card is where you start a job.
 
-1. Under **Target devices**, tick the phones. Each shows whether it is online or offline.
+1. Under **Target devices**, tick the phones. Each shows whether it is online or offline. If they are not the phones Control drives, a line says so and **Use Control targets** ticks those instead. iPhones are not listed: jobs run on Android phones only.
 2. If you have tagged phones in [Profiles](#profiles), an **Add by tag** row appears. Click a tag such as `#gaming` to tick every phone with that tag (it adds to what is already ticked).
 3. Under **Several phones**, choose how the phones are handled:
    - **At the same time**: all ticked phones run the job together.

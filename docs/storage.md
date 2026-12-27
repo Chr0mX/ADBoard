@@ -23,7 +23,7 @@ Restart ADBoard to use the new folder. Stop changing things while a move runs.
 
 ## Folders
 
-ADBoard creates every folder below when it starts, so they exist even when empty.
+ADBoard creates the folders below when it starts, so they exist even when empty. Only `cache` and `tools` wait until there is something to put in them, and so does each file.
 
 ```
 ADBoard\
@@ -38,9 +38,13 @@ ADBoard\
 │                    wireless_devices.json        saved Wi-Fi ADB phones
 │                    node.json                    Controller or Agent mode, and the agent's advertised address
 │                    controllers.json             saved controllers with their tokens (this computer only)
-│                    auth.json                    the single account of versions before users (left untouched after it was migrated)
+│                    virtual-display.json         virtual displays allowed per phone, once set in Settings
+│                    quiet-cycle.json             the Quiet Mode Loop: its times and the phase it is in
+│                    quiet-volumes.json           each phone's volume from before it was muted, to put it back
+│                    mcp.settings.json            the MCP server's switches, account and token hash
+│                    auth.json                    the single account of versions before users (read once, then left untouched)
 │                    auth.users.json              accounts: name, role, status, Argon2id hash, last sign-in
-│                    auth.access.json            groups, who has which level on which phone or group, phone names and notes
+│                    auth.access.json             groups, who has which level on which phone or group, phone names and notes
 │                    auth.passkeys.json           registered passkeys per account (public keys only)
 │                    auth.settings.json           proxy and skip-sign-in settings saved from the web page
 │                    monitoring.json              Discord webhook and notification rules, history limits (agent only, never sent to browsers)
@@ -48,6 +52,8 @@ ADBoard\
 │                    .revisions.json              internal (revision numbers)
 ├── logs\            adboard.log (rotated at 5 MB, 3 kept), shell_run_history.json
 │                    events.jsonl                 event history (Events tab), one event per line, bounded by its limits
+│                    auth.jsonl                   the sign-in log (Settings → Sign-in log), rotated at 5 MB
+│                    ios\                         what the iPhone tools printed, for iPhones on iOS 26 and older
 │                    .adboard-running             present while ADBoard runs; tells a crash from a clean stop
 │                    video-diagnostics-<time>-<trigger>.json   old video freeze snapshots; the page no longer saves new ones
 ├── backups\         history\     the last 20 saved versions of each store (Macros → Versions)
@@ -59,12 +65,12 @@ ADBoard\
 ├── device\          device-models.json            phone model names (Phone Models), downloaded at most once a day; safe to delete (it downloads again)
 │                    device-info.json             last information snapshot of each phone (addresses, Wi-Fi name)
 ├── files\           Files area: Screenshots, Recordings, APKs, Downloads
+├── tools\ios\       iPhone tools downloaded in Settings (unless a tools folder ships beside the app)
 └── temp\            staged uploads and installs (runtime only)
 ```
 
-**Logs in another folder.** When `ADBOARD_LOGS_DIR` is set, `adboard.log`, the event history, the running
-marker and the video snapshots go there instead of `logs\` in the data folder (`shell_run_history.json` stays
-with the data). The Windows scripts (`run.bat`, `Start-ADBoard.ps1`) set it to the `logs` folder in the
+**Logs in another folder.** When `ADBOARD_LOGS_DIR` is set, everything listed under `logs\` goes there instead
+of the data folder, except `shell_run_history.json`, which stays with the data. The Windows scripts (`run.bat`, `Start-ADBoard.ps1`) set it to the `logs` folder in the
 repository root, for example `D:\GitHub\Phone-farm\logs`, unless you set it yourself. Logs from before that
 stay where they were; nothing is copied.
 
@@ -81,15 +87,26 @@ stay where they were; nothing is copied.
 - **Renaming** writes the new file and moves the old one to `backups\deleted`.
   The queue, schedules, per-phone choices and profiles refer to items by id, not
   by name, so renaming breaks nothing.
-- **Preferences** (keyboard, stream quality, taskbar pins, grid…) are saved in
-  `config\user_config.json` and shared by every browser. **Layout** (section,
+- **Preferences** (keyboard, stream quality, taskbar pins, grid, what a new
+  virtual display starts as…) are saved in `config\user_config.json` and shared
+  by every browser. **Layout** (section,
   last phone, folded panels, grid view, Files paths, the phone Tools layout) and **editor state** (open
   script, preview phone, selected step) are saved per browser in
   `browser_state.json` / `builder_state.json`. A browser opened for the first
   time starts from the most recent layout. Browsers keep a working copy in
   their own storage, so ADBoard still works for a moment if the agent restarts.
+- **Kept in one browser only:** the control mode (Selected / Multi / All) and the
+  **Touch** switch. They decide where touches from this browser go, so nothing
+  done in another browser changes them, and they are in no file.
+- **Kept elsewhere:** Stay awake is a setting of the phone itself, and **Displays per
+  phone** belongs to the computer the phone is plugged into
+  (`config\virtual-display.json` there).
 - **Not saved:** passwords, session cookies and API tokens never go into these
-  files. The sign-in account is stored only as a salted hash in `config\auth.json`; passkeys and the saved proxy settings are next to it.
+  files. Accounts are in `config\auth.users.json`, each password only as a salted
+  Argon2id hash; access levels, passkeys and the saved proxy settings are in the
+  other `auth.*.json` files beside it. `config\auth.json` is only the account file
+  of versions before users: it is read once to create the first account and then
+  left as it is.
 - **Temporary:** `temp`, live runs, and whether the phone Tools are folded (per tab).
 
 Every write goes to a temporary file first and then replaces the old one, so a
@@ -117,7 +134,7 @@ ADBoard notices the change at the next start. A file it can't read is copied to
 loads, and nothing is deleted.
 
 Don't edit `.revisions.json`, `browser_state.json`, `builder_state.json`,
-`migration.json` or `auth.json`.
+`migration.json` or any `auth*.json`.
 
 ## Export and import
 
@@ -177,7 +194,7 @@ Browser storage from older versions (`phonecontrol-*` keys) moves to the new
 | `ADBOARD_APP_DATA_DIR` | The app folder: the default data location and the target of the Switch button. The Windows pack sets it to the `ADBoard` folder in the repository root. |
 | `ADBOARD_FILES` | Files area, if not `files` |
 | `ADBOARD_TEMP` | Temp folder, if not `temp` |
-| `ADBOARD_AUTH_FILE` | Sign-in account file, if not `config\auth.json` |
+| `ADBOARD_AUTH_FILE` | Path that decides where the sign-in files live, if not `config\auth.json`. The others (`auth.users.json`, `auth.access.json`, `auth.passkeys.json`, `auth.settings.json`) sit beside it and take its name |
 | `ADBOARD_WIRELESS` | Saved Wi-Fi phones file, if not `config\wireless_devices.json` |
 
 Older `PHONECONTROL_*` names are still read when the `ADBOARD_*` one is not set.

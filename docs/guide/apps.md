@@ -15,13 +15,9 @@ Two terms: an **APK** is an Android app file (its name ends in .apk). A **packag
 - [How to](#how-to)
 - [Good to know](#good-to-know)
 
-The page title is **Apps**, with four buttons: **Launcher**, **Install APK**, **Packages** and **Controls**. The phones you ticked on the Control tab are ticked here to begin with. Every sub-tab has a **Target devices** list with tick boxes, and a result list that shows one line per phone.
+The page title is **Apps**, with four buttons: **Launcher**, **Install APK**, **Packages** and **Controls**. Every sub-tab has a **Target devices** list with tick boxes, and a result list that shows one line per phone. The list starts with the phones Control drives. If you then tick others, a line says **Not the same phones as Control** and **Use Control targets** puts Control's back. iPhones are not listed: apps can only be managed on Android phones.
 
 ## Launcher
-
-![The Launcher on real phones: apps sorted into Games and Tools, each showing its own icon](images/apps-launcher.jpg)
-
-*Launcher: shortcuts sorted by category. Grand Summoners, Speedtest and Auto Clicker show their own icons, read from the phone. Each card has Launch, All, Edit and Delete.*
 
 Your shortcuts are shown by **category**: **Games**, **Media**, **Tools** and **Custom** are always there, followed by any category you make yourself. An app appears only under its own category. A shortcut card shows the app's icon, its name and its package id. Shortcuts are saved with your ADBoard library (see [where ADBoard keeps your data](../storage.md)).
 
@@ -30,7 +26,7 @@ Your shortcuts are shown by **category**: **Games**, **Media**, **Tools** and **
 | Launch | Starts the app on the phones ticked in Target devices. |
 | All | Starts the app on every phone that is online, ignoring the ticks. |
 | Edit | Opens the shortcut so you can change it. |
-| Delete | Removes the shortcut from your list straight away, without asking. It does not touch the app on any phone. |
+| Delete | Removes the shortcut from your list, after asking. It does not touch the app on any phone. |
 | Add app (top right of each category) | Opens the Add app dialog with that category already chosen. |
 | Add app (top right of the page) | Opens the Add app dialog; the category starts on Custom. |
 | Launch group (top right of each category, when it has shortcuts) | Starts every app in that group, one after another, on the ticked phones. Result lines are prefixed with the app's name. |
@@ -70,15 +66,15 @@ One dialog covers finding an app, naming it and filing it under a category. **Ed
 
 ## Install APK
 
-![The Install APK sub-tab with the drop box and INSTALL button](images/apps-install.jpg)
+![The Install APK sub-tab with the drop box and Install button](images/apps-install.jpg)
 
-*Install APK: choose a file, tick phones, press INSTALL.*
+*Install APK: choose a file, tick phones, press Install.*
 
 | Control | What it does |
 |---|---|
 | Drop box ("Drag an APK into the UI") | Drag an APK file onto it, or click it to choose a file. After you choose, it shows the file name. Only files ending in .apk are accepted. |
 | Target devices | Tick the phones to install on. |
-| INSTALL | Installs the APK on every ticked phone. It is greyed out until a file is chosen and at least one phone is ticked. |
+| Install | Installs the APK on every ticked phone. It is greyed out until a file is chosen and at least one phone is ticked. |
 
 The result list shows "Installed" with a tick for each success, or the reason for a failure. If the app is already on the phone it is updated in place and keeps its data. Phones you did not tick show "Skipped".
 
@@ -92,20 +88,20 @@ Big files: files over 64 MB are sent to ADBoard in 32 MB pieces automatically, s
 
 | Control | What it does |
 |---|---|
-| Package | The package id to act on. It starts as `com.example.app`, which is only a placeholder; replace it. |
+| Package | The package id to act on. The buttons stay off until it is filled in and a phone is ticked. |
 | Scan <phone name> | Lists the apps on the phone you are looking at and puts the first one in the Package box. It does not show the whole list. |
 | Launch | Starts the app on the ticked phones. |
-| Force Stop | Stops the app if it is running. |
-| Uninstall | Removes the app for the main user of each ticked phone. It does not ask first. |
-| Clear Data | Wipes the app's saved data (settings, logins, game progress). It asks first. |
+| Force Stop | Stops the app if it is running. Asks first. |
+| Uninstall | Removes the app for the main user of each ticked phone. Asks first. |
+| Clear Data | Wipes the app's saved data (settings, logins, game progress). Asks first. |
 
-Clear Data shows a box titled "Clear application data?" with the package id and the text "This will remove the application's local data." Press **Clear Data** to go ahead, or **Cancel** to back out. Uninstall has no such box, so check the package id before you press it.
+Each question names the package id, how many phones it is for and what is lost. Press the button in the box to go ahead, or **Cancel** to back out.
 
 The package id may only contain letters, numbers, dots and underscores, and must have at least one dot. Anything else is refused with "package name is not valid".
 
 ## Controls
 
-Everything about one app, on all the ticked phones at once. Type a package id (your saved apps are suggested) and press **Read app**. ADBoard reads the app from the first ticked phone that is online.
+Everything about one app, on all the ticked phones at once. It needs Full Admin of the phones, and it is on the desktop page only. Type a package id (your saved apps are suggested) and press **Read app**. ADBoard reads the app from the first ticked phone that is online.
 
 | Part | What you can do |
 |---|---|
@@ -150,7 +146,7 @@ Each change shows a result line per phone, then the app is read again. The comma
 
 1. Open **Install APK** and drop the file onto the box.
 2. Tick the phones.
-3. Press **INSTALL** and read the result list.
+3. Press **Install** and read the result list.
 
 ### Wipe an app's data
 
@@ -163,4 +159,4 @@ Each change shows a result line per phone, then the app is read again. The comma
 - Nothing happens on phones you have not ticked, except **All**, which uses every online phone.
 - Offline phones are never sent commands. A ticked offline phone shows "No result" in the result list; if every ticked phone is offline, an install reports "no online targets for install".
 - The activity and arguments are checked for safety. Characters such as ; | & $ quotes and backslashes are refused in arguments.
-- Delete on a shortcut and Uninstall in Packages act immediately. Clear Data is the only action here that asks first.
+- Launch and Install act at once. Delete, Force Stop, Uninstall, Clear Data, Suspend, Disable and Uninstall for user ask first.

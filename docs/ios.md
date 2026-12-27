@@ -2,13 +2,13 @@
 
 > iOS 27 and later use the native backend described in [ios2.md](./ios2.md). This page describes the pymobiledevice3 + WebDriverAgent backend that older iOS versions still use.
 
-What exists on this branch, and what does not yet. Nothing here has been run on a real iPhone.
+What exists, and what does not yet. **Nothing here has been run on a real iPhone.**
 
 ## Design
 
 - An iPhone is a `Device` with `platform: "ios"` (Android phones leave the field out, so older agents and pages keep working). `androidVersion` holds the iOS version.
 - Control goes through **WebDriverAgent (WDA)**, an app on the phone that takes W3C WebDriver HTTP calls on port 8100, reached over a USB forward. Starting it on the phone needs pymobiledevice3, a signed WDA app (free Apple ID: 7 days) and Developer Mode.
-- The picture comes from WDA's MJPEG stream (port 9100): about 10–30 fps JPEG, no audio. The plan is to turn it into H.264 with ffmpeg and feed the existing Annex-B video path.
+- The picture comes from WDA's MJPEG stream (port 9100): about 10–30 fps JPEG, no audio. ffmpeg turns it into H.264 for the video path the Android phones use.
 - Wireless AirPlay mirroring is not part of this: the reference project (`Chr0mX/iphone-mirror-windows`) is GPL-3.0 and ADBoard is MIT.
 
 ## Done
@@ -22,8 +22,12 @@ What exists on this branch, and what does not yet. Nothing here has been run on 
 | `GET /api/ios/tools`, `POST /api/ios/tools/{tool}/download` | `crates/adboard-agent/src/api/ios.rs` |
 | **Settings → iPhone tools** card with a Download button per tool | `src/components/adboard/desk/ios-tools-card.tsx` |
 | Android-only commands refuse an iPhone with a clear message | `crates/adboard-agent/src/device_manager/commands.rs` |
-| Finding iPhones on USB (every 3 s, only when Python, pymobiledevice3 and Apple's USB driver are present) | `ios/manager.rs`, `ios/pmd3.rs` |
-| Starting WebDriverAgent per phone and keeping it up (Developer Mode, Developer Disk Image, find the app, launch, USB forwards for 8100 and 9100, wait until it answers, check every 5 s, start again if it stops) | `ios/runner.rs` |
+| Finding iPhones on USB: Apple's USB service is asked directly every 3 s, so a phone shows up without Python; a missing tool is reported in the phone's own status | `ios/manager.rs`, `ios/native/discover.rs` |
+| Starting WebDriverAgent per phone and keeping it up (Developer Mode, Developer Disk Image, find the app, launch, USB forwards for 8100 and 9100, wait until it answers, check every 2 s, start again if it stops) | `ios/runner.rs` |
+| The picture: MJPEG to H.264, started when a page watches | `ios/video.rs` |
+| Taps, swipes, typing and buttons from the same routes as for Android phones | `ios/input.rs`, called by `session/mod.rs` |
+| Helpers end with the phone and with ADBoard, also when it is killed | `ios/runner.rs`, `ios/tie.rs` |
+| Android-only panels and controls are hidden or leave iPhones out, in both apps | `src/lib/devices/phone-kind.ts` (which phone can do what) |
 | `GET /api/ios/devices`, `POST /api/ios/devices/{id}/restart`, `POST /api/ios/devices/{id}/home` | `api/ios.rs` |
 | **Manage → iPhone** tab: a checklist per phone with the fix for the step that is stuck, **Test Home** and **Restart** | `src/components/adboard/desk/ios-phones-card.tsx` |
 
@@ -36,9 +40,18 @@ The doctor lists four prerequisites. The agent downloads what it can; the person
 | Apple USB driver (usbmuxd) | No | Install iTunes from apple.com (not the Store version) or the Apple Devices app |
 | ffmpeg | Windows only (BtbN build) | Install it with your package manager |
 | pymobiledevice3 | Yes: creates `tools/ios/venv` and `pip install`s into it when Python 3.11+ (with `venv`) is on PATH. The doctor checks that `import pymobiledevice3` works | Install Python from python.org first |
-| WebDriverAgent `.ipa` | Yes (Appium's release, repackaged with a `Payload/` folder) | none |
+| WebDriverAgent `.ipa` | Yes (Appium's release in the version recorded in `scripts/deps.versions`, repackaged with a `Payload/` folder) | none |
 
-Downloads go to `tools/ios` in the ADBoard data folder, or to an existing `tools/ios`, `dist/windows/vendor/ios` or `vendor/ios` (`ADBOARD_IOS_TOOLS` overrides). Only https is allowed, from fixed addresses, one download at a time. The downloads follow the *latest* release, so they are not pinned to a checksum.
+Downloads go to `tools/ios` in the ADBoard data folder, or to an existing `tools/ios`, `dist/windows/vendor/ios` or `vendor/ios` (`ADBOARD_IOS_TOOLS` overrides). One download runs at a time.
+
+**What a download is held to** (`ios/fetch.rs`): https only, and only from GitHub's own hosts (`github.com`, `release-assets.`, `objects.` and `raw.githubusercontent.com`), whatever a redirect says. The file is written as `<name>.part`, flushed to disk and renamed only when it is complete and right, so a broken download never has the final name.
+
+| Download | Checked against | Why |
+|---|---|---|
+| WebDriverAgent | version `WDA_PINNED` in `scripts/deps.versions` and its SHA-256 in `scripts/deps.sha256`, built into the agent | Appium's release files do not change. To move on: record the new version and sum, then build the agent again |
+| ffmpeg (Windows) | https and host only | BtbN replaces the file under the same address with every build, so a recorded sum would soon refuse every download |
+| pymobiledevice3 | pip's own check against the package index | A full list of hashes would differ per system and Python version |
+| Developer Disk Image (iOS 27+, [ios2.md](./ios2.md)) | https and host only | The files behind the address change with each Xcode release. The phone only takes them after Apple's signing server has signed them for it |
 
 ## How an iPhone comes up
 
@@ -46,7 +59,7 @@ Downloads go to `tools/ios` in the ADBoard data folder, or to an existing `tools
 
 | Step | Command | If it fails |
 |---|---|---|
-| Find phones | `usbmux list --usb` | Phone not trusted: listed as *Unauthorized* with "Tap Trust" |
+| Find phones | none: the agent asks Apple's USB service itself | Phone not trusted: listed as *Unauthorized* with "Tap Trust" |
 | Developer Mode (iOS 16+) | `amfi developer-mode-status` | "Turn on Developer Mode" |
 | Developer Disk Image | `mounter auto-mount` (needs internet the first time) | message with the cause |
 | Find WebDriverAgent | `apps list --type User` | "Download it in Settings > iPhone tools, install it with Sideloadly" |
@@ -54,11 +67,11 @@ Downloads go to `tools/ios` in the ADBoard data folder, or to an existing `tools
 | USB forwards | `usbmux forward <port> 8100` and `9100` | "reconnect the cable" |
 | Ready | WDA answers `/status` | after 90 s: the last log line |
 
-Things only the person can fix (Trust, Developer Mode, installing WebDriverAgent) are retried every 5 s, so the phone comes up by itself once fixed. Other failures retry with a growing delay. Unplugging the phone stops its children. iOS 17.0–17.3 needs an administrator tunnel and is refused with "update to 17.4 or later". Logs: `<logs>/ios/ios-<udid>-*.log`.
+Things only the person can fix (Trust, Developer Mode, installing WebDriverAgent) are retried every 5 s, so the phone comes up by itself once fixed. Other failures retry with a growing delay. Unplugging the phone stops its children (WebDriverAgent's launcher, both USB forwards and ffmpeg). iOS 17.0–17.3 needs an administrator tunnel and is refused with "update to 17.4 or later". Logs: `<logs>/ios/ios-<udid>-*.log`.
 
 The picture size of an iPhone starts as a placeholder (1170 × 2532) and becomes the WebDriverAgent screen size in points once known: only its shape matters until the video step.
 
-If the agent crashes (not a normal exit), the Python children can keep running until the phone is unplugged.
+**The children end with ADBoard.** On a normal stop the agent ends them itself. When it crashes or is killed it cannot, so on Linux and macOS each Python helper watches a pipe to the agent and ends when that closes, and ffmpeg ends when its input or output closes. On Windows the helpers are in a Job Object that Windows empties when the agent is gone. The Linux way was checked by killing the agent with stand-in phones; the Windows way is compiled but has not been run.
 
 ## The picture
 
@@ -87,9 +100,10 @@ Control sends input to an iPhone through WebDriverAgent (`ios/input.rs`); the sa
 | Macro / scroll gesture with one finger | that path, with its timing |
 | Typing, paste | typed into the focused field (a paste types the text; the clipboard itself is not shared) |
 | Enter, Backspace, Tab, Space | the same key; other special keys are ignored |
-| Home, volume up/down | the buttons; Power locks the phone |
+| Home, volume up/down | the buttons; Power is shown as **Lock** and locks the phone |
 | Back | an edge swipe from the left (iOS has no Back button) |
 | Recent | App Switcher: swipe up and hold, or a double Home press on phones with a Home button |
+| Rotate, Mute, Wake | not offered: they need iOS 27 ([ios2.md](./ios2.md)) |
 
 Limits: WebDriverAgent plays a gesture per request, so there is no live drag (an item does not follow the pointer) and each action takes roughly 100-200 ms. A click is sent when the button is released. Multi-finger gestures are refused with a message. Typing needs a focused text field.
 
@@ -99,13 +113,12 @@ WebDriverAgent's HTTP server keeps a connection open after it answers, and so do
 
 ## Not done yet
 
-- Checks on a real iPhone: the command output formats come from the reference project and `pymobiledevice3` 11.50+; the parsers are tested on sample text and the whole path on a fake `pymobiledevice3`, not on a phone.
-- Sending real pointer, key and text input to WDA (the client exists; the input handlers still go to scrcpy).
-- Hiding the Android-only panels (Apps, Files, Shell, Developer) for iPhones in the UI.
+- Checks on a real iPhone: the command output formats come from the reference project and `pymobiledevice3` 11.50+; the parsers are tested on sample text and the whole path (including input through `/api/input/*`) on a fake `pymobiledevice3` and a fake WebDriverAgent, not on a phone.
 - Real-device checks: fps, latency, several phones, a 7-day signature.
+- Apps, files, shell, logcat, screen size, stream options, virtual displays and reading the screen (text steps, flows, the MCP screenshot): they need adb or scrcpy, which an iPhone does not have. The page leaves iPhones out of the lists of the Android-only tabs and says so; the agent refuses them with the reason.
 
 ## Why a virtual environment
 
 pymobiledevice3 needs pywin32 on Windows, and pywin32 only becomes importable through a `.pth` file. Python ignores `.pth` files in a `pip install --target` folder, so the first version of "Download tools" produced `No module named 'win32security'`. It now installs into `<tools>/venv`, and the doctor runs `import pymobiledevice3` to be sure. To use a Python you set up yourself, set `ADBOARD_IOS_PYTHON` to its `python` (pymobiledevice3 must be installed in it).
 
-If the helper is broken, **Settings > iPhone tools** and **Manage > iPhone** say "Download it again" instead of showing a traceback, and the agent retries listing phones with a delay that grows from 3 s to 30 s instead of every 3 s.
+If the helper is broken, **Settings > iPhone tools** and **Manage > iPhone** say "Download it again" instead of showing a traceback. When Apple's USB service does not answer, the agent asks again with a delay that grows from 3 s to 30 s.

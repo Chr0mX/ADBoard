@@ -60,41 +60,177 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 | `ADBOARD_WIRELESS` | `config\wireless_devices.json` | File of saved wireless endpoints restored at start |
 | `ADBOARD_FILES` | `files` in the data folder | Folder for Downloads, APKs, Recordings and Screenshots |
 | `ADBOARD_TEMP` | `temp` in the data folder | Staged APKs, file transfers and upload chunks |
-
+| `ADBOARD_APP_DATA_DIR` | `adboard-data` beside the executable | The app folder: the default data location and the target of the Switch button ([storage.md](storage.md)) |
 | `ADBOARD_ADB_TRACK` | on | `0` / `off` turns off the `adb track-devices` stream (the poll then runs alone, every 2 s) |
 | `ADBOARD_ADB_TRACK_ADDR` | `127.0.0.1:5037` (or `ANDROID_ADB_SERVER_PORT`) | Where the adb server listens, for the `track-devices` stream |
+| `ADBOARD_IOS_BACKEND` | by iOS version | `native` or `legacy` forces how every iPhone is driven ([ios2.md](ios2.md)) |
+| `ADBOARD_IOS_FPS` / `_SCALE` / `_QUALITY` | `30` / `70` / `60` | The picture WebDriverAgent is asked for ([ios.md](ios.md#the-picture)) |
+| `ADBOARD_IOS_TOOLS` / `ADBOARD_IOS_PYTHON` | `tools/ios` in the data folder / its own environment | Folder of the iPhone tools; a Python of your own with pymobiledevice3 |
+| `ADBOARD_USBMUXD_ADDRESS` | `/var/run/usbmuxd`, on Windows `127.0.0.1:27015` | Where the **Settings → iPhone tools** check looks for Apple's USB service (`unix:/path` or `ip:port`). It changes that check only |
 
-Testing only: `ADBOARD_MOCK_COUNT` (number of mock phones), `ADBOARD_MOCK_VITALS=1` (change one mock phone's CPU every 2 s), `ADBOARD_TESTPATTERN_FPS` (test pattern frame rate), `ADBOARD_QUIET_MIN_SECS` and `ADBOARD_QUIET_TICK_MS` (shorten the Quiet Mode Loop's minimum quiet time and its check period).
+Testing only: `ADBOARD_MOCK_COUNT` (number of mock phones), `ADBOARD_MOCK_IOS=1` (add a mock iPhone), `ADBOARD_ICON_FIXTURE_APK` (read every app's icon and name from this APK), `ADBOARD_MOCK_VITALS=1` (change one mock phone's CPU every 2 s), `ADBOARD_TESTPATTERN_FPS` (test pattern frame rate), `ADBOARD_QUIET_MIN_SECS` and `ADBOARD_QUIET_TICK_MS` (shorten the Quiet Mode Loop's minimum quiet time and its check period).
 
 ## API surface
 
-| Method | Path | Notes |
-|---|---|---|
-| GET | `/health` | Role, host id, adb/scrcpy/inject, registered agent count, `instance` (new at every start), `uptimeSecs`, `ready` (the first look at the phones is done); on an agent also `controllerLink` (`state` connecting / connected / retrying, `failures`, `connections`, `lastError`, `lastConnectedMs`, `nextAttemptMs`) |
-| GET | `/api/devices` | Merged fleet (local + agents) |
-| GET | `/api/hosts` | Local + registered agents |
-| GET | `/api/sessions` | Local + remote session snapshot |
-| GET | `/api/sessions/{serial}` | One session (`id` or serial) |
-| POST | `/api/sessions/{serial}/start\|stop\|restart` | Proxied to owning agent when remote |
-| POST | `/api/input/tap` | Normalized 0–1 → pixels; local inject + remote proxy |
-| POST | `/api/input/nav` | `back`/`home`/`recent` → keyevent (proxied) |
-| POST | `/api/input/gesture` | Timed single/multi-touch strokes (finger slots 0–9), played on the agent; every finger released (proxied) |
-| GET | `/api/events` · `/api/events/summary` | Event history (filters, paging) and 24-hour counts; `POST /api/events/clear` deletes it |
-| GET / PUT | `/api/notifications` | Discord settings and delivery status (the webhook URL is never returned); `POST /api/notifications/test` sends a test |
-| GET | `/api/ocr/status` | Whether text steps can read screens here (models installed) |
-| POST | `/api/ocr/read` | Text on a phone's screen now: `{deviceId, area?, query?}` → lines with 0–1 boxes, and the query's matches (proxied) |
-| GET / PUT | `/api/store/{name}` | Shared macros, scripts, queue, schedules and settings (revisions; a stale save gets 409 with the current copy) |
-| GET / POST | `/api/store/{name}/history` · `/restore` | Earlier saved versions, and restoring one |
-| GET | `/api/system/storage` | Data folder paths, saved files, migration result |
-| POST | `/api/system/open-folder` · `/backup` | Open a data folder on the ADBoard PC; back up the data folder |
-| GET | `/api/apps/icon` · `/api/apps/meta` | An app's icon and name, read from the phone's APK and cached (`?serial=&package=`) |
-| WS | `/ws` | UI: `devices`, `hosts`, `session_updated`, tap/nav |
-| WS | `/ws/agent` | Agent registration / heartbeats / command proxy |
-| WS | `/ws/devices/{serial}/video` | Status JSON + Annex-B H264; remote proxied via agent `http_base` |
-| WS | `/ws/devices/{serial}/logcat` | Live logcat: first message `{package, level}`, then `{lines}` batches (proxied) |
-| POST | `/api/device/command` | Device ops on many phones, incl. `appDetail`, `appop`, `permission`, `standby`, `batteryExempt`, `netBlock`, `appState`, `activities`, `assistLaunch`, `intent`, `shizuku`, `tweak` ([phone-controls.md](phone-controls.md)) |
+Every route needs the token in `x-adboard-token` (a WebSocket sends it as the subprotocol `adboard-token.<hex>`, or `?token=`), except the ones marked *open* and the account routes at the end. **Who** is the least a person needs: *signed in* (the answer holds only phones they may see), *View*, *Control* or *Full Admin* on each phone named, or *Global Admin*. The shared `ADBOARD_TOKEN` counts as a Global Admin. The levels are explained in [Sign-in](auth.md#users-groups-and-access); the rules are one table in `crates/adboard-agent/src/api/guard.rs`, and a test fails for a route that is missing from it.
 
-This is the main part of the surface, not all of it. Also in the router: `/api/bootstrap`, `/api/session`, `/api/login`, `/api/input/pointer`, `/api/scrcpy/options`, `/api/devices/wireless`, `/api/macro/*`, `/api/quiet-cycle` (the Quiet Mode Loop: `GET`, `PUT {intervalSecs, peekSecs}` where `intervalSecs` is the quiet time and `peekSecs` the 1 to 5 second screen-on time, and `POST /stop`, which puts the phones back) and `/api/device/pull`.
+`{id}` is a phone's `id` or serial. A [virtual display](virtual-display.md) has its own, such as `R5CW90ABC1#vd1`; write the `#` as `%23`. What is asked of a phone on another computer is passed on to that computer's agent, except copying files (`/api/device/push`, `/api/device/pull`) and app icons and names (`/api/apps/…`): those work for phones on this computer only.
+
+### Phones and streams
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/health` · `/api/health` | *open* | Role, host id, adb/scrcpy/inject, registered agent count, `instance` (new at every start), `uptimeSecs`, `ready` (the first look at the phones is done); on an agent also `controllerLink` (`state` connecting / connected / retrying, `failures`, `connections`, `lastError`, `lastConnectedMs`, `nextAttemptMs`) |
+| GET | `/api/devices` | signed in | Merged fleet (local + agents) |
+| GET | `/api/devices/{id}/info` | signed in | Device management → Information for one phone; `?refresh=1` reads it again. Also answers for an unplugged phone, from its last snapshot |
+| GET | `/api/device-info` | signed in | The snapshots of phones that are not connected now |
+| GET | `/api/hosts` | signed in | Local + registered agents |
+| GET | `/api/sessions` · `/api/sessions/{id}` | signed in · View | State of the live streams, or of one |
+| POST | `/api/sessions/{id}/start` | View | Start the phone's stream. The page has no call for it: opening the video socket starts it |
+| POST | `/api/sessions/{id}/stop` · `/api/sessions/{id}/restart` | Control | Stop it, or start it again. The page has no call for these either: **Reconnect video** sends the `reconnect` operation |
+| GET / POST | `/api/scrcpy/options` | signed in / Full Admin | Quality, audio and screen-off: `{targetIds, quality, audio, screenOff, maxSize?, videoBitRate?, maxFps?}`. The agent keeps one set for all its phones; the ones named restart or change at once, the others follow at their next start |
+
+### Input
+
+All `POST`, with `{mode, targetIds, …}` (`mode` is `selected`, `multi` or `all` and only labels the request: `targetIds` decides who gets it). Positions are 0 to 1 across the screen.
+
+| Path | Who | Body |
+|---|---|---|
+| `/api/input/tap` | Control | `normalized: {x, y}` |
+| `/api/input/pointer` | Control | One finger or mouse event: `phase` (`down`, `move`, `up`, `cancel`, `hover`, `leave`), `normalized`, `frameWidth`, `frameHeight` (the decoded picture), `tool` (`finger` or `mouse`) |
+| `/api/input/gesture` | Control | `strokes`: timed single or multi-touch (`pointer` 0–9, `startMs`, `durationMs`, `points`), played on the agent; every finger is released |
+| `/api/input/nav` | Control | `action: {type}`: `back`, `home`, `recent`, `volume_up`, `volume_down`, `power`, `mute`, `wake` |
+| `/api/input/text` | Control | `text`, typed into the focused field |
+| `/api/input/key` | Control | `action` (`down` or `up`), `keycode` (Android), `repeat`, `metastate` |
+| `/api/input/clipboard` | Control | `text`, and `paste: true` to paste it as well |
+| `/api/input/clipboard/pull` | Control | Answers with each phone's clipboard |
+| `/api/input/refresh` | View | Asks for a new keyframe; optional `reason` for the log (see [Keyframe requests](#keyframe-requests-retries-and-the-storm-brake)) |
+| `/api/input/install` | Full Admin | The APK as the request body, or a staged upload (below). Headers: `x-adboard-filename`, `x-adboard-targets` (comma-separated ids), `x-adboard-mode` |
+
+### Device operations and files
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `/api/device/command` | by operation | `{targetIds, op, arg?, arg2?}`: one result per phone. The operations are below |
+| POST | `/api/device/push` | Full Admin | A file to phones: the body or a staged upload. Headers `x-adboard-filename`, `x-adboard-targets`, `x-adboard-dest` (folder, default `/sdcard/Download/`), `x-adboard-conflict` (`rename`, `overwrite` or `skip`) |
+| GET | `/api/device/pull` | Full Admin | `?deviceId=&path=`: a file from a phone |
+| PUT | `/api/uploads/{id}` | Full Admin of a phone | One chunk of a large upload (the page sends 32 MB, at most 64 MB) at `x-adboard-offset`. The real call follows with `x-adboard-upload: {id}` and an empty body. At most 256 MB a file; staged files are removed after an hour |
+| GET / POST / DELETE | `/api/host/files` | Global Admin | The Files folder on the ADBoard computer: list `?path=`, upload (`x-adboard-filename`, `x-adboard-dir`, `x-adboard-conflict`), delete `?path=` |
+| POST | `/api/host/files/op` | Global Admin | `{op, path, dest}`: `mkdir`, `rename`, `move` or `copy` |
+| GET | `/api/host/files/raw` | Global Admin | `?path=`: one file, with `Range`. A phone's own screenshots and recordings also for Control on that phone |
+| GET | `/api/apps/icon` · `/api/apps/meta` | View | An app's icon and name, read from the phone's APK and cached (`?serial=&package=`) |
+| POST | `/api/shizuku/release` | Full Admin of a phone | Fetch or confirm the Shizuku-Next APK before installing it |
+| GET / POST / DELETE | `/api/devices/wireless` | Global Admin | Saved Wi-Fi phones: list, connect `{address, port?, pairingPort?, pairingCode?}`, forget `{address}` |
+| POST | `/api/devices/wireless/qr` | Global Admin | Start pairing by QR code; answers `{id, payload, svg}` |
+| GET / DELETE | `/api/devices/wireless/qr/{id}` | Global Admin | How far that pairing is (`state`, `message`, `endpoint`), or cancel it |
+
+Operations of `/api/device/command`:
+
+| Who | Operations |
+|---|---|
+| View | `info`, `deviceInfo` (`full`), `packages` (`user`), `appDetail`, `activities` |
+| Control | `launch`, `assistLaunch`, `forceStop`, `text`, `mute` (`on`, `off`, `status`), `rotate`, `screenshot`, `recordStart`, `recordStop`, `tap`, `swipe`, `longPress` |
+| Full Admin | `reconnect`, `restartAdb`, `reboot`, `shutdown`, `stayAwake`, `displaySize`, `shell`, `intent`, `diag`, `files`, `filesDetail`, `mkdir`, `rename`, `copy`, `delete`, `uninstall`, `clearData`, `appState`, `appop`, `permission`, `standby`, `batteryExempt`, `netBlock`, `shizuku`, `tweak`, and anything unknown |
+
+- `appDetail` to `tweak` (**Apps → Controls**, **Manage → Tweaks**) are described in [phone-controls.md](phone-controls.md). The phone app `/m/` has no Controls tab, so there they are reachable only through this route.
+- `text`, `screenshot`, `recordStart` and `recordStop` have no button on Control; Shell Automation steps use them.
+- Nothing in ADBoard sends `copy`, `tap`, `swipe` or `longPress`. `copy` copies a file on the phone (`arg` to `arg2`); the other three take fractions of the screen (`"0.5,0.5"`, swipe `"0.5,0.8,0.5,0.2"`), and the page uses `/api/input/*` instead. They are kept for scripts.
+
+### Virtual displays
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET / POST | `/api/devices/{id}/virtual-display` | Full Admin | The phone's displays and limit; add one `{width?, height?, dpi?, startApp?, keepContent?}` |
+| GET / PUT | `/api/virtual-display` | Global Admin | Every display here and on the agents, each computer's limit in `hosts`; set this computer's limit `{maxPerPhone}` (`null` for the default) |
+| DELETE | `/api/virtual-display/{key}` | Global Admin | Close one |
+| POST | `/api/virtual-display/{key}/launch` | Global Admin | Start an app on it: `{component: "package/.Activity"}` |
+
+### Macros, screen text and shared data
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET / POST | `/api/macro/runs` | signed in / Control | Live runs and the queue; play a tab. Bodies and the other run routes are in [macros.md](macros.md#running) |
+| POST | `/api/macro/runs/{tabId}/{stop\|pause\|resume\|forget}` | Global Admin | Every phone running that tab |
+| POST | `/api/macro/devices/{id}/{start\|stop\|pause\|resume}` | Control | One phone |
+| POST | `/api/macro/queue/{run\|stop}` | Global Admin | Play the saved queue from the start (409 while it is running), or end it |
+| GET | `/api/macro/cron` | Global Admin | `?expr=&count=`: check a schedule and list its next runs |
+| POST | `/api/macro/validate` · `/api/macro/convert` · `/api/macro/snapshot` · `/api/macro/preview` | Global Admin | The flow studio |
+| GET | `/api/ocr/status` | signed in | Whether text steps can read screens here (models installed) |
+| POST | `/api/ocr/read` | View | The text on a phone's screen now: `{deviceId, area?, query?}` → lines with 0–1 boxes, and the query's matches |
+| GET / PUT | `/api/store/{name}` | Global Admin | Shared macros, scripts, queue, schedules and settings (revisions; a stale save gets 409 with the current copy). Anyone signed in may read `macros` |
+| GET | `/api/store/{name}/history` | Global Admin | Earlier saved versions |
+| POST | `/api/store/{name}/restore` | Global Admin | Restore one: `{rev}` |
+
+### This computer
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/api/system/storage` | Global Admin | Data folder paths, saved files, migration result |
+| POST | `/api/system/open-folder` | Global Admin | Open a data folder on the ADBoard PC: `{which}` |
+| POST | `/api/system/backup` | Global Admin | Copy the data folder to `backups` |
+| POST | `/api/system/location` | Global Admin | Another data folder from the next start: `{path, mode}` (`use`, `move` or `switch`) |
+| GET / PUT | `/api/node` | signed in / Global Admin | Controller or agent, and the address this agent gives its controller |
+| GET / POST | `/api/controllers` | Global Admin | Saved controllers; add one |
+| PATCH / DELETE | `/api/controllers/{id}` | Global Admin | Change or remove one |
+| POST | `/api/controllers/{id}/test` | Global Admin | Try to reach it |
+| GET | `/api/events` · `/api/events/summary` · `/api/events/macros` | Global Admin | Event history (filters, paging), 24-hour counts, results per macro ([monitoring.md](monitoring.md)) |
+| POST | `/api/events/clear` | Global Admin | Delete it, or what is older than `{before}` |
+| GET / PUT | `/api/notifications` | Global Admin | Discord settings and delivery status (the webhook URL is never returned) |
+| POST | `/api/notifications/test` | Global Admin | Send a test message |
+| GET / PUT | `/api/quiet-cycle` | Global Admin | The Quiet Mode Loop: `{intervalSecs, peekSecs}`, the quiet time and the 1 to 5 seconds the screen then comes on |
+| POST | `/api/quiet-cycle/stop` | Global Admin | End it and put the phones back |
+| GET | `/api/ios/devices` | signed in | iPhones and the step each one is at |
+| POST | `/api/ios/devices/{id}/restart` · `/api/ios/devices/{id}/home` | Control | Start the phone's helper again; press Home as a test |
+| GET | `/api/ios/tools` | Global Admin | What iPhones need on this computer |
+| POST | `/api/ios/tools/{tool}/download` | Global Admin | Fetch one of them |
+| POST | `/api/diagnostics/video` | signed in | A page's [report of a video problem](#control-socket-and-page-reports) |
+| POST | `/api/diagnostics/video-snapshot` | Global Admin | A longer one, saved to a file. Nothing in ADBoard sends it any more |
+
+### Sign-in and accounts
+
+Details are in [auth.md](auth.md).
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `/api/bootstrap` | *open* | The page's token: only for a signed-in browser or a direct visit from this computer |
+| GET | `/api/session` | *open* | Who is signed in, what they may open, the CSRF value |
+| POST | `/api/login` | *open* | `{username, password}` |
+| POST | `/api/login/passkey/options` · `/api/login/passkey/verify` | *open* | Sign in with a passkey: the challenge, then the answer |
+| POST | `/api/login/setup` | *open* | A new person's one-time link: `{token, password}` |
+| POST | `/api/logout` | *open* | Ends this browser's session |
+| POST | `/api/account/password` | own account | `{currentPassword, newPassword, username?}`. With no account yet: sets the first one, from the ADBoard computer |
+| POST | `/api/account/sessions/revoke-others` | own account | Sign out the person's other browsers |
+| GET / POST | `/api/account/passkeys` | own account | List; add one, after `POST /api/account/passkeys/options` |
+| PATCH / DELETE | `/api/account/passkeys/{id}` | own account | Rename or remove one |
+| GET | `/api/auth/log` | Global Admin | The sign-in log |
+| GET / PUT | `/api/auth/settings` · `/api/auth/mcp` | Global Admin | Access and proxy; the MCP server |
+| POST | `/api/auth/mcp/token` | Global Admin | A new MCP token, shown once |
+| GET / POST | `/api/users` | Global Admin | Accounts; add one |
+| PATCH / DELETE | `/api/users/{id}` | Global Admin | Change or delete one |
+| POST | `/api/users/{id}/password` · `/api/users/{id}/setup-link` | Global Admin | Set a password, or make a new one-time link |
+| GET | `/api/users/{id}/access` | Global Admin | The person's level on every phone, and where it comes from |
+| GET | `/api/users/{id}/passkeys` | Global Admin | Their passkeys; `DELETE /api/users/{id}/passkeys/{passkey}` revokes one |
+| GET | `/api/users/directory` | Full Admin of a phone or group | Names for building an access list. Nothing in ADBoard calls it |
+| GET / POST | `/api/groups` | signed in / Global Admin | The groups the person administers; add one |
+| PATCH / DELETE | `/api/groups/{id}` | Full Admin of the group / Global Admin | Name and colour; delete |
+| PUT | `/api/groups/{id}/members` | Full Admin of the group | `{add, remove}` |
+| GET / PUT | `/api/groups/{id}/access` | Full Admin of the group | Who has which level through it |
+| GET / PUT | `/api/phones/{id}/access` | Full Admin | Who has which level on the phone |
+| PUT | `/api/phones/{id}/meta` · `/api/phones/{id}/groups` | Full Admin | The phone's name, notes and tags; the groups it is in |
+
+`/api/account/*` and `/api/auth/*` do not use the token: they go by the session cookie or a direct visit from this computer, and a change there also needs the `x-adboard-csrf` value from `/api/session` and a request from the same origin. The shared token alone gets 401 on them.
+
+### WebSockets
+
+| Path | Who | Notes |
+|---|---|---|
+| `/ws` | signed in | The page's live feed, JSON with a `type`: `devices`, `device_updated`, `hosts`, `session_updated`, `clipboard`, `macro_flow`, and for admins `tap_result`, `nav_result`, `notice`. `/ws/events` is the same socket under an older name; nothing in ADBoard opens it |
+| `/ws/agent` | `ADBOARD_TOKEN` | Agent registration / heartbeats / command proxy |
+| `/ws/devices/{id}/video` | View | Status JSON + Annex-B H264; remote proxied via agent `http_base` ([below](#video-h264-over-websocket)) |
+| `/ws/devices/{id}/audio` | View | The phone's sound while **Audio** is on. Text: status JSON (`stream`, `note`, `codec`, `sampleRate`, `channels`, `framing`, `description` with the Opus header). Binary: 8 bytes big-endian time in µs, then one Opus packet |
+| `/ws/devices/{id}/logcat` | Full Admin | Live logcat: first message `{package, level}`, then `{lines}` batches (proxied) |
+
+`/mcp` (POST) is the [MCP server](mcp.md); it has its own bearer token.
 
 ## Video (H264 over WebSocket)
 
