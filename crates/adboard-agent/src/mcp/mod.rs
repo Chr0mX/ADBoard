@@ -27,6 +27,7 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 mod touch;
+mod wallpaper;
 
 pub use auth::{principal_for, Caller};
 pub use errors::{Code, ToolError};
@@ -338,7 +339,8 @@ impl Drop for InputGuard {
 /// Tools that send something to a phone, or change a file, a macro or a session. They need `ADBOARD_MCP_CONTROL=1`; so
 /// does a live `start_macro`, which checks for itself, and every `manage_macro_queue` action but `list`. `stop_run` does
 /// not: stopping is always allowed.
-const NEEDS_CONTROL: [&str; 29] = [
+const NEEDS_CONTROL: [&str; 30] = [
+    "set_wallpaper",
     "run_shell",
     "force_stop_app",
     "clear_app_data",
@@ -389,6 +391,8 @@ fn time_limit(tool: &str) -> Duration {
         "read_file" => 120,
         // Longer than the limit adb itself is given.
         "run_shell" => 130,
+        // Two files to the phone, then the helper.
+        "set_wallpaper" => 300,
         "start_recording" | "list_device_files" | "get_device_info" => 60,
         "screenshot" | "match_template" | "dump_ui_hierarchy" | "find_elements" | "tap_element" => 60,
         "get_app_controls" | "force_stop_app" | "clear_app_data" | "uninstall_apk" | "set_app_controls" => 60,
@@ -415,7 +419,8 @@ impl Server {
             + Self::library_tools()
             + Self::follow_tools()
             + Self::recording_tools()
-            + Self::fleet_tools();
+            + Self::fleet_tools()
+            + Self::wallpaper_tools();
         catalog::apply(&mut tools);
         Self {
             cx,
@@ -531,7 +536,7 @@ impl Server {
                 format!("{mode}: {outcome}")
             };
             let event = match tool {
-                "push_file" | "pull_file" | "install_apk" | "read_file" | "delete_file" | "rename_file" => auth_log::FILE_ACTION,
+                "push_file" | "pull_file" | "install_apk" | "read_file" | "delete_file" | "rename_file" | "set_wallpaper" => auth_log::FILE_ACTION,
                 "save_macro" | "delete_macro" | "rollback_macro" => auth_log::SETTINGS_CHANGED,
                 "manage_macro_queue" if !matches!(call.action.as_deref(), Some("start" | "stop")) => auth_log::SETTINGS_CHANGED,
                 _ => auth_log::DEVICE_ACTION,
@@ -597,6 +602,7 @@ impl ServerHandler for Server {
                  wait_until_gone or wait_for_element; tap_text and tap_element find and touch in one call. \
                  For apps use list_packages and get_app_controls; force_stop_app, clear_app_data, uninstall_apk and \
                  set_app_controls change them. run_shell runs one line in the phone's shell. \
+                 set_wallpaper sets an Android wallpaper from a picture in Files. \
                  start_macro is a dry run unless dryRun is false. stop_run stops at once. \
                  get_device_info, list_hosts and get_host_health describe phones and computers. \
                  When something went wrong, get_events, get_crashes and get_logcat say what; the prompts give ways \

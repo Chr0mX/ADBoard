@@ -297,7 +297,7 @@ async fn pull(cx: &Context, caller: &Caller, args: PullArgs) -> ToolResult {
 
 /// A plain file inside the Files folder. A link is refused even when it points inside: acting on it would act on
 /// something else than what was named.
-fn plain_file(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
+pub(super) fn plain_file(root: &Path, rel: &str) -> Result<PathBuf, ToolError> {
     let path = inside(root, rel)?;
     let named = root.join(rel.trim_start_matches(['/', '\\']));
     let meta = std::fs::symlink_metadata(&named).map_err(|_| ToolError::not_found("No such file in Files."))?;

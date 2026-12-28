@@ -10,7 +10,7 @@ In ADBoard: **Settings → MCP server** (a Global Admin, with a password set on 
 2. Type your password and **Save changes**. The token is shown **once**, with a ready command for Claude Code. Only its hash is kept; **Replace token** makes a new one and ends the old one.
 3. The card shows the address for clients.
 
-The same card has **Allow control** (shell commands, input, live macro runs, pausing them, following, recording, file transfers and file changes, installing, changing and removing apps, saving, deleting and restoring macros, the queue) and **Allow other computers**. Both start off. Changes apply at once, with no restart, and are written to the sign-in log. While the server is off, `/mcp` answers 404.
+The same card has **Allow control** (shell commands, wallpapers, input, live macro runs, pausing them, following, recording, file transfers and file changes, installing, changing and removing apps, saving, deleting and restoring macros, the queue) and **Allow other computers**. Both start off. Changes apply at once, with no restart, and are written to the sign-in log. While the server is off, `/mcp` answers 404.
 
 ### Or set it where the agent starts
 
@@ -62,7 +62,7 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 | Full Admin on the whole phone **and** Allow control | `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `run_shell` |
 | Any account, about its own follow session (a Global Admin: any) | `get_follow_sessions`; with Allow control, `stop_follow` and `resolve_follow_pause` |
 | Global Admin | `validate_flow`, `list_macro_revisions`, `list_files`, `read_file`, `list_schedules`, `manage_macro_queue` with `list`, `list_hosts`, `get_host_health`, `get_auto_rules`, `match_template` with `templatePath` |
-| Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro`, `delete_file`, `rename_file`, `delete_macro`, `rollback_macro`, `manage_macro_queue` (every other action), `pause_run` and `resume_run` with `tabId` |
+| Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro`, `delete_file`, `rename_file`, `set_wallpaper`, `delete_macro`, `rollback_macro`, `manage_macro_queue` (every other action), `pause_run` and `resume_run` with `tabId` |
 
 A phone the account may not see answers `notFound`, the same as a phone that is not there. Permissions are checked on the server for every call; what a tool says about itself (below) and what a client sends along decide nothing.
 
@@ -169,6 +169,18 @@ An agent running an older ADBoard reports no version or capabilities.
 
 It runs as `adb shell` does, so it can do anything Android's shell user can, including what the other tools are limited from doing. Give Full Admin on a phone only to an account you trust with that. A command that exits with an error answers `unavailable` with the output in `error.output`. ADBoard stops waiting after 2 minutes (10 seconds for `input`, `getprop` and `wm` lines). It is refused while a macro runs on the phone, and 20 times in 10 seconds per phone. The sign-in log records that `run_shell` was used on the phone; neither the command nor its output is written to a log or the event history. Android only.
 
+## Wallpaper
+
+| Tool | Arguments | Answers with |
+|---|---|---|
+| `set_wallpaper` | `deviceId`, `file` (a PNG, JPEG or WebP picture inside Files, at most 30 MB), `screen` (`home`, `lock` or `both`, the default) | `screen` and the new `wallpaperId` |
+
+No app is opened and nothing is tapped. ADBoard copies the picture and a helper to `/data/local/tmp`, runs the helper with `app_process` as the shell user (which holds `SET_WALLPAPER`), and removes both. The helper calls Android's `WallpaperManager`; its source is `crates/adboard-agent/assets/wallpaper/Wp.java`, built by `scripts/build-wallpaper-helper.sh`.
+
+- **A picture of another shape than the screen is cropped to its middle.** A landscape picture loses its sides on a phone held upright: give it the screen's shape first, for example by adding bars above and below.
+- The helper has run on Samsung phones with Android 15 and 16. It reaches into parts of Android that are not public, so another version or maker can break it; the answer then is `unavailable` with what the helper printed in `error.output`.
+- Android only, and only phones plugged into this computer.
+
 ## Finding out what happened
 
 These only look, and their answers are bounded. Times are milliseconds since 1970.
@@ -211,7 +223,7 @@ These only look, and their answers are bounded. Times are milliseconds since 197
 Every tool carries the four MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and an `outputSchema`. A successful answer is in `structuredContent` and, as the same JSON, in a text block. A failure has `isError` and `structuredContent.error` with a `code` and `message`. These are hints for the client, for example when to ask before a call. ADBoard checks permissions itself, whatever a client does with them.
 
 - **Only looks:** the `list_`, `get_`, `read_`, `find_`, `locate_`, `match_`, `dump_` and `wait_` tools, `screenshot` and `validate_flow`.
-- **Can destroy:** the input tools and `open_app` (a tap can confirm anything), `run_shell`, `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `install_apk`, `push_file`, `delete_file`, `rename_file`, `delete_macro`, `save_macro`, `rollback_macro`, `start_macro`, `manage_macro_queue`, `resolve_follow_pause`.
+- **Can destroy:** the input tools and `open_app` (a tap can confirm anything), `run_shell`, `set_wallpaper`, `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `install_apk`, `push_file`, `delete_file`, `rename_file`, `delete_macro`, `save_macro`, `rollback_macro`, `start_macro`, `manage_macro_queue`, `resolve_follow_pause`.
 - **Reaches outside ADBoard** (`openWorldHint`): input and `open_app`, since the app on the phone can do anything, and `start_macro`, the queue and following.
 
 ## Prompts

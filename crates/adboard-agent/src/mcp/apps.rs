@@ -186,7 +186,7 @@ pub(super) async fn command(cx: &Context, device: &Device, op: &str, arg: Option
 }
 
 /// Is a macro running on the phone, or on a display of it?
-async fn phone_busy(cx: &Context, device: &Device) -> bool {
+pub(super) async fn phone_busy(cx: &Context, device: &Device) -> bool {
     let phone = crate::virtual_display::phone_serial(&device.serial).to_string();
     let devices = cx.state.list_devices().await;
     devices.iter().filter(|d| crate::virtual_display::phone_serial(&d.serial) == phone).any(|d| cx.runs.device_busy(&d.id))

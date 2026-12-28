@@ -99,6 +99,7 @@ answer! {
     struct AppControls { device_id: String, package: String, uid: Option<u32>, version_name: Option<String>, version_code: Option<String>, target_sdk: Option<u32>, installed: bool, suspended: bool, disabled: bool, system: bool, permissions: Vec<Permission>, ops: std::collections::BTreeMap<String, String>, bucket: Option<String>, battery_exempt: Option<String>, network_allowed: Option<bool> }
     struct AppChanged { ok: bool, device_id: String, package_name: String, result: String, kept_data: Option<bool>, simulated: Option<bool> }
     struct ShellRan { ok: bool, device_id: String, output: String, truncated: bool }
+    struct WallpaperSet { ok: bool, device_id: String, screen: String, wallpaper_id: Option<u64>, simulated: bool }
     struct DeviceInformation { device_id: String, name: String, model: String, serial: String, host: String, online: bool, offline: bool, stale: bool, last_seen_ms: Option<u64>, info: Object, error: Option<String> }
     struct Paused { paused: bool, device_id: Option<String>, tab_id: Option<String> }
     struct Resumed { resumed: bool, device_id: Option<String>, tab_id: Option<String> }
@@ -220,6 +221,8 @@ pub fn entry(tool: &str) -> Option<Entry> {
 
         // Anything the shell can do.
         "run_shell" => of::<ShellRan>(INPUT),
+        // The old wallpaper is gone; setting the same one again changes nothing.
+        "set_wallpaper" => of::<WallpaperSet>(REMOVE),
         "list_packages" => of::<Packages>(LOOK),
         "get_app_controls" => of::<AppControls>(LOOK),
         "force_stop_app" | "clear_app_data" | "uninstall_apk" => of::<AppChanged>(REMOVE),

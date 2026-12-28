@@ -275,7 +275,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 62, "{listed}");
+    assert_eq!(tools.len(), 63, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -1195,6 +1195,7 @@ fn any_args(tool: &str) -> Value {
         "set_app_controls" => json!({ "deviceId": "s24", "packageName": "org.telegram.messenger", "batteryExempt": true }),
         "open_app" => json!({ "deviceId": "s24", "packageName": "com.app" }),
         "run_shell" => json!({ "deviceId": "s24", "command": "id" }),
+        "set_wallpaper" => json!({ "deviceId": "s24", "file": "a.png" }),
         "tap" | "long_press" => json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }),
         "swipe" => json!({ "deviceId": "s24", "fromX": 0.5, "fromY": 0.8, "toX": 0.5, "toY": 0.2 }),
         "type_text" => json!({ "deviceId": "s24", "text": "a" }),
@@ -1228,7 +1229,7 @@ async fn view_only_reaches_the_looking_tools_and_nothing_else() {
     world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
     let listed = world.rpc("tools/list", json!({})).await;
     let names: Vec<String> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-    assert_eq!(names.len(), 62, "every tool is listed and tried: {names:?}");
+    assert_eq!(names.len(), 63, "every tool is listed and tried: {names:?}");
     assert!(VIEW_ONLY_MAY.iter().all(|tool| names.iter().any(|n| n == tool)), "{names:?}");
     // A real picture from the screen, since a made-up one is refused as such.
     let shot = crate::flow::snapshots::take(&world.cx.state, "s24").await.unwrap();
@@ -1704,6 +1705,55 @@ async fn a_shell_line_reaches_the_phone_and_is_written_nowhere() {
     assert_eq!(user.error_of("run_shell", json!({ "deviceId": "s24", "command": "id" })).await, "notFound");
     let off = mock_world(UserRole::GlobalAdmin, |_| {});
     assert_eq!(off.error_of("run_shell", json!({ "deviceId": "s24", "command": "id" })).await, "forbidden");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_wallpaper_is_set_by_the_helper_and_nothing_is_left_on_the_phone() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    let adb = log.parent().unwrap().join("adb");
+    let fake = |helper: &str| format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *app_process*) {helper};; esac\nexit 0\n", log.display());
+    std::fs::write(&adb, fake("echo 'step: thread'; echo 'wallpaper id 9'")).unwrap();
+    let files = world.scratch.join("files");
+    std::fs::write(files.join("Downloads/wall.png"), b"\x89PNG\r\n\x1a\nrest").unwrap();
+    std::fs::write(files.join("Downloads/note.txt"), b"words").unwrap();
+    let set = |extra: Value| {
+        let mut args = json!({ "deviceId": "fake-0", "file": "Downloads/wall.png" });
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+
+    for (screen, which, said) in [(json!({}), 3, "both"), (json!({ "screen": "home" }), 1, "home"), (json!({ "screen": "lock" }), 2, "lock")] {
+        std::fs::write(&log, "").unwrap();
+        let done = world.ok("set_wallpaper", set(screen)).await;
+        assert_eq!((done["screen"].as_str(), done["wallpaperId"].as_u64(), done["simulated"].as_bool()), (Some(said), Some(9), Some(false)), "{done}");
+        let calls = std::fs::read_to_string(&log).unwrap();
+        let ran = calls.lines().find(|l| l.contains("app_process")).unwrap_or_else(|| panic!("{calls}"));
+        assert!(ran.contains("CLASSPATH=/data/local/tmp/adboard-wp-") && ran.contains(&format!("app_process /system/bin Wp {which} /data/local/tmp/")), "{ran}");
+        assert_eq!(calls.lines().filter(|l| l.contains(" push ")).count(), 2, "{calls}");
+        assert!(calls.lines().last().unwrap().contains("rm -f /data/local/tmp/adboard-wp-"), "{calls}");
+    }
+
+    for bad in [set(json!({ "screen": "all" })), set(json!({ "file": "Downloads/note.txt" })), set(json!({ "file": "../wall.png" }))] {
+        assert_eq!(world.error_of("set_wallpaper", bad.clone()).await, "invalidArgs", "{bad}");
+    }
+    assert_eq!(world.error_of("set_wallpaper", set(json!({ "file": "Downloads/none.png" }))).await, "notFound");
+
+    // A helper that fails says where, and its files are still removed.
+    std::fs::write(&adb, fake("echo 'failed: java.lang.SecurityException'; exit 1")).unwrap();
+    std::fs::write(&log, "").unwrap();
+    let (value, code) = world.tool("set_wallpaper", set(json!({}))).await;
+    assert_eq!(code.as_deref(), Some("unavailable"), "{value}");
+    assert!(value["error"]["output"].as_str().unwrap().contains("SecurityException"), "{value}");
+    assert!(std::fs::read_to_string(&log).unwrap().lines().last().unwrap().contains("rm -f /data/local/tmp/adboard-wp-"));
+
+    // It is a Global Admin's, as sending a file is, and needs control over MCP.
+    let user = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    user.grant("s24", Level::Admin);
+    let mock = json!({ "deviceId": "s24", "file": "a.png" });
+    assert_eq!(user.error_of("set_wallpaper", mock.clone()).await, "forbidden");
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    assert_eq!(off.error_of("set_wallpaper", mock).await, "forbidden");
 }
 
 /* ------------------------------ runs, queue, schedules ------------------------------ */
@@ -2232,7 +2282,7 @@ async fn every_tool_says_what_it_does_and_what_it_answers() {
     let world = mock_world(UserRole::GlobalAdmin, |_| {});
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 62);
+    assert_eq!(tools.len(), 63);
     let mut names = std::collections::HashSet::new();
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
