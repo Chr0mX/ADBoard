@@ -35,6 +35,11 @@ export const BROWSER_KEYS = [
   "adboard-devices-collapsed",
   // Phone Tools as a rail or a bottom panel: depends on this screen.
   "adboard-tools-layout",
+  "adboard-tools-place",
+  // How close together the page sits: depends on this screen too.
+  "adboard-density",
+  // What the phone list and the grid show, and in which order.
+  "adboard-phone-view",
   "adboard-grid-view",
   "adboard-macro-dock",
   "adboard-files-path",
@@ -45,6 +50,8 @@ export const BROWSER_KEYS = [
   "adboard-m-section",
   "adboard-m-macro-dock",
   "adboard-m-grid-view",
+  "adboard-m-tools-place",
+  "adboard-m-phone-view",
 ] as const;
 
 /** Editor state of one browser. */

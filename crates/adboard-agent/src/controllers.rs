@@ -11,6 +11,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const MAX_ENTRIES: usize = 32;
 const MAX_REPLY: u64 = 1024 * 1024;
 const DEFAULT_TIMEOUT: u64 = 8;
+/// A library can be some megabytes.
+const CALL_TIMEOUT: u64 = 30;
 
 fn yes() -> bool {
     true
@@ -263,8 +265,21 @@ pub fn tls(verify: bool) -> Arc<rustls::ClientConfig> {
     Arc::new(config)
 }
 
-/// One GET; redirects are not followed, so a token never travels anywhere but the saved address.
 async fn get(base: &str, path: &str, token: Option<&str>, verify: bool) -> Result<crate::notify::Reply, String> {
+    send(base, "GET", path, token, verify, None, MAX_REPLY).await
+}
+
+/// One request with the entry's own token, for the libraries of two controllers. Not sent when the token would cross
+/// the internet unencrypted.
+pub async fn call(entry: &Entry, method: &str, path: &str, body: Option<&str>, max_reply: u64) -> Result<crate::notify::Reply, String> {
+    crate::mesh::check_mesh_transport(&entry.url)?;
+    let limit = Duration::from_secs(entry.timeout_secs.max(CALL_TIMEOUT));
+    let request = send(&entry.url, method, path, Some(&entry.token), entry.tls_verify, body, max_reply);
+    tokio::time::timeout(limit, request).await.unwrap_or_else(|_| Err(format!("{} did not answer within {} s.", entry.name, limit.as_secs())))
+}
+
+/// Redirects are not followed, so a token never travels anywhere but the saved address.
+async fn send(base: &str, method: &str, path: &str, token: Option<&str>, verify: bool, body: Option<&str>, max_reply: u64) -> Result<crate::notify::Reply, String> {
     let url = url::Url::parse(&format!("{base}{path}")).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("the address has no host")?.to_string();
     let port = url.port_or_known_default().ok_or("the address has no port")?;
@@ -275,19 +290,23 @@ async fn get(base: &str, path: &str, token: Option<&str>, verify: bool) -> Resul
     let bare = host.trim_matches(|c| c == '[' || c == ']').to_string();
     let tcp = tokio::net::TcpStream::connect((bare.as_str(), port)).await.map_err(|e| format!("cannot reach {host}: {e}"))?;
     let mut request = format!(
-        "GET {} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: ADBoard/{}\r\nAccept: application/json\r\nConnection: close\r\n",
+        "{method} {} HTTP/1.1\r\nHost: {authority}\r\nUser-Agent: ADBoard/{}\r\nAccept: application/json\r\nConnection: close\r\n",
         url.path(),
         env!("CARGO_PKG_VERSION")
     );
     if let Some(token) = token {
         request.push_str(&format!("x-adboard-token: {token}\r\nAuthorization: Bearer {token}\r\n"));
     }
+    if let Some(body) = body {
+        request.push_str(&format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()));
+    }
     request.push_str("\r\n");
+    request.push_str(body.unwrap_or_default());
 
-    async fn exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S, request: &str) -> Result<Vec<u8>, String> {
+    async fn exchange<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S, request: &str, max_reply: u64) -> Result<Vec<u8>, String> {
         stream.write_all(request.as_bytes()).await.map_err(|e| e.to_string())?;
         let mut raw = Vec::new();
-        match (&mut stream).take(MAX_REPLY).read_to_end(&mut raw).await {
+        match (&mut stream).take(max_reply).read_to_end(&mut raw).await {
             // TLS servers often close without close_notify once the reply is complete.
             Err(e) if raw.is_empty() || e.kind() != std::io::ErrorKind::UnexpectedEof => Err(e.to_string()),
             _ => Ok(raw),
@@ -297,9 +316,9 @@ async fn get(base: &str, path: &str, token: Option<&str>, verify: bool) -> Resul
     let raw = if url.scheme() == "https" {
         let name = rustls::pki_types::ServerName::try_from(bare.clone()).map_err(|_| format!("bad host name {host}"))?;
         let stream = tokio_rustls::TlsConnector::from(tls(verify)).connect(name, tcp).await.map_err(|e| format!("TLS with {host} failed: {e}"))?;
-        exchange(stream, &request).await?
+        exchange(stream, &request, max_reply).await?
     } else {
-        exchange(tcp, &request).await?
+        exchange(tcp, &request, max_reply).await?
     };
     crate::notify::parse_reply(&raw).ok_or_else(|| format!("{host} sent an unreadable answer"))
 }

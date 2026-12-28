@@ -14,10 +14,12 @@ import {
   DM_Mono,
   Red_Hat_Mono,
 } from "next/font/google";
+import { DensitySync } from "@/components/adboard/density-sync";
 import { MonoFontSync } from "@/components/adboard/mono-font-sync";
 import { ThemeSync } from "@/components/adboard/theme-sync";
 import { themeBootScript } from "@/lib/ui/themes";
 import { themeCss } from "@/lib/ui/themes";
+import { densityBootScript } from "@/lib/ui/density";
 import { DEFAULT_MONO_FONT, MONO_FONT_KEY } from "@/lib/ui/mono-fonts";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -167,10 +169,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <style id="adboard-themes" dangerouslySetInnerHTML={{ __html: themeCss() }} />
         <script dangerouslySetInnerHTML={{ __html: themeBootScript() }} />
         <script dangerouslySetInnerHTML={{ __html: MONO_FONT_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: densityBootScript() }} />
       </head>
       <body className="flex min-h-dvh flex-col font-sans">
         <ThemeSync />
         <MonoFontSync />
+        <DensitySync />
         <TooltipProvider>
           {children}
           <Toaster

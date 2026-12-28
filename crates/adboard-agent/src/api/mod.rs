@@ -14,6 +14,7 @@ mod auth;
 mod guard;
 mod live;
 mod input;
+mod instance;
 mod monitoring;
 mod ws;
 mod ws_close;
@@ -28,6 +29,7 @@ pub(crate) use guard::{device_json, scrub_target_ids, stops_an_app, visible_devi
 pub(crate) use auth::{host_is_direct, host_name, percent_encode, tokens_match};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
+use instance::*;
 pub(crate) use input::validate_apk_upload;
 pub(crate) use ws::http_to_ws_device_url;
 use monitoring::*;
@@ -37,7 +39,7 @@ use macros::*;
 use flows::*;
 use ws_close::*;
 use virtual_display::{
-    close_virtual_display, create_virtual_display, launch_on_virtual_display, list_virtual_displays,
+    close_virtual_display, create_virtual_display, keep_virtual_display, launch_on_virtual_display, list_virtual_displays,
     set_virtual_display_limit, virtual_display_overview,
 };
 use crate::device_manager::AppState;
@@ -266,7 +268,7 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         )
         .route(
             "/api/virtual-display/{key}",
-            axum::routing::delete(close_virtual_display),
+            axum::routing::delete(close_virtual_display).patch(keep_virtual_display),
         )
         .route(
             "/api/virtual-display/{key}/launch",
@@ -302,6 +304,8 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/controllers", get(controllers_list).post(controller_add))
         .route("/api/controllers/{id}", axum::routing::patch(controller_update).delete(controller_remove))
         .route("/api/controllers/{id}/test", post(controller_test))
+        .route("/api/controllers/{id}/compare", post(controller_compare))
+        .route("/api/controllers/{id}/sync", post(controller_sync))
         .route(
             "/api/host/files",
             get(crate::host_files::list_files)
@@ -362,6 +366,9 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/system/storage", get(crate::system_api::storage))
         .route("/api/system/open-folder", post(crate::system_api::open_folder))
         .route("/api/system/backup", post(crate::system_api::backup))
+        .route("/api/system/instance", get(instance_settings))
+        .route("/api/system/instance/check", post(instance_check).layer(DefaultBodyLimit::max(4 * 1024 * 1024)))
+        .route("/api/system/instance/restore", post(instance_restore).layer(DefaultBodyLimit::max(4 * 1024 * 1024)))
         .route("/api/system/location", post(crate::system_api::set_location))
         .route("/api/apps/icon", get(crate::app_icon::app_icon))
         .route("/api/apps/meta", get(crate::app_icon::app_meta))

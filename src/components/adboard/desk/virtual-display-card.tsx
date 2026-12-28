@@ -6,6 +6,7 @@ import { NO_AGENT, hasAgent } from "@/lib/events/client";
 import { sizeText } from "@/lib/devices/display-size";
 import {
   DEFAULTS_KEY,
+  DEFAULT_SPEC,
   SIZE_PRESETS,
   parseDefaults,
   presetIdFor,
@@ -20,6 +21,8 @@ import {
   type VirtualDisplayOverview,
 } from "@/lib/devices/virtual-display-client";
 import { CloseDisplaysDialog } from "@/components/adboard/close-displays-dialog";
+import { SettingReset } from "@/components/ui/setting-reset";
+import { SwitchRow } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
 const FIELD =
@@ -173,6 +176,23 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
             onChange={(e) => change({ startApp: e.target.value })}
           />
         </label>
+        <SwitchRow
+          className="px-0!"
+          label="Keep its apps when it closes"
+          description="They move to the phone's own screen instead of closing."
+          checked={spec.keepContent === true}
+          onChange={(e) => change({ keepContent: e.target.checked })}
+          data-virtual-default-keep
+        />
+        <SettingReset
+          changed={serializeDefaults(spec) !== serializeDefaults(DEFAULT_SPEC)}
+          name="New displays"
+          to={`${sizeText(DEFAULT_SPEC.width, DEFAULT_SPEC.height, DEFAULT_SPEC.dpi)}, no app`}
+          onReset={() => {
+            setEdit(null);
+            setRawDefaults(null);
+          }}
+        />
         <p className={cn("text-meta", problem ? "text-[var(--pc-warn)]" : "text-[var(--pc-muted)]")}>
           {problem ?? "Only for displays you add; the phones' own screens keep their size. The same in every browser. The Add dialog also remembers what you used last."}
         </p>
@@ -204,6 +224,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
                 <span className="truncate text-meta text-[var(--pc-muted)]">
                   {sizeText(d.width, d.height, d.dpi)}{d.startApp ? `, ${d.startApp}` : ""}
                   {d.displayId !== null ? `, id ${d.displayId}` : ""}
+                  {d.recreate ? ", opens again after a reconnect" : ""}
                 </span>
               </span>
               <button
@@ -223,6 +244,7 @@ export function VirtualDisplayCard({ bare = false }: { bare?: boolean } = {}) {
       {closing && (
         <CloseDisplaysDialog
           names={closing.map(nameOf)}
+          kept={closing.filter((d) => d.keepContent).length}
           busy={busy}
           onCancel={() => setClosing(null)}
           onConfirm={() => void act(() => Promise.all(closing.map((d) => closeVirtualDisplay(d.key)))).then(() => setClosing(null))}

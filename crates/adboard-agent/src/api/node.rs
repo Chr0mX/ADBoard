@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::auth_log;
+use crate::controller_sync as sync;
 use crate::controllers::{Input, View};
 use serde_json::{json, Value};
 
@@ -118,6 +119,46 @@ pub(super) async fn controller_remove(State(state): State<AppState>, ctx: Ctx, P
 pub(super) async fn controller_test(State(state): State<AppState>, Path(id): Path<String>) -> Reply<Json<crate::controllers::Probe>> {
     let entry = state.node().controllers.get(&id).ok_or_else(missing)?;
     Ok(Json(crate::controllers::probe(&entry).await))
+}
+
+/// Both libraries, or why they cannot be compared.
+async fn both_sides(state: &AppState, id: &str) -> Reply<(crate::controllers::Entry, sync::Side, sync::Side)> {
+    let entry = state.node().controllers.get(id).ok_or_else(missing)?;
+    if state.role() == Role::Agent {
+        return Err(error(StatusCode::CONFLICT, "This ADBoard is in Agent mode and keeps no macros of its own."));
+    }
+    let there = sync::read_there(&entry).await.map_err(|e| error(StatusCode::BAD_GATEWAY, e))?;
+    let phones = state.list_devices().await.into_iter().map(|d| d.id).collect();
+    let here = sync::read_here(crate::shared_store::store(), phones);
+    Ok((entry, here, there))
+}
+
+/// POST /api/controllers/{id}/compare — the macros, scripts, apps and groups of both controllers. Nothing is changed.
+pub(super) async fn controller_compare(State(state): State<AppState>, Path(id): Path<String>) -> Reply<Json<Value>> {
+    let (_, here, there) = both_sides(&state, &id).await?;
+    Ok(Json(json!({ "items": sync::compare(&here, &there) })))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct SyncBody {
+    direction: sync::Direction,
+    items: Vec<sync::Wanted>,
+}
+
+/// POST /api/controllers/{id}/sync — move the chosen items one way, as the list from `compare` showed them.
+pub(super) async fn controller_sync(State(state): State<AppState>, ctx: Ctx, Path(id): Path<String>, Json(body): Json<SyncBody>) -> Reply<Json<Value>> {
+    if body.items.is_empty() || body.items.len() > 500 {
+        return Err(error(StatusCode::BAD_REQUEST, "Choose what to move."));
+    }
+    let (entry, here, there) = both_sides(&state, &id).await?;
+    let pull = body.direction == sync::Direction::Pull;
+    let (from, to) = if pull { (&there, &here) } else { (&here, &there) };
+    let (next, outcomes) = sync::transfer(from, to, body.direction, &body.items);
+    let written = if pull { sync::write_here(crate::shared_store::store(), to, &next) } else { sync::write_there(&entry, to, &next).await };
+    written.map_err(|why| error(StatusCode::CONFLICT, why))?;
+    let moved = outcomes.iter().filter(|o| o.why.is_none()).count();
+    ctx.audit(auth_log::SETTINGS_CHANGED, &entry.url, "controller sync", &format!("{moved} item(s) {} {}", if pull { "pulled from" } else { "pushed to" }, entry.name));
+    Ok(Json(json!({ "items": outcomes })))
 }
 
 /// In Agent mode the fleet-wide tools are off, whatever a page asks.

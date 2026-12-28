@@ -108,3 +108,64 @@ export function fitBand({ preferredTop, height, top, bottom, blocked = [], minHe
   // Nowhere to hide: use the whole height rather than show nothing.
   return { top, maxHeight: Math.max(0, Math.floor(bottom - top)) };
 }
+
+/* ------------------------------ where the person put them ------------------------------ */
+
+/** localStorage: where the rail and the side key were moved to, for each screen width. */
+export const TOOLS_PLACE_KEY = "adboard-tools-place";
+
+export type ToolsPart = "rail" | "key";
+/** For each part: a screen width, and how far down its room the part sits there (0 the top, 1 the bottom). */
+export type ToolsPlaces = Record<ToolsPart, Record<string, number>>;
+
+/** Widths kept per part, the newest ones. A phone has two; a window that is resized would collect them for ever. */
+const PLACES_KEPT = 8;
+
+/**
+ * The name of a viewport. Only its width: the height changes whenever the keyboard or the browser's own bars come and go,
+ * and turning the phone changes the width too.
+ */
+const placeName = (width: number) => `w${Math.round(width)}`;
+
+export function parsePlaces(raw: string | null | undefined): ToolsPlaces {
+  const places: ToolsPlaces = { rail: {}, key: {} };
+  try {
+    const saved = JSON.parse(raw ?? "") as Partial<Record<ToolsPart, Record<string, unknown>>> | null;
+    for (const part of ["rail", "key"] as const) {
+      for (const [name, share] of Object.entries(saved?.[part] ?? {}).slice(-PLACES_KEPT)) {
+        if (/^w\d{1,5}$/.test(name) && typeof share === "number" && Number.isFinite(share)) places[part][name] = Math.min(1, Math.max(0, share));
+      }
+    }
+  } catch {
+    // Damaged: as if nothing had been moved.
+  }
+  return places;
+}
+
+export function placeFor(places: ToolsPlaces, part: ToolsPart, width: number): number | null {
+  return places[part][placeName(width)] ?? null;
+}
+
+/** What to save after moving `part` on a screen this wide. */
+export function withPlace(places: ToolsPlaces, part: ToolsPart, width: number, share: number): string {
+  const name = placeName(width);
+  const others = Object.entries(places[part]).filter(([key]) => key !== name);
+  const kept = [...others.slice(-(PLACES_KEPT - 1)), [name, Math.round(Math.min(1, Math.max(0, share)) * 1000) / 1000] as const];
+  return JSON.stringify({ ...places, [part]: Object.fromEntries(kept) });
+}
+
+type Room = { top: number; bottom: number };
+
+/** A place inside the room for a box of this height, whatever was asked for. */
+export function clampTop(top: number, room: Room, height: number): number {
+  return Math.round(Math.max(room.top, Math.min(top, room.bottom - height)));
+}
+
+export function topFromShare(share: number, room: Room, height: number): number {
+  return clampTop(room.top + share * Math.max(0, room.bottom - room.top - height), room, height);
+}
+
+export function shareFromTop(top: number, room: Room, height: number): number {
+  const travel = room.bottom - room.top - height;
+  return travel <= 0 ? 0 : (clampTop(top, room, height) - room.top) / travel;
+}

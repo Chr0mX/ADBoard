@@ -10,12 +10,16 @@ import {
   THEME_MODE_KEY,
   type ThemeModeChoice,
 } from "@/lib/ui/themes";
-import { DARK_THEMES, LIGHT_THEMES, themeFor, type ThemeMeta, type ThemeMode } from "@/lib/ui/themes";
+import { DARK_THEMES, DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, LIGHT_THEMES, themeFor, type ThemeMeta, type ThemeMode } from "@/lib/ui/themes";
 import { DEFAULT_MONO_FONT, MONO_FONTS, MONO_FONT_KEY, MONO_FONT_SAMPLE, parseMonoFont } from "@/lib/ui/mono-fonts";
 import { formatGridLayout, parseGridLayout } from "@/lib/ui/grid-layout";
 import { parseMobileStatsMode } from "@/lib/ui/mobile-stats-mode";
 import { ChoiceGroup } from "@/components/ui/choice-group";
+import { SettingReset } from "@/components/ui/setting-reset";
 import { SwitchRow } from "@/components/ui/switch";
+import { appKey } from "@/lib/ui/app-key";
+import { DENSITY_KEY, parseDensity } from "@/lib/ui/density";
+import { TOOLS_LAYOUT_KEY, TOOLS_PLACE_KEY } from "@/lib/ui/tools-layout";
 import { TaskbarEditor, TaskbarReset } from "@/components/adboard/taskbar-editor";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { androidPhones, isIphone } from "@/lib/devices/phone-kind";
@@ -58,7 +62,7 @@ export function StreamBody() {
           : `Quality, audio and screen-off for ${targets.length > 1 ? `${targets.length} target phones` : (target?.name ?? "the selected phone")}.`}{" "}
         Size on all phones and Quiet Mode change every online Android phone.
       </p>
-      <ScrcpyOptions targetIds={targets.map((d) => d.id)} serial={target?.serial ?? null} disabled={!target} repeat />
+      <ScrcpyOptions targetIds={targets.map((d) => d.id)} serial={target?.serial ?? null} disabled={!target} settings />
     </>
   );
 }
@@ -66,67 +70,86 @@ export function StreamBody() {
 /** Keyboard, touch diagnostics, phone Tools layout, cursor mode, stats line. */
 export function ControlBody() {
   const [statsRaw, setStatsRaw] = useStoredString("adboard-mobile-stats-mode");
+  const statsShown = parseMobileStatsMode(statsRaw) === "show";
+  const statsDefault = parseMobileStatsMode(null) === "show";
   const [cursorMode, setCursorMode] = useStoredFlag("adboard-cursor-mode", false);
   const [keyboardOn, setKeyboardOn] = useStoredFlag("adboard-keyboard", true);
   const [touchOn, setTouchOn] = useStoredFlag(TOUCH_KEY, true);
   const [toolsLayout, setToolsLayout] = useToolsLayout();
   const [touchDiagnostics, setTouchDiagnostics] = useStoredFlag(TOUCH_DIAGNOSTICS_KEY, false);
+  const [, setLayoutRaw] = useStoredString(TOOLS_LAYOUT_KEY);
+  const [placeRaw, setPlaceRaw] = useStoredString(appKey(TOOLS_PLACE_KEY));
   return (
     <>
-      <SwitchRow
-        label="Keyboard injection"
-        description="Typing on this computer goes to the target phones"
-        checked={keyboardOn}
-        onChange={(event) => setKeyboardOn(event.target.checked)}
-        data-settings-keyboard
-      />
-      <SwitchRow
-        label="Touch"
-        description="Clicks and taps on the picture go to the target phones. Off, the picture is only for watching. For this browser"
-        checked={touchOn}
-        onChange={(event) => setTouchOn(event.target.checked)}
-        data-settings-touch
-      />
-      <SwitchRow
-        label="Touch diagnostics"
-        description="Marks each tap and shows which control received it (for checking taps on an iPhone)"
-        checked={touchDiagnostics}
-        onChange={(event) => setTouchDiagnostics(event.target.checked)}
-        data-settings-touch-diagnostics
-      />
-      <div className="flex flex-col gap-1.5 py-1" data-settings-tools-layout>
-        <div>
-          <p className="text-sm text-[var(--pc-ink)]">Tools on a phone screen</p>
-          <p className="text-xs text-[var(--pc-muted)]">A rail on the right edge, or a panel along the bottom</p>
+      <SettingReset inset changed={!keyboardOn} name="Keyboard injection" to="on" onReset={() => setKeyboardOn(true)}>
+        <SwitchRow
+          label="Keyboard injection"
+          description="Typing on this computer goes to the target phones"
+          checked={keyboardOn}
+          onChange={(event) => setKeyboardOn(event.target.checked)}
+          data-settings-keyboard
+        />
+      </SettingReset>
+      <SettingReset inset changed={!touchOn} name="Touch" to="on" onReset={() => setTouchOn(true)}>
+        <SwitchRow
+          label="Touch"
+          description="Clicks and taps on the picture go to the target phones. Off, the picture is only for watching. For this browser"
+          checked={touchOn}
+          onChange={(event) => setTouchOn(event.target.checked)}
+          data-settings-touch
+        />
+      </SettingReset>
+      <SettingReset inset changed={touchDiagnostics} name="Touch diagnostics" to="off" onReset={() => setTouchDiagnostics(false)}>
+        <SwitchRow
+          label="Touch diagnostics"
+          description="Marks each tap and shows which control received it (for checking taps on an iPhone)"
+          checked={touchDiagnostics}
+          onChange={(event) => setTouchDiagnostics(event.target.checked)}
+          data-settings-touch-diagnostics
+        />
+      </SettingReset>
+      <SettingReset changed={toolsLayout !== "console"} name="Tools layout" to="Bottom panel" onReset={() => setLayoutRaw(null)}>
+        <div className="flex flex-col gap-1.5 py-1" data-settings-tools-layout>
+          <div>
+            <p className="text-sm text-[var(--pc-ink)]">Tools on a phone screen</p>
+            <p className="text-xs text-[var(--pc-muted)]">
+              A rail on the right edge, or a panel along the bottom. Drag the rail&apos;s grip, or the folded Tools key, to move it up or down
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {(["rail", "console"] as const).map((layout) => (
+              <button
+                key={layout}
+                type="button"
+                className="pc-toggle pc-toggle-sm"
+                aria-pressed={toolsLayout === layout}
+                onClick={() => setToolsLayout(layout)}
+              >
+                {layout === "rail" ? "Side rail" : "Bottom panel"}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="flex gap-2">
-          {(["rail", "console"] as const).map((layout) => (
-            <button
-              key={layout}
-              type="button"
-              className="pc-toggle pc-toggle-sm"
-              aria-pressed={toolsLayout === layout}
-              onClick={() => setToolsLayout(layout)}
-            >
-              {layout === "rail" ? "Side rail" : "Bottom panel"}
-            </button>
-          ))}
-        </div>
-      </div>
-      <SwitchRow
-        label="Cursor mode"
-        description="Send clicks and taps as a mouse, so the phone shows a pointer"
-        checked={cursorMode}
-        onChange={(event) => setCursorMode(event.target.checked)}
-        data-settings-cursor
-      />
-      <SwitchRow
-        label="Stats on phones"
-        description="The stats line under the phone (size, battery, CPU, fps…) scrolls across on a phone screen"
-        checked={parseMobileStatsMode(statsRaw) === "show"}
-        onChange={(event) => setStatsRaw(event.target.checked ? "show" : "hide")}
-        data-settings-stats
-      />
+      </SettingReset>
+      <SettingReset changed={placeRaw !== null} name="Tools position" to="near the top for the rail, the middle for the folded key" onReset={() => setPlaceRaw(null)} />
+      <SettingReset inset changed={cursorMode} name="Cursor mode" to="off" onReset={() => setCursorMode(false)}>
+        <SwitchRow
+          label="Cursor mode"
+          description="Send clicks and taps as a mouse, so the phone shows a pointer"
+          checked={cursorMode}
+          onChange={(event) => setCursorMode(event.target.checked)}
+          data-settings-cursor
+        />
+      </SettingReset>
+      <SettingReset inset changed={statsShown !== statsDefault} name="Stats on phones" to={statsDefault ? "on" : "off"} onReset={() => setStatsRaw(null)}>
+        <SwitchRow
+          label="Stats on phones"
+          description="The stats line under the phone (size, battery, CPU, fps…) scrolls across on a phone screen"
+          checked={statsShown}
+          onChange={(event) => setStatsRaw(event.target.checked ? "show" : "hide")}
+          data-settings-stats
+        />
+      </SettingReset>
     </>
   );
 }
@@ -170,6 +193,7 @@ export function ThemeBody() {
   };
   const group = (list: ThemeMode, themes: ReadonlyArray<ThemeMeta>, saved: string | null, label: string) => {
     const current = themeFor(list, saved).id;
+    const first = list === "dark" ? DEFAULT_DARK_THEME : DEFAULT_LIGHT_THEME;
     return (
       <div className="flex flex-col gap-1.5" data-settings-theme-list={list}>
         <p className="text-sm text-[var(--pc-ink)]">{label}</p>
@@ -178,6 +202,12 @@ export function ThemeBody() {
             <ThemeSwatch key={theme.id} theme={theme} selected={theme.id === current} onSelect={() => pick(list, theme.id)} />
           ))}
         </ChoiceGroup>
+        <SettingReset
+          changed={current !== first}
+          name={label}
+          to={themes.find((theme) => theme.id === first)?.name ?? first}
+          onReset={() => (list === "dark" ? setDarkRaw(null) : setLightRaw(null))}
+        />
       </div>
     );
   };
@@ -203,6 +233,7 @@ export function ThemeBody() {
             </button>
           ))}
         </ChoiceGroup>
+        <SettingReset changed={mode !== "dark"} name="Theme" to="Dark" onReset={() => setModeRaw(null)} />
       </div>
       {group("dark", DARK_THEMES, darkRaw, "Dark theme")}
       {group("light", LIGHT_THEMES, lightRaw, "Light theme")}
@@ -210,7 +241,39 @@ export function ThemeBody() {
   );
 }
 
-/** The font for technical values (serials, addresses, logs, sizes, fps). */
+/** How close together the page at `/` sits. The phone app shows its text size instead. */
+function DensityBody() {
+  const [raw, setRaw] = useStoredString(DENSITY_KEY);
+  const density = parseDensity(raw);
+  return (
+    <div className="flex flex-col gap-1.5 py-1" data-settings-density>
+      <div>
+        <p className="text-sm text-[var(--pc-ink)]">Density</p>
+        <p className="text-xs text-[var(--pc-muted)]">
+          Compact fits more on the page with a mouse or trackpad. On a touch screen buttons keep their full size, and the phone app has its own text size. For this browser
+        </p>
+      </div>
+      <ChoiceGroup className="pc-segmented" label="Density">
+        {(["comfortable", "compact"] as const).map((choice) => (
+          <button
+            key={choice}
+            type="button"
+            role="radio"
+            aria-checked={density === choice}
+            className="pc-segment"
+            data-density-choice={choice}
+            onClick={() => setRaw(choice === "compact" ? choice : null)}
+          >
+            {choice === "compact" ? "Compact" : "Comfortable"}
+          </button>
+        ))}
+      </ChoiceGroup>
+      <SettingReset changed={density !== "comfortable"} name="Density" to="Comfortable" onReset={() => setRaw(null)} />
+    </div>
+  );
+}
+
+/** Theme, density, and the font for technical values (serials, addresses, logs, sizes, fps). */
 export function AppearanceBody() {
   const [raw, setRaw] = useStoredString(MONO_FONT_KEY);
   const id = parseMonoFont(raw);
@@ -218,6 +281,7 @@ export function AppearanceBody() {
   return (
     <>
       <ThemeBody />
+      <DensityBody />
       <div className="flex flex-col gap-1.5 py-1" data-settings-mono-font>
         <div>
           <p className="text-sm text-[var(--pc-ink)]">Font for technical values</p>
@@ -242,6 +306,12 @@ export function AppearanceBody() {
         <p className="t-tech truncate rounded-lg border border-[var(--pc-line)] bg-[var(--pc-paper)] px-3 py-2 text-[var(--pc-ink)]" data-settings-mono-font-sample>
           {MONO_FONT_SAMPLE}
         </p>
+        <SettingReset
+          changed={id !== DEFAULT_MONO_FONT}
+          name="Font for technical values"
+          to={MONO_FONTS.find((font) => font.id === DEFAULT_MONO_FONT)?.label ?? DEFAULT_MONO_FONT}
+          onReset={() => setRaw(null)}
+        />
         {current?.kind === "system" && (
           <p className="text-xs text-[var(--pc-muted)]">
             This font comes from the device. If it is not installed here, the device&apos;s own monospace font is used.
@@ -263,18 +333,16 @@ export function GridBody() {
         <span>
           Arrangement: <strong data-settings-arrangement>{layout.mode === "auto" ? "Fit all" : `${layout.cols} × ${layout.rows}`}</strong>
         </span>
-        {layout.mode === "fixed" && (
-          <button type="button" className="pc-toggle pc-toggle-sm" onClick={() => setLayoutRaw(formatGridLayout({ mode: "auto" }))}>
-            Use Fit all
-          </button>
-        )}
       </div>
-      <SwitchRow
-        label="Show the grid bar"
-        description="Modes, Arrangement and Macro above the tiles"
-        checked={barRaw !== "hidden"}
-        onChange={(event) => setBarRaw(event.target.checked ? "shown" : "hidden")}
-      />
+      <SettingReset changed={layout.mode === "fixed"} name="Arrangement" to="Fit all" onReset={() => setLayoutRaw(formatGridLayout({ mode: "auto" }))} />
+      <SettingReset inset changed={barRaw === "hidden"} name="Show the grid bar" to="on" onReset={() => setBarRaw(null)}>
+        <SwitchRow
+          label="Show the grid bar"
+          description="Modes, Arrangement and Macro above the tiles"
+          checked={barRaw !== "hidden"}
+          onChange={(event) => setBarRaw(event.target.checked ? "shown" : "hidden")}
+        />
+      </SettingReset>
     </>
   );
 }

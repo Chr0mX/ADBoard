@@ -144,9 +144,9 @@ Operations of `/api/device/command`:
 
 | Method | Path | Who | Notes |
 |---|---|---|---|
-| GET / POST | `/api/devices/{id}/virtual-display` | Full Admin | The phone's displays and limit; add one `{width?, height?, dpi?, startApp?, keepContent?}` |
+| GET / POST | `/api/devices/{id}/virtual-display` | Full Admin | The phone's displays and limit; add one `{width?, height?, dpi?, startApp?, keepContent?, recreate?}` |
 | GET / PUT | `/api/virtual-display` | Global Admin | Every display here and on the agents, each computer's limit in `hosts`; set this computer's limit `{maxPerPhone}` (`null` for the default) |
-| DELETE | `/api/virtual-display/{key}` | Global Admin | Close one |
+| PATCH / DELETE | `/api/virtual-display/{key}` | Global Admin | Open it again after a reconnect or not: `{recreate}`; close it |
 | POST | `/api/virtual-display/{key}/launch` | Global Admin | Start an app on it: `{component: "package/.Activity"}` |
 
 ### Macros, screen text and shared data
@@ -176,11 +176,16 @@ Operations of `/api/device/command`:
 | GET | `/api/system/storage` | Global Admin | Data folder paths, saved files, migration result |
 | POST | `/api/system/open-folder` | Global Admin | Open a data folder on the ADBoard PC: `{which}` |
 | POST | `/api/system/backup` | Global Admin | Copy the data folder to `backups` |
+| GET | `/api/system/instance` | Global Admin | The settings part of a [full backup](storage.md#full-backup), without secrets |
+| POST | `/api/system/instance/check` | Global Admin | What restoring `{settings, mode}` would change (`mode`: `merge` or `replace`); changes nothing |
+| POST | `/api/system/instance/restore` | Global Admin | Back up, then restore: the same body, with `confirm: "REPLACE"` for `replace` |
 | POST | `/api/system/location` | Global Admin | Another data folder from the next start: `{path, mode}` (`use`, `move` or `switch`) |
 | GET / PUT | `/api/node` | signed in / Global Admin | Controller or agent, and the address this agent gives its controller |
 | GET / POST | `/api/controllers` | Global Admin | Saved controllers; add one |
 | PATCH / DELETE | `/api/controllers/{id}` | Global Admin | Change or remove one |
 | POST | `/api/controllers/{id}/test` | Global Admin | Try to reach it |
+| POST | `/api/controllers/{id}/compare` | Global Admin | Its macros, scripts, apps and script groups beside the ones here ([storage.md](storage.md#moving-macros-between-controllers)) |
+| POST | `/api/controllers/{id}/sync` | Global Admin | Move some: `{direction: "pull" or "push", items}`, with each item as `compare` listed it |
 | GET | `/api/events` · `/api/events/summary` · `/api/events/macros` | Global Admin | Event history (filters, paging), 24-hour counts, results per macro ([monitoring.md](monitoring.md)) |
 | POST | `/api/events/clear` | Global Admin | Delete it, or what is older than `{before}` |
 | GET / PUT | `/api/notifications` | Global Admin | Channels, rules, quiet hours, health limits and delivery status (addresses and tokens are never returned) |

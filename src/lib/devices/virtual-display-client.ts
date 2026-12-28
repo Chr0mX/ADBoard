@@ -23,6 +23,10 @@ export interface VirtualDisplayInfo {
   dpi: number;
   startApp: string | null;
   displayId: number | null;
+  /** Its apps move to the phone's own screen when it closes. Absent from older agents. */
+  keepContent?: boolean;
+  /** It is opened again after a reconnect or a restart. Absent from older agents. */
+  recreate?: boolean;
 }
 
 /** The phone's virtual displays and how many it may have. */
@@ -33,7 +37,7 @@ export async function listVirtualDisplays(deviceId: string): Promise<{ limit: nu
 }
 
 /** Create a virtual display on `deviceId` and start streaming it. It then appears in the device list. */
-export async function createVirtualDisplay(deviceId: string, spec: VirtualDisplaySpec): Promise<Device> {
+export async function createVirtualDisplay(deviceId: string, spec: VirtualDisplaySpec, recreate = false): Promise<Device> {
   const res = await agentFetch(`${base()}/api/devices/${encodeURIComponent(deviceId)}/virtual-display`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -43,10 +47,21 @@ export async function createVirtualDisplay(deviceId: string, spec: VirtualDispla
       dpi: spec.dpi,
       startApp: spec.startApp?.trim() || undefined,
       keepContent: spec.keepContent ?? false,
+      recreate,
     }),
   });
   if (!res.ok) throw await failure(res);
   return ((await res.json()) as { device: Device }).device;
+}
+
+/** Open this display again after its phone reconnects or ADBoard restarts, or no longer. */
+export async function keepVirtualDisplay(key: string, recreate: boolean): Promise<void> {
+  const res = await agentFetch(`${base()}/api/virtual-display/${encodeURIComponent(key)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ recreate }),
+  });
+  if (!res.ok) throw await failure(res);
 }
 
 /** Stop a virtual display. The apps on it close with it. */

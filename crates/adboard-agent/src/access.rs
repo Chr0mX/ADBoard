@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex, RwLock};
 pub const MAX_GROUPS: usize = 200;
 const MAX_NAME_CHARS: usize = 48;
 const MAX_NOTES_CHARS: usize = 500;
+const MAX_TAG_CHARS: usize = 32;
+const MAX_TAGS: usize = 12;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -79,6 +81,53 @@ pub struct PhoneMeta {
     /// Free labels for finding phones. They give nobody any access.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
+}
+
+impl PhoneMeta {
+    /// As the edit functions would have saved it.
+    pub fn tidied(self) -> Self {
+        let mut tags: Vec<String> = Vec::new();
+        for tag in self.tags.iter().map(|t| tidy(t, MAX_TAG_CHARS)).filter(|t| !t.is_empty()) {
+            if !tags.contains(&tag) && tags.len() < MAX_TAGS {
+                tags.push(tag);
+            }
+        }
+        Self { name: tidy(&self.name, MAX_NAME_CHARS), notes: tidy(&self.notes, MAX_NOTES_CHARS), tags }
+    }
+
+    /// With what `other` has where nothing was entered here, and its further tags.
+    pub fn filled_from(&self, other: &PhoneMeta) -> Self {
+        let first = |mine: &str, theirs: &str| if mine.is_empty() { theirs.to_string() } else { mine.to_string() };
+        let tags = self.tags.iter().chain(&other.tags).cloned().collect();
+        Self { name: first(&self.name, &other.name), notes: first(&self.notes, &other.notes), tags }.tidied()
+    }
+}
+
+/// Groups from a file: names and colours as the edit functions allow them, no id or name twice.
+pub fn checked_groups(groups: Vec<Group>) -> Result<Vec<Group>, String> {
+    if groups.len() > MAX_GROUPS {
+        return Err(format!("At most {MAX_GROUPS} groups."));
+    }
+    let mut out: Vec<Group> = Vec::new();
+    for group in groups {
+        let name = tidy(&group.name, MAX_NAME_CHARS);
+        let good_id = !group.id.is_empty() && group.id.len() <= 64 && group.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+        if name.is_empty() || !good_id {
+            return Err("A group has no usable name or id.".into());
+        }
+        if out.iter().any(|g| g.id == group.id || g.name.to_lowercase() == name.to_lowercase()) {
+            return Err(format!("The group \"{name}\" is in the file twice."));
+        }
+        let color = valid_color(&group.color).unwrap_or_else(|| DEFAULT_COLORS[out.len() % DEFAULT_COLORS.len()].to_string());
+        let mut members: Vec<String> = Vec::new();
+        for phone in group.members {
+            if !phone.is_empty() && phone.len() <= 200 && !members.contains(&phone) {
+                members.push(phone);
+            }
+        }
+        out.push(Group { id: group.id, name, color, members });
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -328,6 +377,36 @@ impl AccessStore {
         groups
     }
 
+    /// What describes phones and lets nobody in: the groups, and each phone's name, notes and tags.
+    pub fn labels(&self) -> (Vec<Group>, std::collections::BTreeMap<String, PhoneMeta>) {
+        let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        (data.groups.clone(), data.phones.clone().into_iter().collect())
+    }
+
+    /// The groups that give somebody a level: who is in them decides who may do what.
+    pub fn shared_groups(&self) -> std::collections::HashSet<String> {
+        let data = self.data.lock().unwrap_or_else(|e| e.into_inner());
+        data.grants.iter().filter_map(|g| if let Target::Group(id) = &g.target { Some(id.clone()) } else { None }).collect()
+    }
+
+    /// Put other labels in their place (a restored backup). Grants stay; refused when it would change what one of them
+    /// covers.
+    pub fn set_labels(&self, groups: Vec<Group>, phones: std::collections::BTreeMap<String, PhoneMeta>) -> Result<(), String> {
+        let groups = checked_groups(groups)?;
+        self.change(|data| {
+            for grant in &data.grants {
+                let Target::Group(id) = &grant.target else { continue };
+                let members = |list: &[Group]| list.iter().find(|g| &g.id == id).map(|g| g.members.iter().cloned().collect::<std::collections::BTreeSet<_>>());
+                if members(&data.groups) != members(&groups) {
+                    return Err("a group that gives people access would change".into());
+                }
+            }
+            data.groups = groups;
+            data.phones = phones.into_iter().map(|(id, meta)| (id, meta.tidied())).filter(|(_, m)| *m != PhoneMeta::default()).collect();
+            Ok(())
+        })
+    }
+
     pub fn grants(&self) -> Vec<Grant> {
         self.data.lock().unwrap_or_else(|e| e.into_inner()).grants.clone()
     }
@@ -478,12 +557,7 @@ impl AccessStore {
 
     pub fn set_phone_tags(&self, phone: &str, tags: &[String]) -> Result<(PhoneMeta, Vec<String>), String> {
         self.change(|data| {
-            let mut clean: Vec<String> = Vec::new();
-            for tag in tags.iter().map(|t| tidy(t, 32)).filter(|t| !t.is_empty()) {
-                if !clean.contains(&tag) && clean.len() < 12 {
-                    clean.push(tag);
-                }
-            }
+            let clean = PhoneMeta { tags: tags.to_vec(), ..PhoneMeta::default() }.tidied().tags;
             let entry = data.phones.entry(phone.to_string()).or_default();
             let changes = if entry.tags == clean { Vec::new() } else { vec!["tags changed".to_string()] };
             entry.tags = clean;

@@ -39,7 +39,15 @@ The top of the window shows the section tabs (Control, Manage, Apps and so on) a
 
 ### The phone list
 
-The phones are grouped under the computer they are plugged into. Each row shows:
+**Search phones** finds a phone by its name, model, serial number, Wi-Fi address, computer, group, tag or note. The button beside it opens the rest:
+
+- **Status**, **Group**, **Tag**, **Computer**, **Android or iPhone** and **Kind** (phones or virtual displays) narrow the list. A question appears only when your phones give it more than one answer.
+- **Sort by**: as listed, name, status, model, or battery with the lowest first.
+- **Group by**: a heading for each computer, status or group, or for Android and iPhone. **Automatic** shows a heading for each computer when there is more than one. A phone in several groups is listed once, under the first by name.
+
+While something is hidden, a line says how many phones are shown, with **Show all** beside it. **Hiding a phone does not stop it being controlled**: it still follows **All**, and **Multi** if it is ticked. The grid shows the same phones in the same order. The filters are remembered for this browser, the search is not.
+
+Each row shows:
 
 - a tick box (see [Multi](#who-gets-your-input-selected-multi-and-all)),
 - the phone's name with a dot: green when it is online,
@@ -208,9 +216,14 @@ All three ask first and name the phones. They go to the current targets (see [Se
 
 A virtual display is a second, independent Android screen on a phone. Use it to run an app on its own screen while the phone's own screen stays free. It needs Android 13 or newer and scrcpy 3.0 or newer, and it has no audio yet.
 
-**Add one:** in the Devices list, open the three dots (⋯) on a phone and choose **Add virtual display**. Pick the **Size of the new display** (the phone's own screen keeps its size), check the density, optionally type an app to start (a package name such as `org.mozilla.firefox`), and press **Create display** or Enter. The box starts from what you chose in [Settings → Virtual displays](settings.md#virtual-displays) and remembers your last choice. The new screen appears as another phone named like "Pixel (virtual 1)", with its own live picture, in the Devices list and in Grid view. Touch, swipe and typing on it go to that display only, never to the phone's own screen.
+**Add one:** in the Devices list, open the three dots (⋯) on a phone and choose **Add virtual display**. Pick the **Size of the new display** (the phone's own screen keeps its size), check the density, optionally choose an app to start, and press **Create display** or Enter. For the app, type its package name (such as `org.mozilla.firefox`) or press **Choose…** to list the phone's apps with their icons and search them. The box starts from what you chose in [Settings → Virtual displays](settings.md#virtual-displays) and remembers your last choice. The new screen appears as another phone named like "Pixel (virtual 1)", with its own live picture, in the Devices list and in Grid view. Touch, swipe and typing on it go to that display only, never to the phone's own screen.
 
-**Use one:** open the three dots on the virtual display and choose **Virtual display**. **Start an app on this display** takes `package/.Activity`, for example `com.android.settings/.Settings`. **Close display** stops it, after asking: the apps on it close with it, and anything unsaved in them is lost.
+Two switches in that box:
+
+- **Keep its apps when it closes**: they move to the phone's own screen instead of closing.
+- **Open it again after a reconnect**: when the phone comes back, or ADBoard restarts, ADBoard adds the display again with the same size and app once the phone has been connected for 10 seconds. What else was open on it is gone. It is off unless you choose it for that display. If it fails three times, ADBoard stops trying until the next reconnect and writes an event.
+
+**Use one:** open the three dots on the virtual display and choose **Virtual display**. **Start an app on this display** takes a package, or `package/.Activity` for one screen of it, for example `com.android.settings/.Settings`; **Choose…** lists the phone's apps. The switch **Open it again after a reconnect** can be changed here too. **Close display** stops the display, after asking: the apps on it close with it, and anything unsaved in them is lost, unless it was added to keep them.
 
 Things to know:
 
@@ -220,7 +233,7 @@ Things to know:
 - Screenshots, screen recordings and macro steps that read text are not possible on a virtual display, because ADB only sees the phone's own screen. Choose the phone itself for those.
 - A phone plugged into another computer that this ADBoard controls can have virtual displays too. Its limit is set in ADBoard on that computer.
 - Some apps refuse to run on a second screen, or show black. Some phone makers limit second screens.
-- A virtual display closes when its phone is unplugged. See [Troubleshooting](troubleshooting.md#a-virtual-display-wont-start).
+- A virtual display closes when its phone is unplugged, and opens again only if you chose that. See [Troubleshooting](troubleshooting.md#a-virtual-display-wont-start).
 
 ## App shortcut buttons
 
@@ -251,6 +264,7 @@ Grid view shows every phone as a live tile, so you can watch and drive many phon
 | **Back**, **Home**, **Recent** | Send that button to the target phones. Desktop windows only. |
 | **<** and **>** with a page number | Move between pages when you have more phones than cells (only when a fixed arrangement is set). |
 | **Arrangement** | Opens the Arrangement strip. When a fixed layout is set it shows the size, for example "2×3". |
+| **Filter and sort** (funnel lines) | Search, filters and order, the same as in [the phone list](#the-phone-list). The number says how many filters are on. **Group by** keeps the tiles of one group together. |
 | **Macro** | Opens or closes the [Macro panel](#macro-panel). |
 | **Double chevron up** (Hide grid controls) | Hides the bar so the tiles get the full height. A round button with a slider icon appears in the top right corner; hover it to see **Controls** and click it to bring the bar back. |
 | **Exit** | Leaves Grid view. |
@@ -271,7 +285,7 @@ Your arrangement and whether the bar is hidden are remembered in this browser.
 
 ### Tiles and who gets touches
 
-Every phone is shown, including offline ones, which say "ADB offline". Under each picture is a strip with an **Include** tick box, the phone's name and a short stats line, and a **Focus** button (the expand arrows) that closes the grid and shows that phone in the normal view. Nothing covers the picture.
+Every phone is shown, including offline ones, which say "ADB offline", unless a filter hides some: then a line over the tiles says how many are shown. Under each picture is a strip with an **Include** tick box, the phone's name and a short stats line, and a **Focus** button (the expand arrows) that closes the grid and shows that phone in the normal view. Nothing covers the picture.
 
 What your touches do depends on the mode:
 
@@ -355,6 +369,8 @@ Folded, Tools is a small key marked **Tools** on the right edge of the screen. T
 ![Tools as a side rail on the right edge, with the View list open beside it.](images/control-phone-tools.jpg)
 
 *Tools as a side rail, with the View list open.*
+
+**Moving them.** Drag the folded **Tools** key, or the grip at the top of the rail, up or down the edge. With a keyboard, the arrow keys move them while they have the focus. The place is remembered for each screen width, so an upright and a turned phone each keep their own, and Tools never leaves the screen or covers the taskbar. **Settings → Control** has the way back.
 
 To switch, press **Side rail** at the top right of the bottom panel or **Bottom** on the rail, or choose under **Settings → Control**. The choice is remembered for this browser.
 

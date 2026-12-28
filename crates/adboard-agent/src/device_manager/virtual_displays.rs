@@ -118,11 +118,13 @@ impl AppState {
             .ok_or_else(|| format!("{id_or_key} is not a virtual display on this computer"))
     }
 
-    /// Create a virtual display on a phone and start streaming it. The phone's own computer does it.
+    /// Create a virtual display on a phone and start streaming it. The phone's own computer does it, and with
+    /// `recreate` opens it again after a reconnect or a restart.
     pub async fn create_virtual_display(
         &self,
         id_or_serial: &str,
         spec: VirtualDisplaySpec,
+        recreate: bool,
     ) -> Result<(Device, SessionStatus), String> {
         if let Some((host_id, serial)) = self.owner_of(id_or_serial).await {
             // What is certain to be refused does not leave this computer.
@@ -136,6 +138,7 @@ impl AppState {
                 "dpi": spec.dpi,
                 "startApp": spec.start_app,
                 "keepContent": spec.keep_content,
+                "recreate": recreate,
             });
             let path = format!("/api/devices/{}/virtual-display", percent_encode(&serial));
             let text = self.ask_owner(&host_id, "POST", &path, Some(body), Duration::from_secs(60)).await?;
@@ -155,8 +158,14 @@ impl AppState {
         let (key, session) = self
             .inner
             .sessions
-            .create_virtual_display(&phone.serial, spec)
+            .create_virtual_display(&phone.serial, spec.clone())
             .await?;
+        if let Some((serial, index)) = virtual_display::parse_display_key(&key) {
+            // Without `recreate` too: an older entry for this number is not about this display.
+            if let Err(error) = crate::virtual_display_store::keep(serial, index, recreate.then_some(&spec)) {
+                tracing::warn!(%key, %error, "cannot note that a virtual display should come back");
+            }
+        }
         self.publish(ServerEvent::SessionUpdated {
             session: session.clone(),
         });
@@ -183,9 +192,29 @@ impl AppState {
             return Ok(());
         }
         let key = self.virtual_key(id_or_key).await?;
+        // First, or it would come back.
+        if let Some((serial, index)) = virtual_display::parse_display_key(&key) {
+            crate::virtual_display_store::keep(serial, index, None)?;
+        }
         self.inner.sessions.close_virtual_display(&key).await;
         self.publish_fleet().await;
         Ok(())
+    }
+
+    /// Open this display again after a reconnect, or no longer.
+    pub async fn keep_virtual_display(&self, id_or_key: &str, recreate: bool) -> Result<(), String> {
+        if let Some((host_id, key)) = self.owner_of(id_or_key).await {
+            if virtual_display::parse_display_key(&key).is_none() {
+                return Err(format!("{id_or_key} is not a virtual display"));
+            }
+            let path = format!("/api/virtual-display/{}", percent_encode(&key));
+            let body = serde_json::json!({ "recreate": recreate });
+            return self.ask_owner(&host_id, "PATCH", &path, Some(body), Duration::from_secs(10)).await.map(drop);
+        }
+        let key = self.virtual_key(id_or_key).await?;
+        let (serial, index) = virtual_display::parse_display_key(&key).ok_or("not a virtual display")?;
+        let spec = self.inner.sessions.virtual_displays_of(serial).await.into_iter().find(|(i, _, _)| *i == index).map(|(_, spec, _)| spec);
+        crate::virtual_display_store::keep(serial, index, spec.as_ref().filter(|_| recreate))
     }
 
     pub async fn launch_on_virtual_display(

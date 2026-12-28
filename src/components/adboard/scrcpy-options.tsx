@@ -27,6 +27,7 @@ import { QuietRepeat } from "@/components/adboard/quiet-repeat";
 import { Moon } from "lucide-react";
 import { useStoredFlag } from "@/hooks/use-stored-flag";
 import { CLIPBOARD_SYNC_KEY, useClipboardSyncStatus } from "@/hooks/use-clipboard-sync";
+import { SettingReset } from "@/components/ui/setting-reset";
 import { SwitchRow } from "@/components/ui/switch";
 import { TouchHint } from "@/components/ui/touch-hint";
 
@@ -37,18 +38,18 @@ export function ScrcpyOptions({
   serial,
   disabled,
   align = "center",
-  repeat = false,
+  settings = false,
 }: {
   targetIds: string[];
   serial: string | null;
   disabled?: boolean;
   /** `start`: rows fill the column edge to edge (side control dock). */
   align?: "center" | "start";
-  /** The Repeat toggle under Quiet mode: Settings → Stream only. */
-  repeat?: boolean;
+  /** Settings → Stream: with the Repeat toggle under Quiet mode, and the way back to each default. */
+  settings?: boolean;
 }) {
   const start = align === "start";
-  const { options, apply, note, setNote, audioNote, audioError } = useScrcpyOptions({
+  const { options, apply, note, setNote, audioNote, audioError, defaults } = useScrcpyOptions({
     targetIds,
     serial,
     disabled,
@@ -305,7 +306,7 @@ export function ScrcpyOptions({
           Stay awake keeps the phone awake while it is connected and does not turn its screen off. Quiet Mode turns the screen off and mutes every
           online phone, not only the targets.
         </TouchHint>
-        {repeat && <QuietRepeat />}
+        {settings && <QuietRepeat />}
         <div className={start ? "grid w-full grid-cols-2 gap-1.5 [&>input]:col-span-2 [&>input]:min-w-0" : "max-lg:hidden lg:flex lg:w-full lg:items-center lg:gap-1.5"}>
           <input
             aria-label="Clipboard"
@@ -350,6 +351,23 @@ export function ScrcpyOptions({
         <p data-scrcpy-quality-hint className={cn("text-meta text-[var(--pc-muted)]", start && "px-0.5")}>
           {QUALITY_HINTS[options.quality] ?? ""}
         </p>
+      )}
+      {settings && (
+        <div className="flex w-full flex-col">
+          <SettingReset
+            changed={options.quality !== defaults.quality}
+            name="Quality"
+            to="Balanced"
+            onReset={() => change({ ...defaults, audio: options.audio, screenOff: options.screenOff })}
+          />
+          <SettingReset changed={options.audio !== defaults.audio} name="Audio" to="off" onReset={() => change({ ...options, audio: defaults.audio })} />
+          <SettingReset
+            changed={options.screenOff !== defaults.screenOff}
+            name="Screen off"
+            to="off: the phone's own screen stays on"
+            onReset={() => change({ ...options, screenOff: defaults.screenOff })}
+          />
+        </div>
       )}
       <div className="w-full" data-scrcpy-clipboard-sync-row>
         <SwitchRow

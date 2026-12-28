@@ -92,6 +92,8 @@ The row of switches:
 
 Below the row is **Sync clipboard**: text a phone copies lands on your computer, and Ctrl/Cmd+V pastes your computer's clipboard on the target phones. Under the switches a short note may show the latest result.
 
+**Reset.** A setting that is not on its default says so in a line under it, with **Reset** beside it. This is so in Stream (quality, audio, screen off), Control, Grid view, Appearance, Phone health and for what a new virtual display starts as. Only that one setting goes back.
+
 ## Control
 
 Switches, and one choice:
@@ -101,13 +103,13 @@ Switches, and one choice:
 | **Keyboard injection** | Typing on your computer goes to the target phones. On by default. |
 | **Touch** | Clicks and taps on the picture go to the target phones. Off, the picture is only for watching and says **Touch is off**. On by default; remembered for this browser. |
 | **Touch diagnostics** | Marks each tap and shows which control received it. Useful for checking taps on an iPhone. Off by default. |
-| **Tools on a phone screen** | **Side rail** (a strip on the right edge) or **Bottom panel** (the default). You can also switch from Tools itself. Remembered for this browser. |
+| **Tools on a phone screen** | **Side rail** (a strip on the right edge) or **Bottom panel** (the default). You can also switch from Tools itself. Remembered for this browser. If you moved Tools up or down its edge, a line here resets the place. |
 | **Cursor mode** | Sends clicks and taps as a mouse, so the phone shows a pointer. Off by default. |
 | **Stats on phones** | The stats line under the phone (size, battery, CPU, frame rate and so on) scrolls across on a phone screen. On shows the line (Show); off hides it (Hide). |
 
 ## Grid view
 
-- **Arrangement** shows the current layout of the grid: **Fit all** (ADBoard picks the best number of columns and rows) or a fixed size such as "3 x 2". When a fixed layout is in use, the **Use Fit all** button returns to the automatic layout. You choose a fixed layout from the grid itself, not from here.
+- **Arrangement** shows the current layout of the grid: **Fit all** (ADBoard picks the best number of columns and rows) or a fixed size such as "3 x 2". When a fixed layout is in use, **Reset** returns to the automatic layout. You choose a fixed layout from the grid itself, not from here.
 - **Show the grid bar**: shows or hides the bar of Modes, Arrangement and Macro above the tiles.
 
 ## Phone taskbar
@@ -124,6 +126,8 @@ There is no setting for the video while ADBoard is in the background, because no
 
 **Theme** chooses how ADBoard looks. **Dark**, **Light** or **System** (follows your device), then a **Dark theme** and a **Light theme** from the swatches: ADBoard (the original look), Catppuccin, Dracula, Nord, Tokyo Night, Gruvbox, Solarized, One Dark, GitHub, Rosé Pine and more. It changes at once and is the same on the desktop page and the phone app. Choosing a theme of the other mode switches to that mode. On an iPhone's Home Screen app the strip over the status bar stays dark on a light theme, so the time and battery stay readable. See [themes.md](../themes.md).
 
+**Density** is **Comfortable** or **Compact**. Compact makes buttons, rows and gaps one step smaller, so more fits on the page; the text keeps its size. It works with a mouse or trackpad only: on a touch screen every button keeps its full size. The phone app does not use it and has its own text size. Remembered for this browser.
+
 **Font for technical values** changes the font used for serials, addresses, logs, sizes and fps. The default is JetBrains Mono. The other choices are System Monospace, Fira Code, Source Code Pro, Cascadia Code, IBM Plex Mono, Roboto Mono, Ubuntu Mono, Space Mono, Inconsolata, Anonymous Pro, DM Mono, Red Hat Mono, Menlo, Consolas and SF Mono. Cascadia Code, Menlo, Consolas and SF Mono come from your device; if one is not installed, your device's own monospace font is used. Buttons, headings and the rest of the interface do not change. A sample line shows the font. The choice is saved with your other settings.
 
 ## Virtual displays
@@ -133,10 +137,10 @@ A virtual display is a second, independent Android screen on a phone. It runs it
 This card has three parts:
 
 - **Displays per phone**: how many virtual displays each phone on this computer may have, from 1 to 4. **Default** uses the computer's `ADBOARD_MAX_VIRTUAL_DISPLAYS` setting, or 1 if that is not set. Each display is another video stream and another encode on the phone, so keep this low. Lowering it does not close displays that already exist; it only stops new ones. For phones on another computer that this ADBoard controls, a line shows that computer's own limit; change it in ADBoard there. If that computer's ADBoard is too old for virtual displays, the line says so.
-- **New displays start as**: the **Size of the new display** (Phone 1080 × 1920, Landscape 1920 × 1080, Small 720 × 1280, Tablet 1600 × 2560), the width, height and density in dpi, and an optional app to start, such as `org.mozilla.firefox`. These are what the **Add virtual display** box starts from, in every browser. Whatever you used last time is remembered too. Width and height are 120 to 4096; density is 72 to 640.
-- **Running now**: every virtual display on this computer and on the ones it controls, with its phone, size, app and Android display id. **Close** stops one and **Close all** stops them all. Both ask first and name the displays: the apps on a display close with it, and anything unsaved in them is lost.
+- **New displays start as**: the **Size of the new display** (Phone 1080 × 1920, Landscape 1920 × 1080, Small 720 × 1280, Tablet 1600 × 2560), the width, height and density in dpi, an optional app to start, such as `org.mozilla.firefox`, and **Keep its apps when it closes**. These are what the **Add virtual display** box starts from, in every browser. Whatever you used last time is remembered too. Width and height are 120 to 4096; density is 72 to 640.
+- **Running now**: every virtual display on this computer and on the ones it controls, with its phone, size, app and Android display id. **Close** stops one and **Close all** stops them all. Both ask first and name the displays: the apps on a display close with it, and anything unsaved in them is lost, unless the display was added to keep them. A display that opens again after a reconnect says so.
 
-You can't change a display's size or density after it exists. Close it and add a new one. A display also closes by itself when its phone is unplugged.
+You can't change a display's size or density after it exists. Close it and add a new one. A display also closes by itself when its phone is unplugged; one added with **Open it again after a reconnect** comes back with the phone.
 
 ## iPhone tools
 
@@ -188,6 +192,8 @@ Lets AI clients see and control your phones as one of your accounts. Off unless 
 
 **Node mode** says whether this ADBoard is a **Controller** (every phone and tool) or an **Agent** (it only serves this computer's phones to a controller). It changes at once, without a restart. **Controllers** holds the addresses and tokens of other controllers; as an agent, this computer follows the first enabled one. See [Hosts](hosts.md).
 
+**Compare macros…** on a saved controller lists its macros, scripts, apps and script groups beside yours and moves the ones you tick, in either direction. New and newer ones are ticked for you; one that would replace something newer never is. The version from before is kept. More in [where ADBoard keeps your data](../storage.md#moving-macros-between-controllers).
+
 ## Storage
 
 Data & storage lives in the **Storage** tab, a tab of its own at the top of the window; Settings has no card for it. The Storage tab shows where ADBoard keeps your macros, scripts and settings, and gives you tools to back them up and move them.
@@ -221,6 +227,11 @@ Each row has two buttons:
 
   Either way, ADBoard makes an automatic backup of the current data first (in `backups`) when it runs with its agent, and the result message names that backup. The message also counts what was added, renamed and skipped for touch macros and for Shell scripts.
 
+**Full backup** puts the library **and** this ADBoard's settings in one file, `adboard-backup-<date>.json`, to keep somewhere safe or to set up another computer.
+
+- **Export full backup…** first shows what is in the file and what is not. In it: the library, phone names, notes, tags and groups, the settings shared by every browser, saved Wi-Fi phones, virtual display settings, notification rules, health limits and automatic actions. **Never** in it: accounts, passwords, passkeys, two-step secrets, signed-in browsers, who may use which phone, where notifications go, saved controllers, the MCP token and any other token. Scripts and variables are in it as you wrote them, so a password you typed into one is too.
+- **Restore full backup…** checks the file and lists, part by part, what would change. **Add** brings in what is missing and leaves everything that is here as it is. **Replace** makes this ADBoard like the file, and waits until you have typed `REPLACE`. Either way the data folder is backed up first, and the message at the end names that backup. Accounts and access stay as they are here.
+
 **Data from an older version.** If ADBoard moved data in from an older install, a line reads "Data from an older version: N moved here", with extras such as "N kept aside (data was already here)" or "N failed", and the folder holding the originals. Click it to open a list of each item and what happened to it. ADBoard never overwrites existing data: if you already had macros, the older copy stays in the backup and you can bring it in with **Import library**. If a move fails, the original stays where it was and the error is shown.
 
 **Which files can I edit by hand?** Click this line to see the exact list. In short:
@@ -247,7 +258,8 @@ ADBoard saves your choices in the data folder on the ADBoard computer, so they f
 
 **Remembered separately for each browser** (a browser is told apart by an anonymous id, with a label such as "Chrome on Windows"):
 
-- Layout and navigation: the open section, the last phone, folded panels, the grid view, the macro dock and your Files path
+- Layout and navigation: the open section, the last phone, folded panels, the grid view, the filters and order of the phone list, the macro dock and your Files path
+- Density, and the layout and place of the phone Tools (the phone app keeps its own place and its own filters)
 - Editor state for Shell Automation and Macros: the open job, the preview phone, the selected step, and which sub-tab you were on
 
 **Kept in this browser only**, and never copied to another one: the control mode (**Selected**, **Multi** or **All**) and **Touch**. They decide which phones your touches reach, so nothing done in another browser may change them. A new browser starts with **Selected** and Touch on.

@@ -16,6 +16,14 @@ pub(super) struct VirtualDisplayBody {
     start_app: Option<String>,
     #[serde(default)]
     keep_content: bool,
+    /// Open it again after the phone reconnects or ADBoard restarts.
+    #[serde(default)]
+    recreate: bool,
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct KeepBody {
+    recreate: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -39,6 +47,8 @@ async fn virtual_display_overview_json(state: &AppState) -> serde_json::Value {
         .map(|(phone, index, spec, display_id)| {
             serde_json::json!({
                 "key": crate::virtual_display::display_key(&phone.serial, index),
+                "keepContent": spec.keep_content,
+                "recreate": crate::virtual_display_store::is_kept(&crate::virtual_display::display_key(&phone.serial, index)),
                 "phoneId": phone.id,
                 "phoneName": phone.name,
                 "index": index,
@@ -119,6 +129,8 @@ pub(super) async fn list_virtual_displays(
             serde_json::json!({
                 "index": index,
                 "key": crate::virtual_display::display_key(&phone, index),
+                "keepContent": spec.keep_content,
+                "recreate": crate::virtual_display_store::is_kept(&crate::virtual_display::display_key(&phone, index)),
                 "width": spec.width,
                 "height": spec.height,
                 "dpi": spec.dpi,
@@ -151,9 +163,22 @@ pub(super) async fn create_virtual_display(
         keep_content: body.keep_content,
     };
     state
-        .create_virtual_display(&serial, spec)
+        .create_virtual_display(&serial, spec, body.recreate)
         .await
         .map(|(device, session)| Json(serde_json::json!({ "device": device, "session": session })))
+        .map_err(|e| (StatusCode::BAD_REQUEST, e))
+}
+
+/// PATCH /api/virtual-display/{key} — open it again after a reconnect, or no longer.
+pub(super) async fn keep_virtual_display(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    Json(body): Json<KeepBody>,
+) -> Result<StatusCode, (StatusCode, String)> {
+    state
+        .keep_virtual_display(&key, body.recreate)
+        .await
+        .map(|()| StatusCode::NO_CONTENT)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 

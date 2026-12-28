@@ -13,6 +13,7 @@ import {
   parseDisplayKey,
   specError,
   validComponent,
+  validPackage,
   validStartApp,
 } from "./virtual-display.ts";
 
@@ -81,6 +82,19 @@ describe("remembered defaults", () => {
     assert.deepEqual(parseDefaults(serializeDefaults(spec)), spec);
     assert.equal(presetIdFor(spec), "small");
     assert.equal(presetIdFor({ width: 700, height: 1280, dpi: 240 }), "custom");
+  });
+
+  it("remember whether the apps are kept, and nothing about it when they are not", () => {
+    const spec = { ...DEFAULT_SPEC, startApp: "", keepContent: true };
+    assert.deepEqual(parseDefaults(serializeDefaults(spec)), spec);
+    assert.equal(serializeDefaults({ ...spec, keepContent: false }).includes("keepContent"), false);
+    assert.equal(parseDefaults(JSON.stringify({ ...DEFAULT_SPEC, keepContent: "yes" })).keepContent, undefined);
+  });
+
+  it("tell a package from a screen of it", () => {
+    for (const ok of ["com.android.settings", "org.mozilla.firefox"]) assert.equal(validPackage(ok), true, ok);
+    for (const bad of ["settings", "com.x/.Main", "com.x; reboot", "?maps", ""]) assert.equal(validPackage(bad), false, bad);
+    assert.equal(validComponent("com.android.settings"), false);
   });
 
   it("falls back to the built-in defaults for missing or bad data", () => {

@@ -6,6 +6,7 @@ import { useSyncWarnings } from "@/lib/sync/agent-store";
 import { backupNow, describeImport, exportWholeLibrary, importWholeLibrary } from "@/lib/library";
 import { LIBRARY_FILE } from "@/lib/adboard-files";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
+import { FullBackup } from "@/components/adboard/desk/full-backup";
 
 /*
  * Where ADBoard keeps its data (GET /api/system/storage) and the tools around
@@ -253,7 +254,7 @@ export function DataStorageCard() {
         />
       </div>
       <p className="text-sm text-[var(--pc-muted)]">
-        <span className="font-mono">{LIBRARY_FILE}</span> holds everything: touch macros, Shell Automation scripts, apps, variables, groups, profiles, the queue, schedules
+        <span className="font-mono">{LIBRARY_FILE}</span> holds what you made: touch macros, Shell Automation scripts, apps, variables, groups, profiles, the queue, schedules
         and per-phone macro choices. One macro or script is exported from Macros or the Shell Library.
       </p>
 
@@ -290,6 +291,8 @@ export function DataStorageCard() {
           {notice.text}
         </p>
       )}
+
+      {viaAgent && <FullBackup />}
 
       {migration && migration.items.length > 0 && (
         <details className="text-xs text-[var(--pc-muted)]" data-settings-migration>

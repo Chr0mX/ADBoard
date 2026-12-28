@@ -27,7 +27,7 @@ pub const FILE_NAME: &str = "rules.json";
 pub const MIN_COOLDOWN_SECS: u32 = 60;
 pub const MAX_COOLDOWN_SECS: u32 = 86_400;
 pub const MAX_PER_HOUR: u32 = 20;
-const MAX_RULES: usize = 50;
+pub const MAX_RULES: usize = 50;
 const HOUR_MS: u64 = 3_600_000;
 /// Events waiting to be looked at; more than this at once are dropped.
 const QUEUE: usize = 256;
@@ -323,6 +323,10 @@ pub struct Update {
     pub enabled: Option<bool>,
     #[serde(default)]
     pub rules: Option<Vec<Rule>>,
+}
+
+pub fn config() -> Config {
+    engine().config()
 }
 
 /// The rules, what they did, and what can be chosen.

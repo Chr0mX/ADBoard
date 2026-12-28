@@ -815,6 +815,12 @@ fn save_wireless(list: &[WirelessEndpoint]) -> Result<(), String> {
     std::fs::write(path, text).map_err(|error| format!("could not save wireless devices: {error}"))
 }
 
+/// Another list in its place (a restored backup).
+pub fn replace_wireless(list: &[WirelessEndpoint]) -> Result<(), String> {
+    let _guard = store_lock();
+    save_wireless(list)
+}
+
 pub fn remember_wireless(endpoint: &WirelessEndpoint) -> Result<(), String> {
     let _guard = store_lock();
     // load_wireless also locks. Read the file directly while holding the lock.

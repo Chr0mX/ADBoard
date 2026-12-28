@@ -5,7 +5,9 @@ import { useBackCloses } from "@/hooks/use-back-closes";
 import { isTopDialog, useFocusTrap } from "@/hooks/use-focus-trap";
 import { BodyPortal, phoneSheetProps } from "@/components/ui/body-portal";
 import { devicesClient } from "@/lib/api/client";
-import { loadAppIcon, loadAppMeta, typedIcon, badgeColor, type AppMeta } from "@/lib/api/app-icon";
+import { typedIcon, type AppMeta } from "@/lib/api/app-icon";
+import { scanApps } from "@/lib/desk/scan-apps";
+import { ScannedAppText, useScannedApp } from "@/components/adboard/scanned-app";
 import type { Device } from "@/lib/devices/types";
 import { newId, updateLibrary, useLibrary, type AppShortcut } from "@/lib/desk/store";
 import {
@@ -16,7 +18,6 @@ import {
   matchesSearch,
   nameFromPackage,
   normalizeCategory,
-  parsePackages,
 } from "@/lib/desk/apps";
 import { PrimaryButton, TextField } from "@/components/adboard/desk/bits";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -90,14 +91,7 @@ export function AppEditor({
     setScanNote(null);
     setSelected([]);
     try {
-      const response = await devicesClient.runCommand([device], "packages", system ? "all" : "user");
-      const result = response.results[0];
-      if (!result || !result.ok) {
-        setFound(null);
-        setScanNote({ tone: "error", text: result?.error || "The phone didn't answer. Check the cable and try again." });
-        return;
-      }
-      const list = parsePackages(result.output);
+      const list = await scanApps(device, system);
       setFound(list);
       setScanNote({
         tone: "ok",
@@ -370,60 +364,12 @@ function ScanRow({
   onToggle: () => void;
   onMeta: (meta: AppMeta | null) => void;
 }) {
-  const ref = useRef<HTMLLIElement>(null);
-  // Browsers without IntersectionObserver just load every row.
-  const [seen, setSeen] = useState(() => typeof IntersectionObserver === "undefined");
-  const [meta, setMeta] = useState<AppMeta | null>(null);
-  const [iconUrl, setIconUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    const node = ref.current;
-    if (!node || seen || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: "40px" });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [seen]);
-
-  useEffect(() => {
-    if (!seen || !serial) return;
-    let live = true;
-    void loadAppMeta(serial, pkg).then((m) => {
-      if (!live) return;
-      setMeta(m);
-      onMeta(m);
-      if (m?.hasIcon) void loadAppIcon(serial, pkg).then((url) => live && setIconUrl(url));
-    });
-    return () => {
-      live = false;
-    };
-    // onMeta changes every render; the lookup is keyed by package.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seen, serial, pkg]);
-
-  const title = meta?.label || nameFromPackage(pkg);
+  const { ref, title, iconUrl } = useScannedApp<HTMLLIElement>(serial, pkg, onMeta);
   return (
     <li ref={ref} data-app-row={pkg}>
       <label className={`flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 ${existing ? "opacity-60" : "cursor-pointer hover:bg-[var(--pc-accent-soft)]"}`}>
         <Checkbox checked={checked} disabled={!!existing} onChange={onToggle} aria-label={`Select ${title}`} />
-        {iconUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element -- a blob URL from the agent
-          <img src={iconUrl} alt="" aria-hidden className="size-7 shrink-0 rounded-md object-contain" data-app-row-icon />
-        ) : (
-          <span
-            aria-hidden
-            style={{ background: badgeColor(pkg) }}
-            className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-xs font-semibold text-white"
-            data-app-row-badge
-          >
-            {title[0] ?? "?"}
-          </span>
-        )}
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm text-[var(--pc-ink)]" data-app-row-name>
-            {title}
-          </span>
-          <span className="truncate font-mono text-meta text-[var(--pc-muted)]">{pkg}</span>
-        </span>
+        <ScannedAppText pkg={pkg} title={title} iconUrl={iconUrl} />
         {existing && (
           <span className="shrink-0 text-meta text-[var(--pc-muted)]" data-app-row-added>
             Already added ({existing.group || DEFAULT_CATEGORY})

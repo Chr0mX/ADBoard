@@ -8,6 +8,7 @@ mod audio;
 mod backoff;
 mod cron;
 mod device_manager;
+mod controller_sync;
 mod controllers;
 mod device_info;
 mod device_models;
@@ -32,6 +33,7 @@ mod mock;
 mod notify;
 mod ocr;
 mod imaging;
+mod instance;
 mod passkeys;
 mod paths;
 mod principal;
@@ -142,6 +144,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     macro_triggers::spawn(state.clone());
     // Before anything can start a run: what the last restart cut off is read first.
     macro_resume::spawn(state.clone());
+    virtual_display_store::spawn(state.clone());
     // The repeating Quiet / normal cycle also runs here, and survives a restart.
     quiet_cycle::init();
     quiet_cycle::spawn(state.clone());

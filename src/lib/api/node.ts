@@ -2,6 +2,7 @@
 
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
 import { httpErrorMessage } from "@/lib/api/http-error";
+import type { SyncChoice, SyncDirection, SyncItem, SyncOutcome } from "@/lib/desk/controller-sync";
 import type { NodeMode } from "@/lib/desk/node-core";
 
 export type { NodeMode } from "@/lib/desk/node-core";
@@ -80,6 +81,9 @@ export const addController = (input: ControllerInput) => call<Controller>("POST"
 export const updateController = (id: string, input: ControllerInput) =>
   call<Controller>("PATCH", `/api/controllers/${encodeURIComponent(id)}`, input);
 export const removeController = (id: string) => call<void>("DELETE", `/api/controllers/${encodeURIComponent(id)}`);
+export const compareController = (id: string) => call<{ items: SyncItem[] }>("POST", `/api/controllers/${encodeURIComponent(id)}/compare`, {});
+export const syncController = (id: string, direction: SyncDirection, items: SyncChoice[]) =>
+  call<{ items: SyncOutcome[] }>("POST", `/api/controllers/${encodeURIComponent(id)}/sync`, { direction, items });
 export const testController = (id: string) => call<Probe>("POST", `/api/controllers/${encodeURIComponent(id)}/test`, {});
 
 export interface ShizukuRelease {

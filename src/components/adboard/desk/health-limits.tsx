@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { dropdownClass, NoteLine, rowClass, type Note } from "@/components/adboard/desk/notification-channels";
 import { useNotificationSettings } from "@/components/adboard/desk/notifications-card";
+import { SettingReset } from "@/components/ui/setting-reset";
 import { NO_AGENT } from "@/lib/events/client";
 import { HEALTH_FIELDS } from "@/lib/events/settings-core";
 
@@ -20,27 +21,39 @@ export function HealthBody() {
       {HEALTH_FIELDS.map((field) => {
         const value = limits[field.id];
         const choices = value === 0 || field.choices.includes(value) ? field.choices : [...field.choices, value].sort((a, b) => a - b);
+        const usual = settings.healthDefaults?.[field.id];
+        const set = (next: number) => void save({ health: { ...limits, [field.id]: next } }).then((problem) => setNote(problem ? { ok: false, text: problem } : null));
         return (
-          <label key={field.id} className={rowClass}>
-            <span className="flex min-w-0 flex-col">
-              <span className="text-sm text-[var(--pc-ink)]">{field.label}</span>
-              <span className="text-meta text-[var(--pc-muted)]">{field.hint}</span>
-            </span>
-            <select
-              value={value}
-              disabled={busy}
-              onChange={(event) => void save({ health: { ...limits, [field.id]: Number(event.target.value) } }).then((problem) => setNote(problem ? { ok: false, text: problem } : null))}
-              className={dropdownClass}
-              data-health-limit={field.id}
-            >
-              <option value={0}>Off</option>
-              {choices.map((n) => (
-                <option key={n} value={n}>
-                  {field.text(n)}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SettingReset
+            key={field.id}
+            // An older ADBoard does not say what its defaults are.
+            changed={usual !== undefined && usual !== value}
+            name={field.label}
+            to={usual ? field.text(usual) : "Off"}
+            disabled={busy}
+            onReset={() => usual !== undefined && set(usual)}
+          >
+            <label className={rowClass}>
+              <span className="flex min-w-0 flex-col">
+                <span className="text-sm text-[var(--pc-ink)]">{field.label}</span>
+                <span className="text-meta text-[var(--pc-muted)]">{field.hint}</span>
+              </span>
+              <select
+                value={value}
+                disabled={busy}
+                onChange={(event) => set(Number(event.target.value))}
+                className={dropdownClass}
+                data-health-limit={field.id}
+              >
+                <option value={0}>Off</option>
+                {choices.map((n) => (
+                  <option key={n} value={n}>
+                    {field.text(n)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </SettingReset>
         );
       })}
       <NoteLine note={note} />

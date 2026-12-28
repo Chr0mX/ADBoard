@@ -39,7 +39,8 @@ Application
 │   ├── mcp/                MCP server at /mcp (its own token)
 │   ├── events.rs / notify/     event history; Discord, ntfy, Telegram, webhook and browser notifications
 │   ├── health.rs / auto_rules.rs / script_runner.rs   phone health limits, automatic actions and the scripts they play
-│   └── mesh.rs / mesh_client.rs / remote_events.rs / node.rs / controllers.rs
+│   ├── instance.rs         full backup and restore of the settings, from a fixed list without secrets
+│   └── mesh.rs / mesh_client.rs / remote_events.rs / node.rs / controllers.rs / controller_sync.rs
 ├── UI (src)
 │   ├── components/adboard/adboard-app.tsx      desktop page /
 │   ├── components/adboard-m/mobile-app.tsx     phone app /m/

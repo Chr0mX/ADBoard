@@ -100,6 +100,11 @@ export function specError(spec: VirtualDisplaySpec): string | null {
   return null;
 }
 
+/** `pkg` alone: ADBoard finds the screen that opens it. */
+export function validPackage(value: string): boolean {
+  return value.includes(".") && /^[A-Za-z0-9._]{1,200}$/.test(value);
+}
+
 /** localStorage key for the size, density and app the create dialog starts from. */
 export const DEFAULTS_KEY = "adboard-virtual-display-defaults";
 
@@ -119,6 +124,7 @@ export function parseDefaults(raw: string | null): VirtualDisplaySpec {
       height: Number(value?.height),
       dpi: Number(value?.dpi),
       startApp: typeof value?.startApp === "string" ? value.startApp : "",
+      ...(value?.keepContent === true ? { keepContent: true } : {}),
     };
     return specError(candidate) === null ? candidate : { ...DEFAULT_SPEC };
   } catch {
@@ -127,5 +133,11 @@ export function parseDefaults(raw: string | null): VirtualDisplaySpec {
 }
 
 export function serializeDefaults(spec: VirtualDisplaySpec): string {
-  return JSON.stringify({ width: spec.width, height: spec.height, dpi: spec.dpi, startApp: spec.startApp?.trim() ?? "" });
+  return JSON.stringify({
+    width: spec.width,
+    height: spec.height,
+    dpi: spec.dpi,
+    startApp: spec.startApp?.trim() ?? "",
+    ...(spec.keepContent ? { keepContent: true } : {}),
+  });
 }

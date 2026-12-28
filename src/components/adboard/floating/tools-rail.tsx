@@ -19,6 +19,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { SwitchRow } from "@/components/ui/switch";
 import type { ToolItem, ToolsView } from "@/components/adboard/floating/tools-model";
 import { PageList, PinSummary, QualityPicker, StreamReadout, ToolKey } from "@/components/adboard/floating/tools-parts";
+import { useMovable } from "@/components/adboard/floating/use-movable";
 import { useToolsBand } from "@/components/adboard/floating/use-tools-band";
 import { TOOL_GROUP_ORDER, fitBand } from "@/lib/ui/tools-layout";
 
@@ -56,19 +57,24 @@ export function ToolsRail({ view }: { view: ToolsView }) {
   const itemRefs = useRef<Partial<Record<Group, HTMLButtonElement | null>>>({});
   const [railPlace, setRailPlace] = useState<Place | null>(null);
   const [listPlace, setListPlace] = useState<Place | null>(null);
+  // An open list hangs beside its item, so it closes when the rail starts to move.
+  const movable = useMovable("rail", band, railRef, () => setGroup(null));
+  const { preferredTop, version } = movable;
 
   useLayoutEffect(() => {
     const rail = railRef.current;
     if (!rail || !band) return;
     const next = fitBand({
-      preferredTop: band.top + RAIL_DROP,
+      preferredTop: preferredTop(band.top + RAIL_DROP, rail.scrollHeight),
       height: rail.scrollHeight,
       top: band.top,
       bottom: band.bottom,
       blocked: band.blocked,
     });
     setRailPlace((now) => (samePlace(now, next) ? now : next));
-  }, [band]);
+    // `version` stands for what `preferredTop` answers.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [band, version]);
 
   // A list lines up with its rail item and moves up rather than run under the bottom bar.
   // Its contents change height with pin mode, the page list and stream notes, so they are watched.
@@ -206,6 +212,20 @@ export function ToolsRail({ view }: { view: ToolsView }) {
           visibility: railPlace ? undefined : "hidden",
         }}
       >
+        <div
+          role="slider"
+          tabIndex={0}
+          aria-label="Move the tools up or down"
+          aria-orientation="vertical"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={movable.percent ?? 0}
+          aria-valuetext={movable.percent === null ? "At their usual place" : `${movable.percent}% down`}
+          title="Drag up or down, or use the arrow keys"
+          className="pc-rail-grip"
+          data-tools-move
+          {...movable.handlers}
+        />
         {groups.map(({ id, label, Icon }) => (
           <button
             key={id}

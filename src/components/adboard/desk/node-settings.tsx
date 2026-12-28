@@ -14,6 +14,7 @@ import {
 } from "@/lib/api/node";
 import { EMPTY_FORM, formInput, probeText, type ControllerForm, type NodeMode } from "@/lib/desk/node-core";
 import { ConfirmDialog, PrimaryButton, TextField } from "@/components/adboard/desk/bits";
+import { ControllerCompare } from "@/components/adboard/desk/controller-compare";
 import { SwitchRow } from "@/components/ui/switch";
 
 const small = "h-11 rounded-lg border border-[var(--pc-line)] px-3 text-sm disabled:opacity-50";
@@ -141,6 +142,7 @@ export function ControllersBody({ agent = false }: { agent?: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string | null; form: ControllerForm } | null>(null);
   const [removing, setRemoving] = useState<Controller | null>(null);
+  const [comparing, setComparing] = useState<Controller | null>(null);
   const [results, setResults] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -220,6 +222,19 @@ export function ControllersBody({ agent = false }: { agent?: boolean }) {
               <button type="button" className={small} disabled={busy != null} onClick={() => void test(c.id)}>
                 Test connection
               </button>
+              {/* An agent keeps no macros of its own; without the token the other one shows its library to nobody. */}
+              {!agent && (
+                <button
+                  type="button"
+                  className={small}
+                  disabled={busy != null || !c.hasToken}
+                  title={c.hasToken ? undefined : "Save this controller's token first"}
+                  onClick={() => setComparing(c)}
+                  data-controller-compare
+                >
+                  Compare macros…
+                </button>
+              )}
               <button type="button" className={small} disabled={busy != null} onClick={() => void run(c.id, () => updateController(c.id, { enabled: !c.enabled }))}>
                 {c.enabled ? "Disable" : "Enable"}
               </button>
@@ -243,6 +258,7 @@ export function ControllersBody({ agent = false }: { agent?: boolean }) {
           </li>
         ))}
       </ul>
+      {comparing && <ControllerCompare controller={comparing} onClose={() => setComparing(null)} />}
       {!editing && (
         <button type="button" className={`${small} self-start`} onClick={() => setEditing({ id: null, form: EMPTY_FORM })} data-controller-add>
           Add controller

@@ -1291,7 +1291,7 @@ async fn revoking_access_ends_the_audio_and_log_streams_too() {
 #[tokio::test]
 async fn access_to_a_virtual_display_is_not_access_to_the_phone_behind_it() {
     let w = world();
-    let (display, _) = w.state.create_virtual_display("s24", Default::default()).await.expect("a display on the mock phone");
+    let (display, _) = w.state.create_virtual_display("s24", Default::default(), false).await.expect("a display on the mock phone");
     let id = display.id.clone();
     assert_eq!(id, "s24#vd1");
     let (alice_id, alice) = w.user("alice", UserRole::Standard);

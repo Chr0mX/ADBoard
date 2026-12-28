@@ -3,9 +3,9 @@
 import { countRender } from "@/lib/video/perf-core";
 import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import { createSerialQueue, shouldSendMove } from "@/lib/ui/pointer-flow";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { tileFlags } from "@/lib/ui/tile-flags";
-import { ChevronLeft, ChevronRight, ChevronsUp, LayoutGrid, Maximize2, Minus, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
+import { ChevronLeft, ChevronRight, ChevronsUp, LayoutGrid, ListFilter, Maximize2, Minus, Plus, SlidersHorizontal, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useDeviceVideo } from "@/hooks/use-device-video";
 import { normalizePoint } from "@/lib/devices/coords";
@@ -14,7 +14,10 @@ import type { ControlMode, Device, NavAction, PointerPhase, PointerTool } from "
 import { ControlModes } from "@/components/adboard/control-modes";
 import { TouchOff } from "@/components/adboard/touch-off";
 import { StatsLine } from "@/components/adboard/status-bar";
+import { usePhoneView } from "@/hooks/use-phone-view";
 import { useStoredString } from "@/hooks/use-stored-flag";
+import { tileOrder } from "@/lib/devices/phone-view";
+import { PhoneSearch, PhoneViewFields, PhonesShown } from "@/components/adboard/phone-view-controls";
 import {
   GRID_LAYOUT_MAX,
   clampPage,
@@ -142,9 +145,12 @@ export function TouchScreenGrid({
   onToggleMacros,
   cursorMode = false,
 }: TouchScreenGridProps) {
-  // Show every known device — offline tiles stay visible so nothing disappears.
-  const listed = devices;
-  const onlineCount = listed.filter((device) => device.status === "online").length;
+  // Every known device, offline ones too, unless the phone list's filter narrows them.
+  const phoneView = usePhoneView(devices);
+  const { shown, view } = phoneView;
+  const listed = useMemo(() => tileOrder(shown, view.groupBy), [shown, view.groupBy]);
+  // Who can be controlled does not depend on what is shown.
+  const onlineCount = devices.filter((device) => device.status === "online").length;
   const desktop = layout === "desktop";
   const stageRef = useRef<HTMLDivElement>(null);
   const [pack, setPack] = useState<DesktopPack>({
@@ -201,6 +207,7 @@ export function TouchScreenGrid({
   const barBtn = cn("pc-toggle", desktop ? "pc-toggle-md" : "pc-toggle-sm pc-hit-area");
   // Opened from here, or by Tools → Arrangement (possibly before the grid mounted).
   const [optionsOpen, setOptionsOpen] = useState(() => (typeof window === "undefined" ? false : takeArrangementRequest()));
+  const [filtersOpen, setFiltersOpen] = useState(false);
   useEffect(() => {
     const open = () => {
       if (!takeArrangementRequest()) return;
@@ -214,16 +221,18 @@ export function TouchScreenGrid({
   useEffect(() => {
     const id = requestAnimationFrame(() => window.dispatchEvent(new Event(FLOAT_RECLAMP_EVENT)));
     return () => cancelAnimationFrame(id);
-  }, [optionsOpen, barHidden, desktop]);
+  }, [optionsOpen, filtersOpen, barHidden, desktop]);
   useEffect(() => {
-    if (!optionsOpen) return;
-    // In-flow strip: it never covers tiles, so only Esc / ✕ / the button close it.
+    if (!optionsOpen && !filtersOpen) return;
+    // In-flow strips: they never cover tiles, so only Esc / ✕ / the button close them.
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOptionsOpen(false);
+      if (event.key !== "Escape") return;
+      setOptionsOpen(false);
+      setFiltersOpen(false);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [optionsOpen]);
+  }, [optionsOpen, filtersOpen]);
 
   const setLayout = (cols: number, rows: number) => {
     setStoredLayout(formatGridLayout({ mode: "fixed", cols, rows }));
@@ -242,8 +251,8 @@ export function TouchScreenGrid({
   const toggleInclude = (device: Device) => {
     if (!onToggleSelected) return;
     if (controlMode === "all") {
-      // "All but this one": check every other online phone, then drop this one.
-      for (const other of listed) {
+      // "All but this one": check every other online phone (also one the filter hides), then drop this one.
+      for (const other of devices) {
         if (other.status === "online" && other.id !== device.id) onToggleSelected(other.id, true);
       }
       onToggleSelected(device.id, false);
@@ -252,10 +261,12 @@ export function TouchScreenGrid({
     }
     onToggleSelected(device.id, !included(device));
   };
+  const shownIds = new Set(listed.map((device) => device.id));
+  const hiddenTargets = groupMode ? broadcastTargets.filter((device) => !shownIds.has(device.id)).length : 0;
   const touchNote = groupMode
     ? broadcastTargets.length === 0
       ? "No phones checked — tick Include on a tile"
-      : `Touch on a highlighted tile goes to ${broadcastTargets.length} phone${broadcastTargets.length === 1 ? "" : "s"}`
+      : `Touch on a highlighted tile goes to ${broadcastTargets.length} phone${broadcastTargets.length === 1 ? "" : "s"}${hiddenTargets > 0 ? `, ${hiddenTargets} of them hidden here` : ""}`
     : "Touch goes to the phone you touch";
   // Tiles are memoised: they get primitives and three callbacks that never
   // change identity. The callbacks read the latest handlers from a ref, so a
@@ -319,9 +330,9 @@ export function TouchScreenGrid({
           )}
           <p
  className="hidden shrink-0 whitespace-nowrap text-meta text-[var(--pc-muted)] xl:block"
-            title={`${listed.length} devices · ${onlineCount} online`}
+            title={`${devices.length} devices · ${onlineCount} online`}
           >
-            {onlineCount}/{listed.length} online
+            {onlineCount}/{devices.length} online
           </p>
           {onControlModeChange && (
             <div
@@ -415,7 +426,10 @@ export function TouchScreenGrid({
                 aria-label="Arrangement options"
                 title="Arrangement: how many phones per row and column"
                 data-grid-options-toggle
-                onClick={() => setOptionsOpen((open) => !open)}
+                onClick={() => {
+                  setFiltersOpen(false);
+                  setOptionsOpen((open) => !open);
+                }}
                 className={cn(barBtn, !desktop && "w-full sm:w-auto")}
               >
                 <LayoutGrid className="size-3.5" />
@@ -427,6 +441,24 @@ export function TouchScreenGrid({
                 )}
               </button>
             </div>
+            {devices.length > 1 && (
+              <button
+                type="button"
+                aria-expanded={filtersOpen}
+                aria-controls="pc-grid-filters"
+                aria-label={phoneView.filters > 0 ? `Filter and sort, ${phoneView.filters} on` : "Filter and sort"}
+                title="Filter, sort and group the tiles"
+                data-grid-filters-toggle
+                onClick={() => {
+                  setOptionsOpen(false);
+                  setFiltersOpen((open) => !open);
+                }}
+                className={cn(barBtn, phoneView.filters === 0 && "pc-toggle-icon")}
+              >
+                <ListFilter className="size-3.5" />
+                {phoneView.filters > 0 && <span className="rounded-md bg-[var(--pc-accent-soft)] px-1 text-meta text-[var(--pc-accent)]">{phoneView.filters}</span>}
+              </button>
+            )}
             {onToggleMacros && (
               <button
                 type="button"
@@ -446,6 +478,7 @@ export function TouchScreenGrid({
               data-grid-hide-bar
               onClick={() => {
                 setOptionsOpen(false);
+                setFiltersOpen(false);
                 setStoredBar("hidden");
               }}
               className={cn(barBtn, "pc-toggle-icon")}
@@ -522,15 +555,38 @@ export function TouchScreenGrid({
           </button>
         </div>
       )}
+      {!barHidden && filtersOpen && (
+        <div
+          id="pc-grid-filters"
+          data-grid-options
+          data-grid-filters
+          role="group"
+          aria-label="Filter and sort"
+          className="flex shrink-0 flex-wrap items-end gap-2 rounded-2xl border border-[var(--pc-line)] bg-[var(--pc-panel)]/80 px-3 py-2"
+        >
+          <PhoneSearch state={phoneView} className="w-full sm:w-44" />
+          <PhoneViewFields state={phoneView} className="w-full grid-cols-2 sm:flex sm:w-auto sm:flex-wrap [&>label]:sm:w-32" />
+          <button
+            type="button"
+            aria-label="Close filter and sort"
+            data-grid-filters-close
+            onClick={() => setFiltersOpen(false)}
+            className={cn(barBtn, "pc-toggle-icon ml-auto")}
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+      {/* Also with the bar hidden: tiles that are missing have to be explained. */}
+      <PhonesShown state={phoneView} className="-mt-1 shrink-0 px-1" />
       <div
         ref={stageRef}
         // Keep tiles out from under the corner chip while the bar is hidden.
         className={cn("min-h-0 flex-1 overflow-auto", barHidden && "mr-7")}
       >
         {listed.length === 0 ? (
- <p className="px-1 text-meta text-[var(--pc-muted)]">
-            No devices
-          </p>
+          // With a filter, the line above says it.
+          devices.length === 0 && <p className="px-1 text-meta text-[var(--pc-muted)]">No devices</p>
         ) : desktop ? (
           <div
             data-touch-screen-cells={pack.cols}

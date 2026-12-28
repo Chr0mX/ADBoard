@@ -572,6 +572,30 @@ body {
   min-height: 2.75rem;
   border-top: 1px solid var(--pc-line);
 }
+/* Dragged to move the rail. Drawn as a bar, pressed as 28 px over the rail's whole width. */
+.pc-rail-grip {
+  display: flex;
+  height: 1.75rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+}
+.pc-rail-grip:active {
+  cursor: grabbing;
+}
+.pc-rail-grip::before {
+  content: "";
+  width: 1.5rem;
+  height: 0.25rem;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--pc-ink) 28%, transparent);
+}
+.pc-rail-grip:focus-visible {
+  outline: 2px solid var(--pc-accent);
+  outline-offset: -2px;
+}
 
 /* A rail group's list. */
 .pc-flyout {
@@ -609,7 +633,8 @@ body {
     min-height: 2.75rem;
     gap: 0.125rem;
   }
-  .pc-rail-hide {
+  .pc-rail-hide,
+  .pc-rail-grip {
     grid-column: 1 / -1;
   }
   .pc-flyout {
@@ -1262,6 +1287,36 @@ html::-webkit-scrollbar-thumb,
   }
 }
 
+/* Compact (Settings → Appearance): the spacing scale and the controls with their own sizes, one step smaller. Text keeps
+   its size. Only with a mouse or trackpad: fingers need the full 44 px. */
+@media (pointer: fine) {
+  html[data-density="compact"] {
+    --spacing: 0.21875rem;
+  }
+  html[data-density="compact"] :is(.pc-toggle-md, .pc-toggle-lg) {
+    height: 2.25rem;
+    min-height: 2.25rem;
+    min-width: 2.25rem;
+  }
+  html[data-density="compact"] :is(.pc-toggle-md, .pc-toggle-lg).pc-toggle-icon {
+    width: 2.25rem;
+  }
+  html[data-density="compact"] .pc-toggle-sm {
+    height: 1.875rem;
+    min-height: 1.875rem;
+    min-width: 1.875rem;
+  }
+  html[data-density="compact"] .pc-toggle-sm.pc-toggle-icon {
+    width: 1.875rem;
+  }
+  html[data-density="compact"] .pc-choice-row {
+    min-height: 2.25rem;
+  }
+  html[data-density="compact"] .pc-segment {
+    min-height: 1.875rem;
+  }
+}
+
 /* 2. Switch — boolean settings with a text label. */
 .pc-switch {
   appearance: none;
@@ -1854,12 +1909,9 @@ html[data-m-text="standard"] [data-m-sheet] {
   background: var(--pc-line);
 }
 
-/* Phones sheet: phones first. The "Hosts/Devices" heading goes and "Add wireless" moves under the list. */
+/* Phones sheet: its own title says what it is, so the list's heading goes. */
 [data-m-sheet="devices"] section > h2:first-child {
   display: none;
-}
-[data-m-sheet="devices"] section > :nth-child(2) {
-  order: 5;
 }
 
 /* Desktop section bar: no scrollbar under the tabs. Between 640 and 1180 px the

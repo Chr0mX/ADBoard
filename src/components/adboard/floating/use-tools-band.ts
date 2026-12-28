@@ -12,6 +12,8 @@ export interface ToolsBand {
   /** Highest and lowest usable y. */
   top: number;
   bottom: number;
+  /** The viewport's width: a moved part is remembered for it. */
+  width: number;
   /** Vertical ranges at the right edge to stay off. */
   blocked: Array<[number, number]>;
 }
@@ -56,6 +58,7 @@ function measure(columnWidth: number): ToolsBand {
   return {
     top: Math.round(offsetTop + insets.top + 8),
     bottom: Math.round(chromeTop - 8),
+    width,
     blocked: shown(BLOCKING_SELECTOR)
       .filter((rect) => rect.right > columnLeft)
       .map((rect) => [Math.round(rect.top - 8), Math.round(rect.bottom + 8)]),

@@ -877,7 +877,7 @@ async fn a_display_only_account_cannot_restart_apps_on_the_phone_or_picture_its_
     let (display, _) = world
         .cx
         .state
-        .create_virtual_display("s24", Default::default())
+        .create_virtual_display("s24", Default::default(), false)
         .await
         .unwrap();
     world.grant(&display.id, Level::Control);

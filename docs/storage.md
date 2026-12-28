@@ -38,7 +38,7 @@ ADBoard\
 │                    wireless_devices.json        saved Wi-Fi ADB phones
 │                    node.json                    Controller or Agent mode, and the agent's advertised address
 │                    controllers.json             saved controllers with their tokens (this computer only)
-│                    virtual-display.json         virtual displays allowed per phone, once set in Settings
+│                    virtual-display.json         virtual displays allowed per phone, once set in Settings, and the displays to open again after a reconnect
 │                    quiet-cycle.json             the Quiet Mode Loop: its times and the phase it is in
 │                    quiet-volumes.json           each phone's volume from before it was muted, to put it back
 │                    mcp.settings.json            the MCP server's switches, account and token hash
@@ -68,7 +68,7 @@ ADBoard\
 ├── backups\         history\     the last 20 saved versions of each store (Macros → Versions)
 │                    deleted\     files of deleted or renamed macros and scripts
 │                    corrupt\     copies of files that could not be read
-│                    backup-<date>\   made by Back up and before a library import (config without auth.sessions.json and auth.totp.key)
+│                    backup-<date>\   made by Back up and before a library import or a full restore (config without auth.sessions.json and auth.totp.key)
 │                    legacy-<date>\   originals moved in from older versions
 ├── cache\           app-icons\<package>.png and .json: the icon and name read from your phone the first time an app is shown in a scan or without an icon (the phone must be connected; safe to delete)
 ├── device\          device-models.json            phone model names (Phone Models), downloaded at most once a day; safe to delete (it downloads again)
@@ -99,7 +99,7 @@ stay where they were; nothing is copied.
 - **Preferences** (keyboard, stream quality, taskbar pins, grid, what a new
   virtual display starts as…) are saved in `config\user_config.json` and shared
   by every browser. **Layout** (section,
-  last phone, folded panels, grid view, Files paths, the phone Tools layout) and **editor state** (open
+  last phone, folded panels, grid view, the phone list's filters and order, density, Files paths, the phone Tools layout and place) and **editor state** (open
   script, preview phone, selected step) are saved per browser in
   `browser_state.json` / `builder_state.json`. A browser opened for the first
   time starts from the most recent layout. Browsers keep a working copy in
@@ -154,6 +154,7 @@ Don't edit `.revisions.json`, `browser_state.json`, `builder_state.json`,
 | All touch macros | `adboard-macros.json` | Macros → Export → All tabs |
 | One Shell Automation script | `<Name>.json` | Shell Automation → Library → Export |
 | Everything | `adboard-library.json` | Storage tab (export, import and backup), or Shell Automation → Export library |
+| The library and this ADBoard's settings | `adboard-backup-<date>.json` | Storage tab → Full backup |
 | Auto Clicker | `<Name>-autoclicker.txt` | Macros → Export (third-party format) |
 
 `adboard-library.json` holds touch macros, Shell Automation scripts, apps,
@@ -173,6 +174,46 @@ macro choices.
 - **Library import** offers **Add**, which keeps the current items, skips ones
   already there and renames clashes, or **Replace**, which asks to confirm.
   Either way the data folder is backed up to `backups\backup-<date>` first.
+
+## Full backup
+
+`adboard-backup-<date>.json` (`format` `adboard-instance`, version 1) holds two parts: the library exactly as in `adboard-library.json`, and `settings`, which the agent puts together from a fixed list. What is not on that list cannot get into the file, so a setting added later stays out until somebody decides otherwise.
+
+| In the file | From |
+|---|---|
+| The library | `macros\`, `shell_scripts\`, the queue, schedules and per-phone choices |
+| Settings shared by every browser | `config\user_config.json`, without the commands typed in Developer |
+| Phone names, notes, tags and groups | `config\auth.access.json` |
+| Saved Wi-Fi phones | `config\wireless_devices.json` |
+| Virtual displays per phone, and which open again | `config\virtual-display.json` |
+| When notifications are sent, quiet hours, health limits, how long history is kept | `config\monitoring.json` |
+| Automatic actions | `config\rules.json` |
+
+| Never in the file | |
+|---|---|
+| Sign-in | accounts, password hashes, passkeys, two-step secrets, signed-in browsers, proxy settings |
+| Access | who may see or control which phone or group |
+| Where notifications go | Discord and webhook addresses, headers, ntfy topics, Telegram bots, browsers |
+| Other tokens | saved controllers, the MCP server's token, web addresses of schedules |
+| Records | event history, the sign-in log, logs, Files, layout per browser |
+
+Shell Automation variables and scripts are copied as written. A password typed into one is in the file.
+
+**Restoring.** The file is checked completely, and what it would change is listed, before anything is written. A file from a newer ADBoard is refused. Then the data folder is copied to `backups\backup-<date>`, and only then is it restored:
+
+- **Add** brings in phones, groups, addresses and actions that are missing. What is here stays. Notification rules and limits are taken from the file only while they are still on their defaults here.
+- **Replace** makes these parts like the file. It needs the word `REPLACE`, which the agent checks too. A group that gives somebody access keeps its phones and stays, because removing it would change who may do what. Notification addresses stay as they are here.
+
+If one part cannot be written, the others still are, and the message names the one that failed.
+
+## Moving macros between controllers
+
+**Settings → Controllers → Compare macros…** (Global Admin) lists the macros, scripts, apps and script groups of this ADBoard beside those of a saved controller, and moves the ones you tick, **from there to here** or **from here to there**. The controller needs its token saved.
+
+- Each line says whether the item is new, newer, older, or different with no date to go by. Only new and newer ones are ticked at first. One that would replace a newer or undated copy is moved only if you tick it yourself.
+- If an item changed since the list was made, on either side, it is left out and the message says so.
+- Nothing is ever deleted, and the ticked phones of a macro stay each controller's own.
+- The library that changes keeps its version from before in `backups\history` (**Versions** in Macros and Shell Automation).
 
 ## Moving in data from older versions
 

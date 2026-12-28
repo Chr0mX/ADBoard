@@ -145,6 +145,7 @@ export interface NotificationSettings {
   /** HH:MM now on the ADBoard computer. */
   clock?: string;
   health?: HealthLimits;
+  healthDefaults?: HealthLimits;
 }
 
 export interface MacroStats {

@@ -18,8 +18,6 @@ interface DeviceCardProps {
   isSelected: boolean;
   onSelect: (event: SelectionEvent) => void;
   onToggleSelected: (deviceId: string, selected: boolean) => void;
-  /** Unused: cards no longer repeat the host line. Kept for callers. */
-  showHost?: boolean;
   /** Desktop device list: one flat two-line row instead of the tall card. */
   dense?: boolean;
 }

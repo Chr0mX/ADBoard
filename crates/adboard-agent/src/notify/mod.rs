@@ -315,6 +315,8 @@ pub struct PublicSettings {
     /// Quiet hours are on and running now.
     pub quiet_now: bool,
     pub health: Thresholds,
+    /// What the limits are until somebody changes them.
+    pub health_defaults: Thresholds,
     pub history: Retention,
     /// Discord's delivery, as always; the other channels have theirs in `channels`.
     pub status: Status,
@@ -542,6 +544,7 @@ pub fn public_settings() -> PublicSettings {
         quiet_hours: s.quiet_hours,
         quiet_now,
         health: s.health,
+        health_defaults: Thresholds::default(),
         history: s.history,
         status: status_of(Channel::Discord),
         channels,

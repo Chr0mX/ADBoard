@@ -7,8 +7,14 @@ import {
   TOOL_GROUP_ORDER,
   fitBand,
   panelKeys,
+  clampTop,
+  parsePlaces,
   parseToolsLayout,
+  placeFor,
+  shareFromTop,
   toolsOpenByDefault,
+  topFromShare,
+  withPlace,
 } from "./tools-layout.ts";
 
 describe("tool groups", () => {
@@ -80,5 +86,58 @@ describe("fitBand", () => {
       top: 0,
       maxHeight: 200,
     });
+  });
+});
+
+describe("a moved rail or side key", () => {
+  const room = { top: 50, bottom: 750 };
+
+  it("is never outside the room, whatever was dragged or saved", () => {
+    for (const height of [76, 400, 700, 900]) {
+      for (const wanted of [-5000, 0, 50, 333, 700, 5000]) {
+        const top = clampTop(wanted, room, height);
+        assert.ok(top >= room.top, `${height} at ${wanted}`);
+        if (height <= 700) assert.ok(top + height <= room.bottom, `${height} at ${wanted}`);
+      }
+      for (const share of [0, 0.4, 1]) assert.ok(topFromShare(share, room, height) >= room.top);
+    }
+  });
+
+  it("comes back to the same spot, and to the same share of a smaller room", () => {
+    const share = shareFromTop(400, room, 100);
+    assert.equal(topFromShare(share, room, 100), 400);
+    const small = { top: 50, bottom: 350 };
+    const there = topFromShare(share, small, 100);
+    assert.ok(there > 150 && there + 100 <= 350, String(there));
+    assert.equal(shareFromTop(400, room, 900), 0, "no room to move in");
+  });
+
+  it("is remembered for each screen width and part", () => {
+    let raw: string | null = null;
+    raw = withPlace(parsePlaces(raw), "rail", 390, 0.25);
+    raw = withPlace(parsePlaces(raw), "rail", 844, 1.7);
+    raw = withPlace(parsePlaces(raw), "key", 390, 0.6);
+    const places = parsePlaces(raw);
+    assert.equal(placeFor(places, "rail", 390), 0.25);
+    assert.equal(placeFor(places, "rail", 390.4), 0.25);
+    assert.equal(placeFor(places, "rail", 844), 1);
+    assert.equal(placeFor(places, "key", 390), 0.6);
+    assert.equal(placeFor(places, "key", 844), null);
+  });
+
+  it("keeps the newest widths only", () => {
+    let raw: string | null = null;
+    for (let width = 300; width < 320; width += 1) raw = withPlace(parsePlaces(raw), "rail", width, 0.5);
+    const places = parsePlaces(raw);
+    assert.equal(Object.keys(places.rail).length, 8);
+    assert.equal(placeFor(places, "rail", 319), 0.5);
+    assert.equal(placeFor(places, "rail", 300), null);
+  });
+
+  it("ignores damaged entries", () => {
+    for (const raw of [null, "", "{", "null", "7", '{"rail":null}', '{"rail":{"w390":"x","390":0.5,"wide":1}}', '{"rail":{"w390":null}}']) {
+      assert.deepEqual(parsePlaces(raw), { rail: {}, key: {} }, String(raw));
+    }
+    assert.equal(placeFor(parsePlaces('{"rail":{"w390":-3}}'), "rail", 390), 0);
   });
 });

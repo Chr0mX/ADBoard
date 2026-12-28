@@ -1269,7 +1269,7 @@ async fn an_iphone_among_the_targets_does_not_stop_the_android_phones() {
     assert_eq!(pulled.unwrap_err(), "copying files is not available for iPhones");
 
     let spec = crate::virtual_display::VirtualDisplaySpec { width: 720, height: 1280, dpi: 240, start_app: None, keep_content: false };
-    assert_eq!(state.create_virtual_display(&iphone, spec).await.unwrap_err(), "a virtual display is not available for iPhones");
+    assert_eq!(state.create_virtual_display(&iphone, spec, false).await.unwrap_err(), "a virtual display is not available for iPhones");
 }
 
 /// Changing the quality restarts the pictures it applies to. An iPhone's is not one of them.
