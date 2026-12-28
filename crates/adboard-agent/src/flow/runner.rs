@@ -10,6 +10,9 @@ use adboard_protocol::{FlowEvent, FlowReason};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Pictures a run's state names: the newest ones. The event history has them all.
+const MAX_SHOTS: usize = 10;
+
 /// Sends an event to the browsers that may see it.
 pub type Publish = Arc<dyn Fn(FlowEvent) + Send + Sync>;
 
@@ -18,6 +21,9 @@ pub struct FlowPhone {
     pub frames: Arc<dyn FrameProvider>,
     pub ocr: Arc<dyn OcrEngine>,
     pub sink: Arc<dyn ActionSink>,
+    /// Where screenshot steps keep their pictures, and what they are named after.
+    pub facts: Arc<dyn ShotFactsSource>,
+    pub shots: Arc<dyn ShotStore>,
     pub publish: Publish,
 }
 
@@ -42,9 +48,16 @@ impl EventEmitter for Emitter {
             if let Some(vars) = &event.vars {
                 s.vars = vars.clone();
             }
+            if let Some(shot) = &event.screenshot {
+                if s.screenshots.len() >= MAX_SHOTS {
+                    s.screenshots.remove(0);
+                }
+                s.screenshots.push(shot.clone());
+            }
             let row = match event.state.as_str() {
                 "step" | "looking" | "retrying" => Some("reading"),
                 "matched" | "saved" => Some("found"),
+                "screenshot" => Some(if event.dry_run { "stub" } else { "ok" }),
                 "action" => {
                     s.touches += 1;
                     // Ripples mean a touch happened; a dry run's target is drawn by the overlay only.
@@ -61,6 +74,7 @@ impl EventEmitter for Emitter {
                 device.state = state.into();
                 device.detail = match event.state.as_str() {
                     "action" => event.action.as_ref().map(|a| if event.dry_run { format!("would {a}") } else { a.clone() }),
+                    "screenshot" => event.screenshot.as_ref().map(|s| format!("{} {}", if event.dry_run { "would save" } else { "Saved" }, s.path)),
                     "matched" => event.matched.as_ref().map(|m| format!("Found “{m}”")),
                     _ => event.detail.clone().or_else(|| device.detail.clone()),
                 };
@@ -126,12 +140,13 @@ pub async fn play(tab: MacroTab, device: RunDevice, how: StartOptions, phone: Op
     });
 
     let events = Arc::new(Emitter { snapshot: snapshot.clone(), publish: phone.publish, device_id: device.id.clone() });
-    let io = if how.dry_run { Io::dry_run(phone.frames, phone.ocr, events) } else { Io::live(phone.frames, phone.ocr, phone.sink, events) };
+    let io = if how.dry_run { Io::dry_run(phone.frames, phone.ocr, events) } else { Io::live(phone.frames, phone.ocr, phone.sink, events) }.with_shots(phone.facts, phone.shots);
     let spec = RunSpec {
         flow,
         run_id,
         device_id: device.id.clone(),
         macro_id: tab.id.clone(),
+        macro_name: tab.name.clone(),
         repeat,
         from_step: how.from_step_id,
         only_step: how.only_step_id,

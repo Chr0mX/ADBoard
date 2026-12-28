@@ -6,8 +6,9 @@ use super::{Caller, Context, Server};
 use crate::access::Level;
 use crate::api::{device_json, scrub_target_ids, visible_devices, visible_ids};
 use crate::flow::snapshots;
+use crate::imaging::{fit, SMALLEST_SIDE};
 use crate::macro_runner::MacroTab;
-use crate::ocr::{self, ReadErrorKind, RgbImage, TextQuery};
+use crate::ocr::{self, ReadErrorKind, TextQuery};
 use adboard_protocol::Device;
 use base64::Engine as _;
 use rmcp::handler::server::wrapper::Parameters;
@@ -17,9 +18,6 @@ use rmcp::service::{RequestContext, RoleServer};
 use rmcp::{tool, tool_router};
 use serde::Deserialize;
 use serde_json::{json, Value};
-
-/// The smallest side a screenshot is scaled to while trying to get under the byte cap.
-const SMALLEST_SIDE: u32 = 160;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
@@ -145,12 +143,24 @@ pub async fn macros_value(cx: &Context, caller: &Caller) -> Value {
                 "id": tab.get("id"),
                 "name": tab.get("name"),
                 "kind": if flow.is_some() { "flow" } else { "recorded" },
+                // The schema a flow is written in; 1 is a recorded macro.
+                "format": flow.map_or(json!(1), |f| f.get("schema").cloned().unwrap_or(Value::Null)),
                 "steps": steps,
+                "resumeOnRestart": tab.get("resumeOnRestart") == Some(&json!(true)),
                 "targetIds": tab.get("targetIds").cloned().unwrap_or_else(|| json!([])),
             })
         })
         .collect();
     json!({ "revision": revision, "macros": macros })
+}
+
+/// One macro as a client gets it: without its pictures, and with a switch that is stored only when it is on.
+pub fn macro_shown(mut tab: Value) -> Value {
+    let resume = tab.get("resumeOnRestart") == Some(&json!(true));
+    if tab.is_object() {
+        tab["resumeOnRestart"] = json!(resume);
+    }
+    super::authoring::without_pictures(tab)
 }
 
 /// The macro with this id, parsed as a run would parse it.
@@ -173,10 +183,36 @@ pub async fn find_tab(
     Ok((value, tab))
 }
 
+/// Without where its pictures are, for somebody who may not fetch them (that takes Control, as taking one does).
+fn hide_paths(run: &mut Value) {
+    let hide = |shot: &mut Value| {
+        if let Some(shot) = shot.as_object_mut() {
+            shot.remove("path");
+            shot.insert("pathHidden".into(), json!(true));
+        }
+    };
+    run.get_mut("screenshots").and_then(Value::as_array_mut).into_iter().flatten().for_each(hide);
+    let told = |event: &mut Value| {
+        if event.get("screenshot").is_some() {
+            hide(&mut event["screenshot"]);
+            // It names the file too.
+            event.as_object_mut().expect("an event is an object").remove("detail");
+        }
+    };
+    run.get_mut("events").and_then(Value::as_array_mut).into_iter().flatten().for_each(told);
+    run.get_mut("flow").into_iter().for_each(told);
+    for row in run.get_mut("devices").and_then(Value::as_object_mut).into_iter().flat_map(|m| m.values_mut()) {
+        if row.get("detail").and_then(Value::as_str).is_some_and(|d| d.contains("Screenshots/")) {
+            row.as_object_mut().expect("a row is an object").remove("detail");
+        }
+    }
+}
+
 /// Live and last runs on the phones this caller may see, each with its recent flow events.
 pub async fn runs_value(cx: &Context, caller: &Caller, only: Option<&str>) -> Value {
     let devices = cx.state.list_devices().await;
     let visible = visible_ids(&cx.auth.access.snapshot(), &caller.principal, &devices);
+    let snapshot = cx.auth.access.snapshot();
     let view = cx.runs.view();
     let shown = |id: &str| {
         (caller.principal.is_global_admin() || visible.contains(id))
@@ -193,8 +229,15 @@ pub async fn runs_value(cx: &Context, caller: &Caller, only: Option<&str>) -> Va
                 .recent_events(&run.device_id)
                 .into_iter()
                 .filter(|event| event.run_id == run.run_id)
+                .map(|mut event| {
+                    event.screenshot.iter_mut().for_each(crate::notify::shots::refresh);
+                    event
+                })
                 .collect();
             value["events"] = serde_json::to_value(events).unwrap_or(Value::Null);
+            if !caller.principal.is_global_admin() && snapshot.level(&caller.principal, &run.device_id) < Level::Control {
+                hide_paths(&mut value);
+            }
             value
         })
         .collect();
@@ -226,99 +269,6 @@ pub async fn health_value(cx: &Context, caller: &Caller) -> Value {
 }
 
 /* ------------------------------ screenshot ------------------------------ */
-
-/// `image` no longer than `max` on either side, each new pixel the average of those it covers.
-fn shrink(image: &RgbImage, max: u32) -> RgbImage {
-    let longest = image.width.max(image.height);
-    if longest <= max || longest == 0 {
-        return RgbImage {
-            width: image.width,
-            height: image.height,
-            pixels: image.pixels.clone(),
-        };
-    }
-    let size = |v: u32| (u64::from(v) * u64::from(max) / u64::from(longest)).max(1) as u32;
-    let (width, height) = (size(image.width), size(image.height));
-    let mut pixels = Vec::with_capacity((width * height * 3) as usize);
-    let span = |i: u32, new: u32, old: u32| {
-        let from = (u64::from(i) * u64::from(old) / u64::from(new)) as usize;
-        let to = (u64::from(i + 1) * u64::from(old) / u64::from(new)) as usize;
-        from..to.max(from + 1)
-    };
-    for y in 0..height {
-        let rows = span(y, height, image.height);
-        for x in 0..width {
-            let columns = span(x, width, image.width);
-            let mut sum = [0u64; 3];
-            for row in rows.clone() {
-                for column in columns.clone() {
-                    let at = (row * image.width as usize + column) * 3;
-                    for (total, value) in sum.iter_mut().zip(&image.pixels[at..at + 3]) {
-                        *total += u64::from(*value);
-                    }
-                }
-            }
-            let count = (rows.len() * columns.len()) as u64;
-            pixels.extend(sum.iter().map(|total| (total / count) as u8));
-        }
-    }
-    RgbImage {
-        width,
-        height,
-        pixels,
-    }
-}
-
-fn encode_png(image: &RgbImage) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut encoder = png::Encoder::new(&mut out, image.width, image.height);
-    encoder.set_color(png::ColorType::Rgb);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(&image.pixels)
-        .map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())?;
-    Ok(out)
-}
-
-pub struct Picture {
-    pub png: Vec<u8>,
-    pub width: u32,
-    pub height: u32,
-    pub original: (u32, u32),
-}
-
-/// Scale a screenshot to fit both caps. Runs on the blocking pool.
-pub fn fit(png: Vec<u8>, max_px: u32, max_bytes: usize) -> Result<Picture, String> {
-    let image = ocr::decode_png(&png)?;
-    let original = (image.width, image.height);
-    if image.width.max(image.height) <= max_px && png.len() <= max_bytes {
-        return Ok(Picture {
-            png,
-            width: original.0,
-            height: original.1,
-            original,
-        });
-    }
-    let mut side = max_px.min(image.width.max(image.height));
-    loop {
-        let small = shrink(&image, side);
-        let png = encode_png(&small)?;
-        if png.len() <= max_bytes {
-            return Ok(Picture {
-                width: small.width,
-                height: small.height,
-                png,
-                original,
-            });
-        }
-        if side <= SMALLEST_SIDE {
-            return Err("the screenshot cannot be made small enough for the byte limit".into());
-        }
-        side = (side * 7 / 10).max(SMALLEST_SIDE);
-    }
-}
 
 fn snapshot_error(error: snapshots::Failed) -> ToolError {
     match error {
@@ -524,7 +474,7 @@ impl Server {
         reply(
             async {
                 let (tab, _) = find_tab(&self.cx, &caller(&context)?, &args.macro_id).await?;
-                done(json!({ "macro": super::authoring::without_pictures(tab) }))
+                done(json!({ "macro": macro_shown(tab) }))
             }
             .await,
         )

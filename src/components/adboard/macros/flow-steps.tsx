@@ -36,6 +36,8 @@ import { useOcrStatus } from "@/lib/macro/ocr";
 import { cn } from "@/lib/utils";
 import { Card, GhostButton, IconButton, NumField, Segmented, stepColor } from "@/components/adboard/macros/fields";
 import { fieldClass } from "@/components/adboard/macros/text-step";
+import { ScreenshotFields } from "@/components/adboard/macros/screenshot-fields";
+import { newScreenshot } from "@/lib/macro/screenshot";
 import { useFlowDraft, useFlowIssues } from "@/components/adboard/macros/flow-draft";
 
 const selectClass = cn(fieldClass, "h-11 bg-[var(--pc-paper)]");
@@ -61,6 +63,7 @@ const ACTION_LABEL: Record<FlowActionType, string> = {
   key: "Press a key",
   openApp: "Open an app",
   wait: "Wait",
+  screenshot: "Save a screenshot",
   none: "Nothing (just wait for it)",
 };
 
@@ -85,6 +88,8 @@ function newAction(type: FlowActionType): FlowAction {
       return { type, ms: 1000 };
     case "saveText":
       return { type, variable: "text" };
+    case "screenshot":
+      return newScreenshot();
     case "none":
       return { type };
   }
@@ -326,7 +331,14 @@ function LookFields({ look, name, saved, onFind, onChange }: { look: FlowLook; n
   );
 }
 
-function ActionFields({ action, anchored, canSave = false, saved, onChange }: { action: FlowAction; anchored: boolean; canSave?: boolean; saved: string[]; onChange: (action: FlowAction) => void }) {
+/** Where a step is: its phone and names are what a screenshot is called after. */
+interface StepPlace {
+  device: Device | null;
+  macroName: string;
+  stepName: string;
+}
+
+function ActionFields({ action, anchored, canSave = false, saved, place, onChange }: { action: FlowAction; anchored: boolean; canSave?: boolean; saved: string[]; place: StepPlace; onChange: (action: FlowAction) => void }) {
   const types = (Object.keys(ACTION_LABEL) as FlowActionType[]).filter((t) => (t === "saveText" ? canSave : anchored || (t !== "tapMatch" && t !== "longPressMatch")));
   const pointFields = (label: string, value: { x: number; y: number }, set: (p: { x: number; y: number }) => void, min = 0) => (
     <>
@@ -373,6 +385,7 @@ function ActionFields({ action, anchored, canSave = false, saved, onChange }: { 
           </span>
         </label>
       )}
+      {action.type === "screenshot" && <ScreenshotFields action={action} saved={saved} looks={anchored} {...place} onChange={onChange} />}
       {action.type === "key" && (
         <label className={labelClass}>
           Key
@@ -446,9 +459,11 @@ function Issues({ issues }: { issues: FlowIssue[] }) {
   );
 }
 
-function StepEditor({ step, steps, saved, issues, onChange }: { step: FlowStep; steps: FlowStep[]; saved: string[]; issues: FlowIssue[]; onChange: (step: FlowStep) => void }) {
+function StepEditor({ step, steps, saved, issues, device, macroName, onChange }: { step: FlowStep; steps: FlowStep[]; saved: string[]; issues: FlowIssue[]; device: Device | null; macroName: string; onChange: (step: FlowStep) => void }) {
   const patch = (change: Partial<FlowStep>) => onChange({ ...step, ...change });
   const reads = step.kind !== "action";
+  const number = steps.filter((s) => s.enabled || s.id === step.id).findIndex((s) => s.id === step.id) + 1;
+  const place: StepPlace = { device, macroName, stepName: step.label.trim() || `step ${number}` };
   return (
     <div className="flex flex-col gap-3 border-t border-[var(--pc-line)] p-2" data-flow-editor>
       <Issues issues={issues} />
@@ -483,8 +498,8 @@ function StepEditor({ step, steps, saved, issues, onChange }: { step: FlowStep; 
           ]}
         />
       )}
-      {step.kind === "act" && <ActionFields action={step.action ?? { type: "none" }} anchored canSave={step.find !== "templateMatch"} saved={saved} onChange={(action) => patch({ action })} />}
-      {step.kind === "action" && <ActionFields action={step.action ?? { type: "key", key: "BACK" }} anchored={false} saved={saved} onChange={(action) => patch({ action })} />}
+      {step.kind === "act" && <ActionFields action={step.action ?? { type: "none" }} anchored canSave={step.find !== "templateMatch"} saved={saved} place={place} onChange={(action) => patch({ action })} />}
+      {step.kind === "action" && <ActionFields action={step.action ?? { type: "key", key: "BACK" }} anchored={false} saved={saved} place={place} onChange={(action) => patch({ action })} />}
       {step.kind === "branch" && <RuleFields step={step} steps={steps} saved={saved} onChange={(rules) => patch({ rules })} />}
       <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
         {reads && (
@@ -670,7 +685,7 @@ export function FlowSteps({
                         <Copy className="size-3.5" aria-hidden /> Duplicate
                       </GhostButton>
                     </div>
-                    <StepEditor step={step} steps={steps} saved={saved} issues={own} onChange={(next) => draft.edit((f) => ({ ...f, steps: f.steps.map((s) => (s.id === step.id ? next : s)) }))} />
+                    <StepEditor step={step} steps={steps} saved={saved} issues={own} device={device} macroName={tab.name} onChange={(next) => draft.edit((f) => ({ ...f, steps: f.steps.map((s) => (s.id === step.id ? next : s)) }))} />
                   </>
                 )}
               </li>

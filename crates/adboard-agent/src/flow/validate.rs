@@ -345,6 +345,9 @@ fn texts_of(step: &Step) -> Vec<(String, &str, bool)> {
     if let Some(Action::Text { value }) = &step.action {
         out.push(("action.value".into(), value, false));
     }
+    if let Some(Action::Screenshot { tag, subfolder, discord_caption, .. }) = &step.action {
+        out.extend([("action.tag", tag), ("action.subfolder", subfolder), ("action.discordCaption", discord_caption)].map(|(field, text)| (field.into(), text.as_str(), false)));
+    }
     out
 }
 
@@ -362,9 +365,20 @@ fn variables(flow: &Flow, issues: &mut Issues) {
     if stored.len() > MAX_VARIABLES {
         issues.error(None, "steps", format!("a flow keeps at most {MAX_VARIABLES} values"));
     }
+    let shoots = |step: &Step| matches!(step.action, Some(Action::Screenshot { .. }));
+    if flow.steps.iter().any(shoots) {
+        for step in &flow.steps {
+            if let Some(Action::SaveText { variable }) = step.action.as_ref().filter(|_| step.enabled) {
+                if SHOT_WORDS.contains(&variable.as_str()) {
+                    issues.warn(Some(&step.id), "action.variable", format!("in a screenshot step {{{variable}}} is ADBoard's own value, not this one: use another name"));
+                }
+            }
+        }
+    }
     for step in &flow.steps {
         for (field, text, pattern) in texts_of(step) {
-            for name in variables_in(text).filter(|name| !stored.contains(name)) {
+            let given = |name: &str| stored.contains(name) || (shoots(step) && SHOT_WORDS.contains(&name));
+            for name in variables_in(text).filter(|name| !given(name)) {
                 if pattern {
                     issues.error(Some(&step.id), field.clone(), format!("no step saves a value as {name}, so {{{name}}} means nothing in this pattern"));
                 } else {
@@ -462,6 +476,28 @@ fn check_action(action: &Action, step: Option<&str>, issues: &mut Issues) {
             }
         }
         Action::Wait { ms } => issues.range(step, "action.ms", *ms, 0, MAX_TIMEOUT_MS),
+        Action::Screenshot { tag, subfolder, discord_caption, discord_cooldown_secs, .. } => {
+            let texts = [("action.tag", tag, MAX_TAG_CHARS), ("action.subfolder", subfolder, MAX_SUBFOLDER_CHARS), ("action.discordCaption", discord_caption, MAX_CAPTION_CHARS)];
+            for (field, text, most) in texts {
+                if text.chars().count() > most {
+                    issues.error(step, field, format!("longer than {most} characters"));
+                }
+                if text.chars().any(char::is_control) {
+                    issues.error(step, field, "no line breaks or control characters");
+                }
+                // Anyone who can read the macro could post there.
+                if text.to_ascii_lowercase().contains("/api/webhooks/") {
+                    issues.error(step, field, "a webhook address does not belong in a macro: set Discord up in Settings, Notifications");
+                }
+            }
+            if tag.contains(['/', '\\']) {
+                issues.error(step, "action.tag", "a name has no slashes: use the subfolder for folders");
+            }
+            if let Err(why) = super::shots::check_subfolder(subfolder) {
+                issues.error(step, "action.subfolder", why);
+            }
+            issues.range(step, "action.discordCooldownSecs", *discord_cooldown_secs, 0, MAX_DISCORD_COOLDOWN_SECS);
+        }
         // Its name is checked with the others (`variables`).
         Action::SaveText { .. } | Action::None => {}
     }

@@ -5,6 +5,8 @@ import { ChevronDown, ChevronRight, RefreshCw, Search, Trash2 } from "lucide-rea
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { ConfirmDialog, PanelFrame } from "@/components/adboard/desk/bits";
 import { Card, GhostButton, NumField } from "@/components/adboard/macros/fields";
+import { DiscordBadge, ScreenshotThumb } from "@/components/adboard/screenshot-result";
+import { shotOfEvent } from "@/lib/macro/screenshot";
 import { setActiveTab } from "@/lib/macro/store";
 import {
   CATEGORY_LABEL,
@@ -409,7 +411,9 @@ function EventRow({
   const [open, setOpen] = useState(false);
   const meta = Object.entries(event.meta ?? {});
   // Another computer's macros are not in this one's list.
-  const tabId = !event.host && typeof event.meta?.tabId === "string" ? event.meta.tabId : null;
+  const ownTab = event.meta?.tabId ?? event.meta?.macroId;
+  const tabId = !event.host && typeof ownTab === "string" ? ownTab : null;
+  const shot = shotOfEvent(event);
   return (
     <li
       className={flat ? "border-b border-[var(--pc-line)] last:border-b-0" : "rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)]"}
@@ -434,6 +438,12 @@ function EventRow({
       {open && (
         <div className="flex flex-col gap-2 border-t border-[var(--pc-line)] p-2 text-xs" data-event-detail>
           {event.detail && <p className="whitespace-pre-wrap break-words text-[var(--pc-ink)]">{event.detail}</p>}
+          {shot && (
+            <div className="flex flex-col items-start gap-1.5" data-event-screenshot>
+              {shot.path ? <ScreenshotThumb path={shot.path} /> : event.host ? <p className="text-meta text-[var(--pc-muted)]">The screenshot is in Files on {event.hostName ?? event.host}.</p> : null}
+              <DiscordBadge shot={shot} />
+            </div>
+          )}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 font-mono text-meta">
             <dt className="text-[var(--pc-muted)]">kind</dt>
             <dd className="break-all text-[var(--pc-ink)]">{event.kind}</dd>

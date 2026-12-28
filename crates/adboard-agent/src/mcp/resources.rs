@@ -3,7 +3,7 @@
 
 use super::errors::ToolError;
 use super::read::{devices_value, find_tab, health_value, macros_value, runs_value};
-use super::{authoring, diagnostics, fleet, Caller, Context};
+use super::{diagnostics, fleet, Caller, Context};
 use crate::access::Level;
 use crate::events::Query;
 use rmcp::model::{ReadResourceResult, Resource, ResourceContents, ResourceTemplate};
@@ -98,7 +98,7 @@ async fn templated(cx: &Context, caller: &Caller, named: Named) -> Result<Value,
         // Who may read a macro is who `get_macro` lets: any account, with the phones it cannot see taken out.
         Named::Macro(id) => {
             let (tab, _) = find_tab(cx, caller, &id).await?;
-            Ok(json!({ "macro": authoring::without_pictures(tab) }))
+            Ok(json!({ "macro": super::read::macro_shown(tab) }))
         }
     }
 }

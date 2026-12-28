@@ -63,6 +63,7 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 | `ADBOARD_CONNECT_DISPLAY_SIZE` | unset | `WxH` (for example `1080x1920`) set with `wm size` when a phone comes online; `native` or `reset` leaves phones alone. The agent resets it when the phone disconnects |
 | `ADBOARD_WIRELESS` | `config\wireless_devices.json` | File of saved wireless endpoints restored at start |
 | `ADBOARD_FILES` | `files` in the data folder | Folder for Downloads, APKs, Recordings and Screenshots |
+| `ADBOARD_MACRO_SCREENSHOT_LIMIT` | `5000` | Files a phone's Screenshots folder may hold before a macro's screenshot step refuses to add one; 0 is no limit. Nothing is deleted |
 | `ADBOARD_TEMP` | `temp` in the data folder | Staged APKs, file transfers and upload chunks |
 | `ADBOARD_APP_DATA_DIR` | `adboard-data` beside the executable | The app folder: the default data location and the target of the Switch button ([storage.md](storage.md)) |
 | `ADBOARD_ADB_TRACK` | on | `0` / `off` turns off the `adb track-devices` stream (the poll then runs alone, every 2 s) |
@@ -136,7 +137,7 @@ A follower's right to the phone is checked again before each step is sent to it.
 | PUT | `/api/uploads/{id}` | Full Admin of a phone | One chunk of a large upload (the page sends 32 MB, at most 64 MB) at `x-adboard-offset`. The real call follows with `x-adboard-upload: {id}` and an empty body. At most 256 MB a file; staged files are removed after an hour |
 | GET / POST / DELETE | `/api/host/files` | Global Admin | The Files folder on the ADBoard computer: list `?path=`, upload (`x-adboard-filename`, `x-adboard-dir`, `x-adboard-conflict`), delete `?path=` |
 | POST | `/api/host/files/op` | Global Admin | `{op, path, dest}`: `mkdir`, `rename`, `move` or `copy` (the page sends only the first two) |
-| GET | `/api/host/files/raw` | Global Admin | `?path=`: one file, with `Range`. A phone's own screenshots and recordings also for Control on that phone |
+| GET | `/api/host/files/raw` | Global Admin | `?path=`: one file, with `Range`. A phone's own screenshots (`Screenshots/<serial>/`, with up to 3 folders below) and recordings (`Recordings/<serial>/`) also for Control on that phone |
 | GET | `/api/apps/icon` · `/api/apps/meta` | View | An app's icon and name, read from the phone's APK and cached (`?serial=&package=`) |
 | POST | `/api/shizuku/release` | Full Admin of a phone | Fetch or confirm the Shizuku-Next APK before installing it |
 | GET / POST / DELETE | `/api/devices/wireless` | Global Admin | Saved Wi-Fi phones: list, connect `{address, port?, pairingPort?, pairingCode?}`, forget `{address}` |

@@ -57,6 +57,33 @@ pub struct QueueArgs {
     pub item_ids: Option<Vec<String>>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CronArgs {
+    /// Five fields: minute, hour, day of month, month, day of week, such as `0 9 * * 1-5`.
+    pub expression: String,
+    /// How many of its next times to list: 3 when left out, at most 10.
+    pub count: Option<usize>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConvertArgs {
+    /// A recorded macro's id, from list_macros.
+    pub macro_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AssignArgs {
+    pub device_id: String,
+    /// The macro this phone plays when it is started without naming one. Nothing is assigned when left out or null.
+    pub macro_id: Option<String>,
+}
+
 /// The queue actions that only look.
 pub(super) fn queue_only_looks(action: Option<&str>) -> bool {
     action == Some("list")
@@ -222,6 +249,108 @@ async fn schedules(cx: &Context, caller: &Caller) -> ToolResult {
     Ok(CallToolResult::structured(json!({ "schedules": listed })))
 }
 
+fn check_cron(cx: &Context, caller: &Caller, args: CronArgs) -> ToolResult {
+    cx.admin(caller, "mcp check_cron")?;
+    if args.expression.len() > 200 {
+        return Err(ToolError::invalid("a cron expression has at most 200 characters"));
+    }
+    let cron = crate::cron::parse(&args.expression).map_err(|why| ToolError::invalid(short(&why)))?;
+    let next = crate::cron::next_times(&cron, now_ms(), args.count.unwrap_or(3).clamp(1, 10));
+    Ok(CallToolResult::structured(json!({ "expression": args.expression, "next": next, "utcOffsetMinutes": crate::cron::local_offset_minutes() })))
+}
+
+async fn convert(cx: &Context, caller: &Caller, args: ConvertArgs) -> ToolResult {
+    cx.admin(caller, "mcp convert_macro_to_flow")?;
+    let (_, tab) = super::read::find_tab(cx, caller, &args.macro_id).await?;
+    if tab.flow.as_ref().is_some_and(|f| !f.is_null()) {
+        return Err(ToolError::invalid("that macro is a flow already"));
+    }
+    let done = match crate::flow::convert::convert(&tab) {
+        Ok(done) => serde_json::to_value(done),
+        Err(refused) => {
+            let steps = serde_json::to_value(refused).unwrap_or(Value::Null);
+            return Err(ToolError::new(Code::ValidationFailed, "Some steps cannot be converted to a flow.").with("refused", steps));
+        }
+    }
+    .map_err(|_| ToolError::internal())?;
+    let mut value = json!({ "macroId": args.macro_id, "saved": false });
+    if let (Some(value), Value::Object(done)) = (value.as_object_mut(), done) {
+        value.extend(done);
+    }
+    Ok(CallToolResult::structured(value))
+}
+
+/// Which macro each phone plays when it is started without one. Everybody sees it for their own phones, as in the web
+/// app.
+async fn list_assignments(cx: &Context, caller: &Caller) -> ToolResult {
+    let macros = tabs(&stored(cx, "macros").value);
+    let chosen = stored(cx, "macro-assignments").value;
+    let devices = cx.state.list_devices().await;
+    let visible = crate::api::visible_ids(&cx.auth.access.snapshot(), &caller.principal, &devices);
+    let listed: Vec<Value> = chosen
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(phone, tab)| Some((phone, tab.as_str().filter(|t| !t.is_empty())?)))
+        .filter(|(phone, _)| caller.principal.is_global_admin() || visible.contains(*phone))
+        .map(|(phone, tab)| {
+            json!({
+                "deviceId": phone,
+                "deviceName": devices.iter().find(|d| &d.id == phone).map(|d| d.name.clone()),
+                "macroId": tab,
+                // Missing when the macro was deleted.
+                "macroName": macros.iter().find(|m| text(m, "id") == tab).map(|m| m["name"].clone()),
+            })
+        })
+        .collect();
+    Ok(CallToolResult::structured(json!({ "assignments": listed })))
+}
+
+async fn assign(cx: &Context, caller: &Caller, args: AssignArgs) -> ToolResult {
+    cx.admin(caller, "mcp set_macro_assignment")?;
+    on_controller(cx)?;
+    let device = cx.phone(caller, &args.device_id, crate::access::Level::Control, "mcp set_macro_assignment").await?;
+    cx.throttle(caller, "mcp-save-macro", 10)?;
+    let wanted = args.macro_id.as_deref().map(str::trim).filter(|id| !id.is_empty());
+    if let Some(id) = wanted {
+        if !tabs(&stored(cx, "macros").value).iter().any(|t| text(t, "id") == id) {
+            return Err(ToolError::not_found("No such macro."));
+        }
+    }
+    for _ in 0..TRIES {
+        let current = stored(cx, "macro-assignments");
+        let mut all = current.value.as_object().cloned().unwrap_or_default();
+        let before = all.get(&device.id).and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+        // The web app keeps a choice taken back as "", so that no browser brings it back.
+        all.insert(device.id.clone(), json!(wanted.unwrap_or_default()));
+        if put(cx, "macro-assignments", Value::Object(all), current.rev)?.is_none() {
+            continue;
+        }
+        return Ok(CallToolResult::structured(json!({ "deviceId": device.id, "macroId": wanted, "previousMacroId": before })));
+    }
+    Err(busy_elsewhere())
+}
+
+/// Which schedules have a web address. Its key is kept only as a hash and is in no answer.
+pub(super) fn hooks_value(cx: &Context, hooks: Vec<String>) -> Value {
+    let schedules = list_of(&stored(cx, "macro-schedules").value);
+    let mut listed: Vec<Value> = hooks
+        .into_iter()
+        .map(|id| {
+            let schedule = schedules.iter().find(|s| text(s, "id") == id);
+            json!({
+                "scheduleId": id,
+                // An address answers only while its schedule is there and waits for a call.
+                "scheduleExists": schedule.is_some(),
+                "enabled": schedule.is_some_and(|s| s.get("enabled") == Some(&json!(true)) && s.pointer("/event/on") == Some(&json!("webhook"))),
+                "macroId": schedule.and_then(|s| s.pointer("/target/tabId").cloned()),
+            })
+        })
+        .collect();
+    listed.sort_by(|a, b| text(a, "scheduleId").cmp(text(b, "scheduleId")));
+    json!({ "hooks": listed })
+}
+
 fn queue_value(cx: &Context) -> Value {
     let macros = tabs(&stored(cx, "macros").value);
     let progress = crate::macro_automation::queue_progress();
@@ -336,6 +465,37 @@ impl Server {
     #[tool(description = "When macros and the queue start by themselves: once, every, cron or on an event; whether each is on, what it plays, when next and how it went last. Needs a Global Admin.")]
     async fn list_schedules(&self, Parameters(_): Parameters<super::fleet::NoArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { schedules(&self.cx, &caller(&context)?).await }.await)
+    }
+
+    #[tool(description = "Check a cron expression and list its next times, on the clock of the ADBoard computer that schedules go by. Changes nothing. Needs a Global Admin.")]
+    async fn check_cron(&self, Parameters(args): Parameters<CronArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { check_cron(&self.cx, &caller(&context)?, args) }.await)
+    }
+
+    #[tool(description = "A recorded macro as a flow (schema v2), or the steps that cannot become one, such as touches with several fingers. Saves nothing: look at the flow, then save it with save_macro as a new macro. Needs a Global Admin.")]
+    async fn convert_macro_to_flow(&self, Parameters(args): Parameters<ConvertArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { convert(&self.cx, &caller(&context)?, args).await }.await)
+    }
+
+    #[tool(description = "Which macro each phone plays when it is started without naming one, for the phones you may see.")]
+    async fn list_macro_assignments(&self, Parameters(_): Parameters<super::fleet::NoArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { list_assignments(&self.cx, &caller(&context)?).await }.await)
+    }
+
+    #[tool(description = "Choose the macro a phone plays when it is started without naming one, or none. Starts nothing. Needs a Global Admin.")]
+    async fn set_macro_assignment(&self, Parameters(args): Parameters<AssignArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { assign(&self.cx, &caller(&context)?, args).await }.await)
+    }
+
+    #[tool(description = "The schedules that have a web address (webhook), without the address's key, which ADBoard does not keep. Needs a Global Admin.")]
+    async fn list_macro_hooks(&self, Parameters(_): Parameters<super::fleet::NoArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(
+            async {
+                self.cx.admin(&caller(&context)?, "mcp list_macro_hooks")?;
+                Ok(CallToolResult::structured(hooks_value(&self.cx, crate::macro_triggers::hook_ids())))
+            }
+            .await,
+        )
     }
 
     #[tool(description = "The macro queue: list it, add, remove, reorder or clear items, start it or stop it. Needs a Global Admin; everything but list also needs control over MCP.")]

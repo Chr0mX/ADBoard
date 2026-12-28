@@ -12,7 +12,7 @@
  * Pure module: no React, no browser APIs, so it runs under `node --test`.
  */
 
-import type { Flow, FlowEvent } from "./flow-types.ts";
+import type { Flow, FlowEvent, FlowScreenshot } from "./flow-types.ts";
 
 export const MACRO_FORMAT = "adboard-macros";
 /** Newest file format this ADBoard reads. Touch-only files are still written as 1. */
@@ -1147,6 +1147,8 @@ export interface RunSnapshot {
   text?: TextRunStatus;
   /** Agent runs: values stored by Read text steps. */
   vars?: Record<string, string>;
+  /** Flow runs: the newest pictures screenshot steps kept, oldest first. */
+  screenshots?: FlowScreenshot[];
   /** Flow runs: the last thing the run did. */
   flow?: FlowEvent;
   /** A flow dry run: nothing was sent to the phone. */

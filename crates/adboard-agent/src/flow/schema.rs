@@ -32,6 +32,15 @@ pub const MAX_DELAY_MS: u64 = 3_600_000;
 pub const MAX_VARIABLES: usize = 32;
 /// Pictures of one flow together, as base64.
 pub const MAX_TEMPLATE_CHARS: usize = 1_500_000;
+/// A screenshot step's name, folders and caption, before values are filled in.
+pub const MAX_TAG_CHARS: usize = 120;
+pub const MAX_SUBFOLDER_CHARS: usize = 120;
+pub const MAX_SUBFOLDERS: usize = 3;
+pub const MAX_CAPTION_CHARS: usize = 300;
+pub const MAX_DISCORD_COOLDOWN_SECS: u64 = 86_400;
+pub const DEFAULT_TAG: &str = "{macro}_{step}_{ts}";
+/// What a screenshot step can fill in besides saved values.
+pub const SHOT_WORDS: &[&str] = &["model", "device", "macro", "step", "date", "ts"];
 pub const MIN_LONG_PRESS_MS: u64 = 300;
 /// Kept short so a press already on the phone ends soon after Stop.
 pub const MAX_PRESS_MS: u64 = 10_000;
@@ -388,6 +397,29 @@ pub enum Action {
     SaveText {
         variable: String,
     },
+    /// Keep a picture of the screen in the Files folder, under the phone's own folder of `Screenshots`, and send it
+    /// to Discord when asked. Where Discord is, is a setting of ADBoard and never part of a macro.
+    Screenshot {
+        /// The file's name, with `{model}`, `{device}`, `{macro}`, `{step}`, `{date}`, `{ts}` and saved values. Empty
+        /// is `DEFAULT_TAG`.
+        #[serde(default)]
+        tag: String,
+        /// Folders inside the phone's own, with the same values.
+        #[serde(default)]
+        subfolder: String,
+        /// Keep the picture this step has just looked at instead of taking another.
+        #[serde(default = "yes")]
+        reuse_frame: bool,
+        #[serde(default)]
+        send_to_discord: bool,
+        #[serde(default)]
+        discord_caption: String,
+        /// This step sends at most one picture of a phone in this time.
+        #[serde(default)]
+        discord_cooldown_secs: u64,
+        #[serde(default)]
+        ignore_quiet_hours: bool,
+    },
     None,
 }
 
@@ -399,7 +431,7 @@ impl Action {
 
     /// Does it send anything to the phone?
     pub fn touches_phone(&self) -> bool {
-        !matches!(self, Action::Wait { .. } | Action::SaveText { .. } | Action::None)
+        !matches!(self, Action::Wait { .. } | Action::SaveText { .. } | Action::Screenshot { .. } | Action::None)
     }
 
     /// Does it need something to have been found?

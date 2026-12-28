@@ -193,6 +193,11 @@ impl Cron {
     }
 }
 
+/// The next `count` times from `after` on, on this computer's clock; fewer when there are no more.
+pub fn next_times(cron: &Cron, after: u64, count: usize) -> Vec<u64> {
+    std::iter::successors(next_local(cron, after), |at| next_local(cron, *at)).take(count).collect()
+}
+
 /// Next run (ms) strictly after `after_ms`, in the ADBoard computer's time zone.
 pub fn next_local(cron: &Cron, after_ms: u64) -> Option<u64> {
     let after = chrono::Local.timestamp_millis_opt(after_ms as i64).single()?;

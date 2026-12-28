@@ -510,6 +510,29 @@ pub enum FlowReason {
     OcrError,
 }
 
+/// A picture a flow's screenshot step kept, or would keep in a dry run.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowScreenshot {
+    /// Empty in a dry run.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    pub step_id: String,
+    /// Inside the Files folder: `Screenshots/<serial>/…`.
+    pub path: String,
+    /// The name with its values filled in.
+    pub tag: String,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
+    /// queued | sent | failed | skipped | quiet_hours | rate_limited | remote_agent_unsupported, or would_send in a
+    /// dry run. Missing when the step does not send to Discord.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discord_reason: Option<String>,
+}
+
 /// Telemetry from a flow run, for live and dry-run overlays.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -519,7 +542,7 @@ pub struct FlowEvent {
     /// The macro (tab) and the flow revision it runs.
     pub macro_id: String,
     pub revision: u64,
-    /// step | looking | matched | saved | action | retrying | finished
+    /// step | looking | matched | saved | action | screenshot | retrying | finished
     pub state: String,
     pub dry_run: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -562,6 +585,9 @@ pub struct FlowEvent {
     /// Set on `saved`: every value the run keeps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vars: Option<std::collections::BTreeMap<String, String>>,
+    /// Set on `screenshot`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshot: Option<FlowScreenshot>,
 }
 
 /// UI → server WebSocket frames (reserved; HTTP is primary for input today).

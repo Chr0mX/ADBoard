@@ -339,7 +339,7 @@ impl Drop for InputGuard {
 /// Tools that send something to a phone, or change a file, a macro or a session. They need `ADBOARD_MCP_CONTROL=1`; so
 /// does a live `start_macro`, which checks for itself, and every `manage_macro_queue` action but `list`. `stop_run` does
 /// not: stopping is always allowed.
-const NEEDS_CONTROL: [&str; 30] = [
+const NEEDS_CONTROL: [&str; 31] = [
     "set_wallpaper",
     "run_shell",
     "force_stop_app",
@@ -361,6 +361,7 @@ const NEEDS_CONTROL: [&str; 30] = [
     "save_macro",
     "delete_macro",
     "rollback_macro",
+    "set_macro_assignment",
     "pause_run",
     "resume_run",
     "start_follow",
@@ -537,7 +538,7 @@ impl Server {
             };
             let event = match tool {
                 "push_file" | "pull_file" | "install_apk" | "read_file" | "delete_file" | "rename_file" | "set_wallpaper" => auth_log::FILE_ACTION,
-                "save_macro" | "delete_macro" | "rollback_macro" => auth_log::SETTINGS_CHANGED,
+                "save_macro" | "delete_macro" | "rollback_macro" | "set_macro_assignment" => auth_log::SETTINGS_CHANGED,
                 "manage_macro_queue" if !matches!(call.action.as_deref(), Some("start" | "stop")) => auth_log::SETTINGS_CHANGED,
                 _ => auth_log::DEVICE_ACTION,
             };

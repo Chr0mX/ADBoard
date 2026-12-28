@@ -116,6 +116,8 @@ pub struct StartArgs {
     pub dry_run: Option<bool>,
     /// Flow macros: start at this step.
     pub from_step_id: Option<String>,
+    /// Play just this step, once, and follow none of its transitions. A recorded macro's step cannot be tried dry.
+    pub only_step_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -242,7 +244,7 @@ async fn start(cx: &Context, caller: &Caller, args: StartArgs) -> ToolResult {
         cx.may_stop_apps(caller, &device, "mcp start_macro").await?;
     }
     let how = StartOptions {
-        only_step_id: None,
+        only_step_id: args.only_step_id,
         from_step_id: args.from_step_id,
         dry_run,
     };
@@ -481,7 +483,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Run a saved macro on a phone. A dry run unless dryRun is false. Follow it with get_runs."
+        description = "Run a saved macro on a phone. A dry run unless dryRun is false: it touches nothing, keeps no screenshot and sends nothing to Discord. Follow it with get_runs."
     )]
     async fn start_macro(
         &self,

@@ -15,6 +15,7 @@ pub mod nodes;
 pub mod ports;
 pub mod runner;
 pub mod schema;
+pub mod shots;
 pub mod snapshots;
 pub mod template;
 pub mod validate;

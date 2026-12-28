@@ -13,9 +13,10 @@ use super::matching::{self, Found};
 use super::nodes::{self, UiNode};
 use super::ports::*;
 use super::schema::*;
+use super::shots;
 use crate::macro_runner::RunControl;
 use crate::ocr::{self, Area, RgbImage, TextLine};
-use adboard_protocol::{FlowEvent, FlowReason, NormalizedBox, NormalizedPoint};
+use adboard_protocol::{FlowEvent, FlowReason, FlowScreenshot, NormalizedBox, NormalizedPoint};
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -37,17 +38,28 @@ pub struct Io {
     ocr: Arc<dyn OcrEngine>,
     events: Arc<dyn EventEmitter>,
     sink: Arc<dyn ActionSink>,
+    /// Missing where nothing keeps pictures (the MCP server's own one-step flows).
+    facts: Option<Arc<dyn ShotFactsSource>>,
+    /// Missing in a dry run too.
+    shots: Option<Arc<dyn ShotStore>>,
     dry_run: bool,
 }
 
 impl Io {
     pub fn live(frames: Arc<dyn FrameProvider>, ocr: Arc<dyn OcrEngine>, sink: Arc<dyn ActionSink>, events: Arc<dyn EventEmitter>) -> Self {
-        Self { frames, ocr, events, sink, dry_run: false }
+        Self { frames, ocr, events, sink, facts: None, shots: None, dry_run: false }
     }
 
     /// A dry run takes no sink: it cannot be given one that touches a phone.
     pub fn dry_run(frames: Arc<dyn FrameProvider>, ocr: Arc<dyn OcrEngine>, events: Arc<dyn EventEmitter>) -> Self {
-        Self { frames, ocr, events, sink: Arc::new(DryRunSink), dry_run: true }
+        Self { frames, ocr, events, sink: Arc::new(DryRunSink), facts: None, shots: None, dry_run: true }
+    }
+
+    /// Where screenshot steps keep their pictures. A dry run gets only the part that looks.
+    pub fn with_shots(mut self, facts: Arc<dyn ShotFactsSource>, store: Arc<dyn ShotStore>) -> Self {
+        self.facts = Some(facts);
+        self.shots = (!self.dry_run).then_some(store);
+        self
     }
 }
 
@@ -64,6 +76,7 @@ pub struct RunSpec {
     pub run_id: String,
     pub device_id: String,
     pub macro_id: String,
+    pub macro_name: String,
     pub repeat: Repeat,
     /// Start here instead of at the first step.
     pub from_step: Option<String>,
@@ -533,7 +546,7 @@ impl Engine {
             Action::Text { value } => DeviceAction::Text(ocr::substitute(value, &self.vars, false)),
             Action::Key { key } => DeviceAction::Key { name: key.clone(), code: key_code(key)? },
             Action::OpenApp { package_name, activity, restart } => DeviceAction::OpenApp { package_name: package_name.clone(), activity: activity.clone(), restart: *restart },
-            Action::Wait { .. } | Action::SaveText { .. } | Action::None => return None,
+            Action::Wait { .. } | Action::SaveText { .. } | Action::Screenshot { .. } | Action::None => return None,
         })
     }
 
@@ -608,6 +621,103 @@ impl Engine {
         })
     }
 
+    /// A PNG of the screen no older than `maxFrameAgeMs`: `seen` when it will do, else a new one. `Ok(Err)`: the
+    /// capture failed.
+    async fn png(&mut self, seen: Option<Frame>) -> Result<Result<Vec<u8>, String>, Halt> {
+        if let Some(pixels) = seen.filter(|f| f.captured_at.elapsed() <= self.max_age()).and_then(|f| f.pixels) {
+            return self.bounded(encode(pixels)).await;
+        }
+        for _ in 0..2 {
+            self.check()?;
+            self.connected().await?;
+            match self.bounded(self.io.frames.picture()).await? {
+                Err(FrameError::Offline) => return Err(offline()),
+                Err(FrameError::Failed(message)) => return Ok(Err(message)),
+                Ok(shown) if shown.captured_at.elapsed() <= self.max_age() => return Ok(Ok(shown.png)),
+                Ok(_) => {}
+            }
+        }
+        Err(stale(self.max_age()))
+    }
+
+    /// Keep a picture of the screen; `seen` is the frame this step looked at. A dry run takes it too, so it fails where
+    /// a run would, and then only says what it would be called.
+    async fn shoot(&mut self, step: &Step, action: &Action, seen: Option<Frame>) -> Result<Ran, Halt> {
+        let Action::Screenshot { tag, subfolder, reuse_frame, send_to_discord, discord_caption, discord_cooldown_secs, ignore_quiet_hours } = action else { return Ok(Ran::Success) };
+        let failed = |message: String| Ok(Ran::Error(FlowReason::ActionError, message));
+        let Some(source) = self.io.facts.clone() else { return failed("pictures cannot be kept here".into()) };
+        self.pause().await?;
+        self.check()?;
+        self.connected().await?;
+        let facts = match self.bounded(source.facts()).await? {
+            Ok(facts) => facts,
+            Err(message) => return failed(message),
+        };
+        let png = match self.png(seen.filter(|_| *reuse_frame)).await? {
+            Ok(png) => png,
+            Err(message) => return Ok(Ran::Error(FlowReason::StaleFrame, format!("Cannot get a picture of the screen: {message}"))),
+        };
+        let label = step.label.trim();
+        let step_name = if label.is_empty() { format!("step {}", self.step_number) } else { label.to_string() };
+        let now = chrono::Local::now();
+        let mut words = self.vars.clone();
+        words.extend(
+            [
+                ("model", facts.model.clone()),
+                ("device", facts.device.clone()),
+                ("macro", self.spec.macro_name.clone()),
+                ("step", step_name.clone()),
+                ("date", now.format("%Y-%m-%d").to_string()),
+                ("ts", now.format("%Y%m%d-%H%M%S").to_string()),
+            ]
+            .map(|(name, value)| (name.to_string(), value)),
+        );
+        let named = shots::name(&facts.serial, tag, subfolder, &words);
+        let discord = send_to_discord.then(|| DiscordAsk { caption: ocr::substitute(discord_caption, &words, false), cooldown_secs: *discord_cooldown_secs, ignore_quiet_hours: *ignore_quiet_hours });
+
+        // Paused, stopped or unplugged while the picture was made: nothing is kept.
+        self.pause().await?;
+        self.check()?;
+        self.connected().await?;
+        let kept = match self.io.shots.clone() {
+            None => {
+                let fate = discord.as_ref().map(|ask| source.would_send(ask));
+                let (discord_status, discord_reason) = fate.map_or((None, None), |f| (Some(f.status), f.reason));
+                FlowScreenshot { step_id: step.id.clone(), path: named.path(), tag: named.stem, at: crate::events::now_ms(), discord_status, discord_reason, ..Default::default() }
+            }
+            Some(store) => {
+                let request = ShotRequest {
+                    png,
+                    named,
+                    facts,
+                    device_id: self.spec.device_id.clone(),
+                    run_id: self.spec.run_id.clone(),
+                    macro_id: self.spec.macro_id.clone(),
+                    macro_name: self.spec.macro_name.clone(),
+                    step_id: step.id.clone(),
+                    step: step_name,
+                    discord,
+                };
+                match store.keep(request, &self.control).await {
+                    Ok(kept) => kept,
+                    Err(message) => return failed(message),
+                }
+            }
+        };
+        let to_discord = kept.discord_status.as_deref().map(|status| {
+            let why = kept.discord_reason.as_deref().map(|r| format!(" ({r})")).unwrap_or_default();
+            if status == "would_send" { "; would be sent to Discord".to_string() } else { format!("; Discord: {}{why}", status.replace('_', " ")) }
+        });
+        self.emit(FlowEvent {
+            state: "screenshot".into(),
+            step_id: Some(step.id.clone()),
+            detail: Some(format!("{}{}", kept.path, to_discord.unwrap_or_default())),
+            screenshot: Some(kept),
+            ..Default::default()
+        });
+        Ok(Ran::Success)
+    }
+
     fn report_match(&self, step: &Step, hit: &Hit, age: u64) {
         let found = hit.found.as_ref();
         self.emit(FlowEvent {
@@ -631,6 +741,9 @@ impl Engine {
                 if let Action::Wait { ms } = action {
                     self.sleep(Duration::from_millis(ms)).await?;
                     return Ok(Ran::Success);
+                }
+                if matches!(action, Action::Screenshot { .. }) {
+                    return self.shoot(step, &action, None).await;
                 }
                 if !action.touches_phone() {
                     return Ok(Ran::Success);
@@ -670,6 +783,9 @@ impl Engine {
                     if let Action::SaveText { variable } = &action {
                         let value = hit.found.as_ref().map(|f| f.value.clone()).unwrap_or_default();
                         self.save(step, variable, &value);
+                    }
+                    if matches!(action, Action::Screenshot { .. }) {
+                        return self.shoot(step, &action, Some(frame)).await;
                     }
                     if !action.touches_phone() {
                         return Ok(Ran::Success);

@@ -101,6 +101,14 @@ pub(super) fn shown(snap: &Snapshot, caller: &Caller, event: &Event) -> Value {
     } else if let Some(detail) = event.detail.as_deref().filter(|d| d.chars().count() > MAX_DETAIL) {
         value["detail"] = json!(format!("{}…", detail.chars().take(MAX_DETAIL).collect::<String>()));
     }
+    // Fetching a screenshot takes Control on its phone, so where it is is for them too.
+    let control = caller.principal.is_global_admin() || event.device_id.as_deref().is_some_and(|id| snap.level(&caller.principal, id) >= Level::Control);
+    if event.kind == "macro.screenshot" && !control {
+        if let Some(meta) = value.get_mut("meta").and_then(Value::as_object_mut).filter(|m| m.contains_key("path")) {
+            meta.remove("path");
+            meta.insert("pathHidden".into(), json!(true));
+        }
+    }
     value
 }
 

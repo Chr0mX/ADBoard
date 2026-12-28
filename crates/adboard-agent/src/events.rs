@@ -35,8 +35,10 @@ pub const MAX_MAX_DAYS: u32 = 3650;
 const FOLD_WINDOW_MS: u64 = 5 * 60_000;
 /// How far back to look for an event to fold into.
 const FOLD_LOOKBACK: usize = 64;
+/// And for one whose outcome came in.
+const AMEND_LOOKBACK: usize = 2_000;
 const MAX_TEXT: usize = 2000;
-const NEVER_FOLD: &[&str] = &["system.started", "system.stopped", "system.unclean_shutdown", "system.panic", "rule.ran", "rule.failed"];
+const NEVER_FOLD: &[&str] = &["system.started", "system.stopped", "system.unclean_shutdown", "system.panic", "rule.ran", "rule.failed", "macro.screenshot"];
 pub const MAX_PAGE: usize = 200;
 
 pub fn now_ms() -> u64 {
@@ -351,6 +353,18 @@ impl EventLog {
             return None;
         }
         Some(self.append(&mut inner, event))
+    }
+
+    /// Change a recent event that `which` picks: what became of it is known only later. Written with the next rewrite of
+    /// the file, like a folded count.
+    pub fn amend(&self, which: impl Fn(&Event) -> bool, change: impl FnOnce(&mut Event)) -> bool {
+        let mut inner = self.lock();
+        let Some(event) = inner.events.iter_mut().rev().take(AMEND_LOOKBACK).find(|e| which(e)) else { return false };
+        change(event);
+        let cleaned = clean(event.clone());
+        *event = cleaned;
+        inner.dirty = true;
+        true
     }
 
     fn append(&self, inner: &mut Inner, mut event: Event) -> Event {

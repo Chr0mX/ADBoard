@@ -177,7 +177,7 @@ fn flow(steps: Vec<Step>) -> Flow {
 }
 
 fn run_spec(flow: Flow) -> RunSpec {
-    RunSpec { flow, run_id: "run-1".into(), device_id: "s24".into(), macro_id: "tab-1".into(), repeat: Repeat::Cycles(1), from_step: None, only_step: None }
+    RunSpec { flow, run_id: "run-1".into(), device_id: "s24".into(), macro_id: "tab-1".into(), macro_name: "Farm".into(), repeat: Repeat::Cycles(1), from_step: None, only_step: None }
 }
 
 struct Rig {
@@ -855,4 +855,127 @@ async fn a_value_that_was_not_found_does_not_linger_and_is_never_typed() {
     assert_eq!(done.reason, FlowReason::ActionError);
     assert!(done.message.contains("nothing to type"), "{}", done.message);
     assert!(rig.phone.done().is_empty());
+}
+
+/* ------------------------------ screenshot steps ------------------------------ */
+
+/// Keeps what it is given, or refuses.
+#[derive(Default)]
+struct Album {
+    kept: Mutex<Vec<ShotRequest>>,
+    refuse: bool,
+}
+
+impl ShotFactsSource for Album {
+    fn facts(&self) -> BoxFuture<'_, Result<ShotFacts, String>> {
+        Box::pin(async { Ok(ShotFacts { serial: "R5".into(), model: "SM-G935F".into(), device: "Desk phone".into() }) })
+    }
+    fn would_send(&self, _: &DiscordAsk) -> Fate {
+        Fate::new("skipped", "Discord is not set up".to_string())
+    }
+}
+
+impl ShotStore for Album {
+    fn keep<'a>(&'a self, shot: ShotRequest, _: &'a Arc<RunControl>) -> BoxFuture<'a, Result<adboard_protocol::FlowScreenshot, String>> {
+        Box::pin(async move {
+            if self.refuse {
+                return Err("the disk is full".into());
+            }
+            let kept = adboard_protocol::FlowScreenshot { id: "1".into(), path: shot.named.path(), tag: shot.named.stem.clone(), ..Default::default() };
+            self.kept.lock().unwrap().push(shot);
+            Ok(kept)
+        })
+    }
+}
+
+fn picture_action(change: serde_json::Value) -> Action {
+    let mut action = serde_json::json!({ "type": "screenshot" });
+    action.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+    serde_json::from_value(action).unwrap()
+}
+
+fn picture(id: &str, change: serde_json::Value) -> Step {
+    let mut step = Step::blank(id, StepKind::Action);
+    step.action = Some(picture_action(change));
+    step
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_screenshot_step_keeps_the_frame_it_looked_at_or_a_new_one() {
+    let rig = Rig::new(login_app((108, 240)));
+    let album = Arc::new(Album::default());
+    let mut seen = act("a", "Sign in");
+    seen.action = Some(picture_action(serde_json::json!({ "tag": "{model} {step}" })));
+    let mut fresh = act("b", "Sign in");
+    (fresh.label, fresh.action) = ("Again/..".into(), Some(picture_action(serde_json::json!({ "tag": "{device}_{step}", "reuseFrame": false, "subfolder": "{macro}" }))));
+    let plain = picture("c", serde_json::json!({ "sendToDiscord": true, "discordCaption": "{macro} on {device}", "discordCooldownSecs": 9 }));
+    let done = engine::run(run_spec(flow(vec![seen, fresh, plain])), rig.live().with_shots(album.clone(), album.clone()), rig.control.clone()).await;
+    assert_eq!(done.reason, FlowReason::Completed, "{done:?}");
+    assert_eq!(rig.phone.grabs.load(Ordering::SeqCst), 4, "one look, a look and a new picture, a new picture");
+    let kept = album.kept.lock().unwrap();
+    assert_eq!(kept.iter().take(2).map(|k| k.named.path()).collect::<Vec<_>>(), ["Screenshots/R5/SM-G935F step 1.png", "Screenshots/R5/Farm/Desk phone_Again__.png"]);
+    assert!(kept[2].named.stem.starts_with("Farm_step 3_"), "{}", kept[2].named.stem);
+    assert_eq!(crate::ocr::decode_png(&kept[0].png).unwrap().pixels, draw(&[block("Sign in", 0.6)], 108, 240).pixels);
+    assert_eq!((kept[0].discord.is_none(), kept[2].discord.clone()), (true, Some(DiscordAsk { caption: "Farm on Desk phone".into(), cooldown_secs: 9, ignore_quiet_hours: false })));
+    assert!(rig.phone.done().is_empty(), "nothing was sent to the phone");
+    assert_eq!(rig.trace.of("screenshot").len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dry_run_only_says_what_a_picture_would_be_called() {
+    let rig = Rig::new(Phone::still(vec![]));
+    let album = Arc::new(Album::default());
+    let done = engine::run(run_spec(flow(vec![picture("a", serde_json::json!({ "tag": "x", "sendToDiscord": true }))])), rig.dry().with_shots(album.clone(), album.clone()), rig.control.clone()).await;
+    assert_eq!(done.reason, FlowReason::Completed);
+    assert!(album.kept.lock().unwrap().is_empty());
+    let said = rig.trace.of("screenshot").remove(0);
+    assert_eq!((said.dry_run, said.detail.as_deref()), (true, Some("Screenshots/R5/x.png; Discord: skipped (Discord is not set up)")));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_picture_is_kept_when_it_is_old_the_phone_is_gone_or_the_run_was_stopped() {
+    let steps = || flow(vec![picture("a", serde_json::json!({}))]);
+    let play = |phone: Phone, stop: bool, refuse: bool| async move {
+        let rig = Rig::new(phone);
+        if stop {
+            rig.control.stop();
+        }
+        let album = Arc::new(Album { refuse, ..Default::default() });
+        let done = engine::run(run_spec(steps()), rig.live().with_shots(album.clone(), album.clone()), rig.control.clone()).await;
+        let kept = album.kept.lock().unwrap().len();
+        (done.reason, kept)
+    };
+    let mut old = Phone::still(vec![]);
+    old.age = Duration::from_secs(9);
+    let mut gone = Phone::still(vec![]);
+    gone.connected = false;
+    // The paused clock may not go back far enough for an old picture at once.
+    tokio::time::advance(Duration::from_secs(20)).await;
+    assert_eq!(play(old, false, false).await, (FlowReason::StaleFrame, 0));
+    assert_eq!(play(gone, false, false).await, (FlowReason::Offline, 0));
+    assert_eq!(play(Phone::still(vec![]), true, false).await, (FlowReason::Cancelled, 0));
+    assert_eq!(play(Phone::still(vec![]), false, true).await, (FlowReason::ActionError, 0));
+}
+
+#[test]
+fn screenshot_steps_are_checked() {
+    let check = |action: serde_json::Value| {
+        validate::parse(&serde_json::json!({ "schema": 2, "limits": { "maxSteps": 5, "maxRuntimeMs": 5000 }, "steps": [{ "id": "a", "kind": "action", "action": action }] })).map(|(_, warnings)| warnings)
+    };
+    let with = |key: &str, value: serde_json::Value| check(serde_json::json!({ "type": "screenshot", key: value }));
+    assert_eq!(check(serde_json::json!({ "type": "screenshot" })).unwrap(), []);
+    assert_eq!(with("tag", "{model}_{device}_{macro}_{step}_{date}_{ts}".into()).unwrap(), []);
+    assert!(with("tag", "{coins}".into()).unwrap()[0].message.contains("no step saves"));
+    let hook = "https://discord.com/api/webhooks/123456/abcdefghijklmnopqrstuvwxyz";
+    for (key, value) in [
+        ("tag", "a/b".into()), ("tag", "x".repeat(121).into()), ("tag", "a\nb".into()), ("subfolder", "../x".into()), ("subfolder", "/x".into()), ("subfolder", "a/b/c/d".into()),
+        ("discordCaption", "x".repeat(301).into()), ("discordCaption", hook.into()), ("discordCooldownSecs", 86_401.into()), ("discordCooldownSecs", serde_json::json!(-1)),
+        ("webhookUrl", hook.into()), ("url", hook.into()), ("headers", serde_json::json!({})),
+    ] {
+        let issues = with(key, value).expect_err(key);
+        assert!(!format!("{issues:?}").contains("abcdefghij"), "{issues:?}");
+    }
+    // A flow without the action is written as it always was.
+    let old = serde_json::to_string(&flow(vec![key("a", "BACK")])).unwrap();
+    assert!(!old.contains("screenshot") && !old.contains("discord"));
 }

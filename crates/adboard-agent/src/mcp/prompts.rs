@@ -142,9 +142,12 @@ pub async fn get(cx: &Context, caller: &Caller, name: &str, arguments: Option<&J
             steps.add(true, "dump_ui_hierarchy", format!("Look at phone {phone}: dump_ui_hierarchy (compact), read_screen, and screenshot where you need to see it."));
             steps.add(true, "", "Prefer steps that find a uiNode element, else text (locate_text to check it), else a picture (match_template). Avoid fixed positions and fixed waits.".into());
             steps.add(drive, "tap_text", "Walk through the goal on the phone once with tap_element or tap_text, noting each screen; wait with wait_for_element or wait_for_text.".into());
+            steps.add(true, "", "To keep a picture at a point that matters, use the action {\"type\":\"screenshot\"}. tag names the file and may use {model}, {device}, {macro}, {step}, {date}, {ts} and values saved by saveText steps, such as \"{model}_{level}_{ts}\"; subfolder puts it in folders inside the phone's own. Values are made safe for file names. sendToDiscord, with discordCaption and discordCooldownSecs, sends it to the Discord webhook set in ADBoard's settings: never put an address or a token in a macro.".into());
             steps.add(admin, "validate_flow", "Write the flow (schema v2, see get_macro on an existing one) and check it with validate_flow.".into());
-            steps.add(admin && control, "save_macro", "Save it with save_macro (saving starts nothing), then start_macro with dryRun true and follow it with get_runs.".into());
+            steps.add(admin && control, "save_macro", "Save it with save_macro (saving starts nothing), then start_macro with dryRun true and follow it with get_runs. A dry run writes no file and sends nothing to Discord: it says what each picture would be called.".into());
             steps.add(true, "", "Say what the macro does, what it could get wrong, and ask before any live run.".into());
+            steps.add(true, "get_events", "After a live run with screenshots, get_events (category \"macro\") lists each as macro.screenshot with its path and discordStatus.".into());
+            steps.add(admin, "read_file", "read_file (encoding base64) reads one from the Files folder.".into());
             format!("Build a flow macro on phone {phone} for this goal, as given by the user: {}", serde_json::to_string(&goal).unwrap_or_default())
         }
         _ => {

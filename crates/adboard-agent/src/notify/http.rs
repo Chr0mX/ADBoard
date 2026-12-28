@@ -42,6 +42,16 @@ impl Request {
         Self { url: url.into(), headers: vec![("Content-Type".into(), "application/json".into())], body: serde_json::to_vec(body).unwrap_or_default() }
     }
 
+    /// `multipart/form-data`: the JSON as `payload_json`, and one file. `name` is used as it is: ASCII, no quotes.
+    pub fn with_file(url: impl Into<String>, body: &Value, name: &str, mime: &str, file: &[u8]) -> Self {
+        let boundary = format!("adboard-{}", uuid::Uuid::new_v4().simple());
+        let mut out = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{body}\r\n").into_bytes();
+        out.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n").into_bytes());
+        out.extend_from_slice(file);
+        out.extend(format!("\r\n--{boundary}--\r\n").into_bytes());
+        Self { url: url.into(), headers: vec![("Content-Type".into(), format!("multipart/form-data; boundary={boundary}"))], body: out }
+    }
+
     pub fn header(mut self, name: &str, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
         self

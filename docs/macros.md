@@ -123,10 +123,10 @@ The mock fleet (`ADBOARD_FORCE_MOCK=1`) has no screens: every mock phone "shows"
 |---|---|
 | **Wait for something, then act** | looks until it shows, then taps or long-presses it (with an offset), saves its text, or does another action |
 | **Check the screen** | passes when something is shown, or is gone. Put it after an important tap to confirm it worked |
-| **Act without reading** | tap a spot, swipe, type text, press a key, open an app, wait |
+| **Act without reading** | tap a spot, swipe, type text, press a key, open an app, wait, save a screenshot |
 | **Branch** | up to 10 rules tried in order on each look; the first one found decides where to go |
 
-Actions are: tap or long press what was found, save its text, tap, swipe, type text (up to 300 bytes, no line breaks), press a key (from a fixed list; `POWER` is left out, use `SLEEP` / `WAKEUP`), open an app, wait, nothing. Text is typed over the scrcpy control socket, never through a shell.
+Actions are: tap or long press what was found, save its text, tap, swipe, type text (up to 300 bytes, no line breaks), press a key (from a fixed list; `POWER` is left out, use `SLEEP` / `WAKEUP`), open an app, wait, [save a screenshot](#screenshots), nothing. A branch has rules only: let a rule go to the step that acts. Text is typed over the scrcpy control socket, never through a shell.
 
 ### Text, picture or app element
 
@@ -155,6 +155,31 @@ All three work in steps, branch rules, **Record**, **Dry run** and on phones of 
 - Values are typed over the scrcpy control socket like other text. They are not filled into app names, activities or anything else that reaches a shell.
 - They live as long as the run. The run's status and the trace show them.
 
+### Screenshots
+
+**Save a screenshot** keeps a PNG of the screen in Files, always in the phone's own folder: `Screenshots/<serial>/<folder>/<name>.png`. It works in both kinds of step that act. Recorded (v1) macros do not have it: use **Make a flow copy**.
+
+| Setting (field) | Meaning |
+|---|---|
+| **File name** (`tag`) | up to 120 characters; empty is `{macro}_{step}_{ts}` |
+| **Folder** (`subfolder`) | up to 3 folders inside the phone's own, such as `{macro}/{date}` |
+| **Use the picture this step looked at** (`reuseFrame`, on) | keeps the picture the text or element was found on, if it is younger than **Oldest screenshot**. Off, or in a step that does not look, a new one is taken. A picture an earlier step looked at is never used: the screen may have changed since |
+| **Send it to Discord** (`sendToDiscord`, off) | see [Screenshots on Discord](monitoring.md#screenshots-from-macros) |
+| **Caption** (`discordCaption`) | up to 300 characters |
+| **At most one every** (`discordCooldownSecs`, 0) | for this step on each phone, up to 86400 s |
+| **Send during quiet hours** (`ignoreQuietHours`, off) | |
+
+Name, folder and caption can use `{model}`, `{device}`, `{macro}`, `{step}` (its name, or `step 3`), `{date}` (`2026-01-31`), `{ts}` (`20260131-142530`, this computer's clock) and [saved values](#saved-values). `{model}` is the real hardware (`SM-G935F`), not what a custom ROM claims; when only the claim is known to be wrong it is the phone's name.
+
+- What is filled in can come from an app's screen, so it is made safe: `/ \ : * ? " < > |`, control characters and `..` become `_`, invisible characters go, a value is cut at 60 bytes and a name at 120, and names Windows reserves (`CON`, `NUL`, `COM1`) get a `_` in front. A value never adds a folder.
+- A file is never replaced: a name that is taken gets `_2`, `_3`. It appears whole or not at all.
+- ADBoard deletes no screenshots. When a phone's folder holds 5000 files the step fails and says so; `ADBOARD_MACRO_SCREENSHOT_LIMIT` changes the number, 0 turns it off.
+- A picture that cannot be taken or saved ends the step with an error, which **On an error** decides about. Discord never fails a step.
+- **Dry run** takes the picture too, so it fails where a run would, but writes no file and sends nothing. The trace says what the file would be called and whether it would be sent. A name that is taken is not noticed.
+- A virtual display and an iPhone are refused, as ADB cannot take their picture.
+- A webhook address or any other unknown field in the step is refused. Discord is set up in Settings only.
+- Who has Control on a phone may fetch its screenshots, also from these folders.
+
 ### Trying again
 
 Each step that looks has **Keep looking for** (0 looks once), **Look every**, **Retries** and **Wait before retry** (doubled each time). It ends with one of **Next step**, **Go to step**, **End the run (done)** or **Fail the run**, separately for success, timeout and error.
@@ -176,7 +201,7 @@ A run ends with one reason: `completed`, `aborted`, `ocrTimeout`, `staleFrame`, 
 
 **Record** freezes the phone's screen. Click a text to add "wait for it, then tap it"; click elsewhere for a fixed tap; hold for a long press; drag for a swipe. **Find it again by** says how the recorded step finds its target: with **Picture** a click cuts a small square around it, with **App element** it names the element under it (its id if that is unique, else with its text). **Picks an area** drags a rectangle: to read only there, or to cut exactly that as the picture; **Use for step N** (or rule N of a branch) puts it into the selected step. **Find step N** looks for the selected step on the frozen screen and draws every place with its likeness. The agent does all of this with the same crop, reading and matching a run uses. With **Send to phone** (on by default) the gesture is also sent, so you can record the next screen.
 
-**Dry run** plays the whole flow (looks, matches, saved values, retries, timeouts, branches) and draws what it found and where it would touch, but sends nothing. It cannot change the screen, so steps that wait for a later screen time out; use **Test from step N** for those.
+**Dry run** plays the whole flow (looks, matches, saved values, retries, timeouts, branches) and draws what it found and where it would touch, but sends nothing and writes no file. It cannot change the screen, so steps that wait for a later screen time out; use **Test from step N** for those.
 
 The studio keeps your edits as a draft until **Save** (one version per save). **Export flow JSON** / **Import flow JSON** move a flow between macros or ADBoards; a saved flow is also part of the usual macro export, as format 3 (older ADBoards refuse it rather than drop it).
 

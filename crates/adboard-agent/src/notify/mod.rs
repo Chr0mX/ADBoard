@@ -20,6 +20,7 @@ mod channels;
 mod discord;
 mod http;
 mod push;
+pub mod shots;
 
 pub(crate) use discord::{validate_webhook, webhook_hint};
 pub(crate) use http::{parse_reply, tls_config, Reply};
@@ -280,6 +281,11 @@ impl Settings {
     /// Do the rules let `event` out (before quiet hours and the cooldown)?
     pub fn wants(&self, event: &Event) -> bool {
         if event.category == "notification" {
+            return false;
+        }
+        // A picture is saved because a macro was told to: it goes to Discord when its step says so (`shots`). One that
+        // could not be saved is an alert like any other.
+        if event.kind == "macro.screenshot" && event.severity < Severity::Warning {
             return false;
         }
         // The end of an alarm goes out whenever its start (a warning) did.
@@ -669,6 +675,7 @@ pub fn start(host: String) {
     if n.queues.set(queues).is_err() {
         return;
     }
+    shots::start(host.clone());
     for (channel, rx) in workers {
         tokio::spawn(work(channel, rx, host.clone()));
     }

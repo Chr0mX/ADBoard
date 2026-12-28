@@ -8,7 +8,7 @@ use super::schema::{Point, TemplateSpec};
 use super::template;
 use crate::macro_runner::RunControl;
 use crate::ocr::{self, Area, RgbImage, TextEngine, TextLine};
-use adboard_protocol::FlowEvent;
+use adboard_protocol::{FlowEvent, FlowScreenshot};
 use futures_util::future::BoxFuture;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -35,6 +35,27 @@ pub enum FrameError {
 pub trait FrameProvider: Send + Sync {
     fn connected(&self) -> BoxFuture<'_, bool>;
     fn grab(&self) -> BoxFuture<'_, Result<Frame, FrameError>>;
+
+    /// A PNG of the screen, to keep. Here also for a phone whose pictures another host reads.
+    fn picture(&self) -> BoxFuture<'_, Result<Shown, FrameError>> {
+        Box::pin(async move {
+            let frame = self.grab().await?;
+            let pixels = frame.pixels.ok_or_else(|| FrameError::Failed("there is no picture".into()))?;
+            Ok(Shown { png: encode(pixels).await.map_err(FrameError::Failed)?, captured_at: frame.captured_at })
+        })
+    }
+}
+
+/// A screenshot as a file holds it.
+pub struct Shown {
+    pub png: Vec<u8>,
+    /// When the capture started.
+    pub captured_at: Instant,
+}
+
+/// A frame as a PNG.
+pub async fn encode(pixels: Arc<RgbImage>) -> Result<Vec<u8>, String> {
+    tokio::task::spawn_blocking(move || crate::imaging::encode_png(&pixels)).await.map_err(|e| e.to_string())?
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,4 +163,60 @@ impl ActionSink for DryRunSink {
 
 pub trait EventEmitter: Send + Sync {
     fn emit(&self, event: FlowEvent);
+}
+
+/// What a screenshot step can say about the phone.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ShotFacts {
+    pub serial: String,
+    /// What the hardware is, never what a ROM pretends it is.
+    pub model: String,
+    pub device: String,
+}
+
+/// What a screenshot step asks Discord for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiscordAsk {
+    pub caption: String,
+    pub cooldown_secs: u64,
+    pub ignore_quiet_hours: bool,
+}
+
+/// What became of the wish to send a picture, and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fate {
+    pub status: String,
+    pub reason: Option<String>,
+}
+
+impl Fate {
+    pub fn new(status: &str, reason: impl Into<Option<String>>) -> Self {
+        Self { status: status.into(), reason: reason.into() }
+    }
+}
+
+/// A picture to keep, with its name filled in.
+pub struct ShotRequest {
+    pub png: Vec<u8>,
+    pub named: super::shots::Named,
+    pub facts: ShotFacts,
+    pub device_id: String,
+    pub run_id: String,
+    pub macro_id: String,
+    pub macro_name: String,
+    pub step_id: String,
+    pub step: String,
+    pub discord: Option<DiscordAsk>,
+}
+
+/// The part of keeping pictures a dry run may have: it only looks.
+pub trait ShotFactsSource: Send + Sync {
+    fn facts(&self) -> BoxFuture<'_, Result<ShotFacts, String>>;
+    /// What would become of a picture for Discord now.
+    fn would_send(&self, ask: &DiscordAsk) -> Fate;
+}
+
+/// Keeps pictures, and hands them to Discord without waiting for it.
+pub trait ShotStore: Send + Sync {
+    fn keep<'a>(&'a self, shot: ShotRequest, control: &'a Arc<RunControl>) -> BoxFuture<'a, Result<FlowScreenshot, String>>;
 }

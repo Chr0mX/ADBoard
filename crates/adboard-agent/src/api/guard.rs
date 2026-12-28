@@ -289,21 +289,31 @@ impl Ctx {
     }
 }
 
-/// The phone a capture file belongs to: `Screenshots/<serial>/<file>` or `Recordings/<serial>/<file>`, exactly, with no
-/// way to wander out of that folder. Anything else is not a capture.
+/// The folder of the phone a capture file belongs to: `Screenshots/<serial>/<file>`, with the few folders a macro may
+/// put in between, or `Recordings/<serial>/<file>`, with no way to wander out of that folder. Anything else is not a
+/// capture.
 fn capture_serial(path: &str) -> Option<String> {
     if path.contains(['\\', '\0']) {
         return None;
     }
     let parts: Vec<&str> = path.split('/').collect();
     match parts.as_slice() {
-        ["Screenshots" | "Recordings", serial, file]
-            if !serial.is_empty() && !file.is_empty() && ![*serial, *file].iter().any(|p| *p == "." || *p == "..") =>
+        [kind @ ("Screenshots" | "Recordings"), serial, folders @ .., _]
+            if folders.len() <= if *kind == "Screenshots" { crate::flow::schema::MAX_SUBFOLDERS } else { 0 }
+                && !parts[1..].iter().any(|p| p.is_empty() || *p == "." || *p == "..") =>
         {
             Some((*serial).to_string())
         }
         _ => None,
     }
+}
+
+/// The serial a capture folder stands for: the same, unless this computer cannot have a folder of that name.
+async fn phone_of_folder(state: &AppState, folder: String) -> String {
+    if state.phone_id(&folder).await.is_some() {
+        return folder;
+    }
+    state.list_devices().await.into_iter().map(|d| d.serial).find(|serial| crate::flow::shots::serial_folder(serial) == folder).unwrap_or(folder)
 }
 
 fn query_param(uri: &axum::http::Uri, name: &str) -> Option<String> {
@@ -357,7 +367,7 @@ pub(super) async fn authorize(State(state): State<AppState>, request: Request, n
         },
         Class::CaptureFile => match capture_serial(&query_param(request.uri(), "path").unwrap_or_default()) {
             // Taking a screenshot or recording needs Control, and so does fetching what it produced.
-            Some(serial) => ctx.phone(&state, &serial, Level::Control, &action).await,
+            Some(folder) => ctx.phone(&state, &phone_of_folder(&state, folder).await, Level::Control, &action).await,
             None => ctx.require_admin(&action),
         },
         Class::UploadAdmin => match &ctx.principal {
@@ -647,8 +657,9 @@ mod tests {
     fn only_a_phones_own_capture_files_name_a_phone() {
         assert_eq!(capture_serial("Screenshots/R5CW90ABC1/1700000000.png").as_deref(), Some("R5CW90ABC1"));
         assert_eq!(capture_serial("Recordings/R5CW90ABC1/1.mp4").as_deref(), Some("R5CW90ABC1"));
+        assert_eq!(capture_serial("Screenshots/R5CW90ABC1/Farm/2026-01-02/a.png").as_deref(), Some("R5CW90ABC1"), "folders of a screenshot step");
         for bad in [
-            "", "Screenshots", "Screenshots/R5", "Screenshots/R5/", "Screenshots//a.png", "Screenshots/R5/a/b.png",
+            "", "Screenshots", "Screenshots/R5", "Screenshots/R5/", "Screenshots//a.png", "Screenshots/R5/a/b/c/d/e.png", "Screenshots/R5/a/../b.png", "Screenshots/R5/../S2/b.png", "Screenshots/R5//b.png", "Recordings/R5/a/b.mp4",
             "Downloads/R5/a.png", "screenshots/R5/a.png", "/Screenshots/R5/a.png", "Screenshots/../x.png", "Screenshots/R5/..",
             "Screenshots/./a.png", "Screenshots\\R5\\a.png", "Screenshots/R5/a\0.png", "APKs/x.apk",
         ] {

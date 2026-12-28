@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { GhostButton, Segmented } from "@/components/adboard/macros/fields";
 import { LivePreview, MacroPreview } from "@/components/adboard/macros/preview";
 import { fieldClass } from "@/components/adboard/macros/text-step";
+import { DiscordBadge } from "@/components/adboard/screenshot-result";
 import { useFlowDraft } from "@/components/adboard/macros/flow-draft";
 
 /** What a recording picked up, waiting to be added. */
@@ -127,6 +128,8 @@ function describe(event: FlowEvent): string {
       return `${at}saved ${event.detail ?? "a value"}`;
     case "action":
       return `${at}${event.dryRun ? "would " : ""}${event.action}${event.target ? ` at ${percent(event.target.x)}, ${percent(event.target.y)}` : ""}`;
+    case "screenshot":
+      return `${at}${event.dryRun ? "would save" : "saved"} ${event.detail ?? "a screenshot"}`;
     case "retrying":
       return `${at}retry ${event.retry}: ${event.detail ?? ""}`;
     case "finished":
@@ -666,6 +669,19 @@ export function FlowStage({
               {shown.frameAgeMs !== undefined ? ` · screenshot ${(shown.frameAgeMs / 1000).toFixed(1)} s old` : ""}
             </p>
           )}
+          {mine?.screenshots?.length ? (
+            <ul className="flex max-h-40 flex-col gap-1 overflow-y-auto" data-flow-shots>
+              {mine.screenshots.map((shot, i) => (
+                <li key={shot.id ?? `${shot.path}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="min-w-0 break-all font-mono text-meta text-[var(--pc-ink)]">
+                    {mine.dryRun ? "Would save " : ""}
+                    {shot.path}
+                  </span>
+                  <DiscordBadge shot={shot} />
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {events.length > 0 && (
             <ol className="max-h-32 overflow-y-auto font-mono text-meta text-[var(--pc-muted)]" data-flow-trace>
               {events.slice(-12).map((event, i) => (

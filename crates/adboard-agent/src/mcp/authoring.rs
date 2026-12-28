@@ -52,6 +52,10 @@ pub struct SaveMacroArgs {
     pub target_ids: Option<Vec<String>>,
     /// The macro's `updatedAt` from get_macro: refuse when somebody changed the macro since.
     pub if_updated_at: Option<u64>,
+    /// Start it again by itself after ADBoard was restarted while it played. Unchanged when left out; off for a new
+    /// macro.
+    #[serde(alias = "resumeAfterRestart")]
+    pub resume_on_restart: Option<bool>,
 }
 
 fn caller(context: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
@@ -145,6 +149,17 @@ struct Change<'a> {
     flow: Value,
 }
 
+/// Written only when it is on, as the web app does.
+fn set_resume(tab: &mut Value, wanted: Option<bool>) {
+    match wanted {
+        Some(true) => tab["resumeOnRestart"] = json!(true),
+        Some(false) => {
+            tab.as_object_mut().map(|t| t.remove("resumeOnRestart"));
+        }
+        None => {}
+    }
+}
+
 /// The library with this change made, and the macro it made or changed.
 fn apply(library: &Value, change: &Change<'_>, new_id: &str, now: u64) -> Result<(Value, Value), ToolError> {
     let args = change.args;
@@ -175,6 +190,7 @@ fn apply(library: &Value, change: &Change<'_>, new_id: &str, now: u64) -> Result
             if let Some(targets) = &args.target_ids {
                 tab["targetIds"] = json!(targets);
             }
+            set_resume(tab, args.resume_on_restart);
             tab.clone()
         }
         None => {
@@ -184,11 +200,12 @@ fn apply(library: &Value, change: &Change<'_>, new_id: &str, now: u64) -> Result
             let name = free_name(&name.ok_or_else(|| ToolError::invalid("a new macro needs a name"))?, tabs, None);
             flow["revision"] = json!(1);
             // What the web UI makes for a new flow.
-            let tab = json!({
+            let mut tab = json!({
                 "id": new_id, "name": name, "reference": { "width": 1080, "height": 2400 }, "scale": "stretch", "orientation": "any",
                 "stop": { "mode": "cycles", "seconds": 300, "cycles": 1 }, "jitterPx": 0, "steps": [], "targetIds": args.target_ids.clone().unwrap_or_default(),
                 "notes": "", "flow": flow, "createdAt": now, "updatedAt": now,
             });
+            set_resume(&mut tab, args.resume_on_restart);
             tabs.push(tab.clone());
             tab
         }
@@ -225,7 +242,7 @@ async fn save(cx: &Context, caller: &Caller, mut args: SaveMacroArgs) -> ToolRes
             Ok(rev) => {
                 return Ok(CallToolResult::structured(json!({
                     "macroId": tab["id"], "name": tab["name"], "created": args.macro_id.is_none(), "updatedAt": tab["updatedAt"],
-                    "targetIds": tab["targetIds"], "libraryRevision": rev,
+                    "targetIds": tab["targetIds"], "resumeOnRestart": tab.get("resumeOnRestart") == Some(&json!(true)), "libraryRevision": rev,
                     // The version Versions (or list_macro_revisions) goes back to.
                     "previousRevision": (current.rev > 0).then_some(current.rev),
                     "warnings": warnings,
@@ -281,7 +298,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Save a flow as a new macro, or change an existing flow macro. The flow is checked first and refused with its errors; the library's earlier version is kept. Read the macro with get_macro before changing it and send the whole flow back: pictures stay as their kept:… name. Nothing is started. Needs a Global Admin."
+        description = "Save a flow as a new macro, or change an existing flow macro. The flow is checked first and refused with its errors; the library's earlier version is kept. Read the macro with get_macro before changing it and send the whole flow back: pictures stay as their kept:… name. Nothing is started. resumeOnRestart makes it start again after ADBoard was restarted. Needs a Global Admin."
     )]
     async fn save_macro(&self, Parameters(args): Parameters<SaveMacroArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { save(&self.cx, &caller(&context)?, args).await }.await)

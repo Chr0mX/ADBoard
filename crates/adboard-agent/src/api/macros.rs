@@ -186,17 +186,7 @@ pub(super) struct CronQuery {
 pub(super) async fn macro_cron_preview(Query(query): Query<CronQuery>) -> Response {
     match crate::cron::parse(&query.expr) {
         Ok(cron) => {
-            let mut next = Vec::new();
-            let mut after = crate::macro_runner::now_ms();
-            for _ in 0..query.count.unwrap_or(3).clamp(1, 10) {
-                match crate::cron::next_local(&cron, after) {
-                    Some(t) => {
-                        next.push(t);
-                        after = t;
-                    }
-                    None => break,
-                }
-            }
+            let next = crate::cron::next_times(&cron, crate::macro_runner::now_ms(), query.count.unwrap_or(3).clamp(1, 10));
             Json(serde_json::json!({ "next": next, "utcOffsetMinutes": crate::cron::local_offset_minutes() })).into_response()
         }
         Err(error) => auth_error(StatusCode::BAD_REQUEST, &error),

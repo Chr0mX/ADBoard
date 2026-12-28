@@ -381,6 +381,9 @@ pub struct RunSnapshot {
     /// Values stored by Read text steps.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub vars: BTreeMap<String, String>,
+    /// The newest pictures its screenshot steps kept, oldest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub screenshots: Vec<adboard_protocol::FlowScreenshot>,
     /// A flow run's last event (the overlay draws from it).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flow: Option<FlowEvent>,
@@ -1325,6 +1328,7 @@ pub(crate) fn new_snapshot(tab: &MacroTab, device: &RunDevice) -> RunSnapshot {
         last_gestures: Vec::new(),
         text: None,
         vars: BTreeMap::new(),
+        screenshots: Vec::new(),
         flow: None,
         dry_run: false,
     }
@@ -1526,6 +1530,8 @@ impl MacroRuns {
         let finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
         out.extend(finished.iter().filter(|(id, _)| !live.contains_key(*id)).map(|(_, s)| s.clone()));
         out.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+        // Discord answers after the step, and sometimes after the run.
+        out.iter_mut().flat_map(|run| run.screenshots.iter_mut()).for_each(crate::notify::shots::refresh);
         RunsView { version: self.version.load(Ordering::SeqCst), runs: out, paused }
     }
 

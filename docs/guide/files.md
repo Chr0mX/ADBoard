@@ -52,7 +52,7 @@ Dragging does the same: files from **This PC** to the phone's pane are sent to t
 
 ## Where screenshots and recordings land
 
-The **Screenshot** step of Shell Automation saves to **Screenshots**, in a folder named after the phone's serial. **Start screen recording** records on the phone itself, in its Movies folder; **Save to PC** brings a recording here.
+The **Screenshot** step of Shell Automation saves to **Screenshots**, in a folder named after the phone's serial. So does the **Save a screenshot** action of a flow macro, in folders of its own inside it if you want. **Start screen recording** records on the phone itself, in its Movies folder; **Save to PC** brings a recording here.
 
 **APKs** also holds the Shizuku-Next release that Auto-install Shizuku downloaded.
 

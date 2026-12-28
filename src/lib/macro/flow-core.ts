@@ -184,6 +184,8 @@ export function actionSummary(action: FlowAction | undefined): string {
       return `wait ${action.ms / 1000} s`;
     case "saveText":
       return `save it as {${action.variable || "…"}}`;
+    case "screenshot":
+      return action.sendToDiscord ? "save a screenshot, send it to Discord" : "save a screenshot";
     case "none":
       return "continue";
   }

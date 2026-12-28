@@ -63,10 +63,12 @@ answer! {
     struct QueueItem { id: String, macro_id: String, name: Option<Value>, state: Option<Value> }
     struct PhoneEntry { name: String, kind: String, size: Option<u64>, mtime: Option<i64>, permissions: Option<String> }
     struct FileEntry { name: String, path: String, dir: bool, size: u64 }
-    struct MacroSummary { id: Option<Value>, name: Option<Value>, kind: String, steps: usize, target_ids: Value }
+    struct MacroSummary { id: Option<Value>, name: Option<Value>, kind: String, format: Value, steps: usize, resume_on_restart: bool, target_ids: Value }
     struct Revision { rev: u64, saved_at: u64, items: usize }
     struct Crash { at: u64, last_at: Option<u64>, times: u64, device_id: Option<String>, device_name: Option<String>, package_name: String, native: bool, trace_hidden: bool, trace: Option<String> }
     struct Schedule { id: Option<Value>, kind: Option<Value>, enabled: Option<Value>, at: Option<Value>, every_minutes: Option<Value>, cron: Option<Value>, event: Option<Value>, last_run_at: Option<Value>, last_result: Option<Value>, target: Object, next_run_at: Option<u64>, webhook: bool }
+    struct Assignment { device_id: String, device_name: Option<String>, macro_id: String, macro_name: Option<Value> }
+    struct Hook { schedule_id: String, schedule_exists: bool, enabled: bool, macro_id: Option<String> }
     struct Counts { total: usize, online: usize }
     struct Referenced { queue_items: usize, schedules: usize }
 
@@ -107,6 +109,11 @@ answer! {
     struct Deleted { deleted: bool, macro_id: String, name: Option<Value>, stopped_run: bool, library_revision: u64, previous_revision: u64, referenced_by: Referenced }
     struct RolledBack { macro_id: String, name: Option<Value>, restored_from: u64, recreated: bool, updated_at: u64, library_revision: u64, previous_revision: u64 }
     struct Schedules { schedules: Vec<Schedule> }
+    struct CronTimes { expression: String, next: Vec<u64>, utc_offset_minutes: i64 }
+    struct Converted { macro_id: String, saved: bool, flow: Object, warnings: Option<Vec<Value>> }
+    struct Assignments { assignments: Vec<Assignment> }
+    struct Assigned { device_id: String, macro_id: Option<String>, previous_macro_id: Option<String> }
+    struct Hooks { hooks: Vec<Hook> }
     struct Queue { items: Vec<QueueItem>, running: bool, index: usize, stopped: Option<bool> }
     struct Sessions { sessions: Vec<Session> }
     struct OneSession { session: Session }
@@ -119,7 +126,7 @@ answer! {
     struct Pushed { ok: bool, device_id: String, bytes: usize, output: Option<String> }
     struct Pulled { ok: bool, device_id: String, file: String, bytes: u64 }
     struct Installed { ok: bool, device_id: String, file: String, bytes: usize, output: Option<String> }
-    struct Saved { macro_id: String, name: String, created: bool, updated_at: u64, target_ids: Value, library_revision: u64, previous_revision: Option<u64>, warnings: Vec<Value> }
+    struct Saved { macro_id: String, name: String, created: bool, updated_at: u64, target_ids: Value, resume_on_restart: bool, library_revision: u64, previous_revision: Option<u64>, warnings: Vec<Value> }
     // As a task it answers when the recording has ended, with the last three too.
     struct RecordingStarted { recording_id: String, device_id: String, started_at_ms: u64, max_duration_secs: u64, phone_path: Option<String>, path: Option<String>, simulated: Option<bool>, stopped: Option<bool>, duration_ms: Option<u64>, bytes: Option<u64> }
     struct RecordingStopped { device_id: String, stopped: bool, recording_id: Option<String>, path: Option<String>, duration_ms: Option<u64>, bytes: Option<u64>, phone_path: Option<String>, started_elsewhere: Option<bool>, simulated: Option<bool> }
@@ -234,6 +241,12 @@ pub fn entry(tool: &str) -> Option<Entry> {
         "rollback_macro" => of::<RolledBack>(REPLACE),
         "save_macro" => of::<Saved>(REPLACE),
         "list_schedules" => of::<Schedules>(LOOK),
+        "check_cron" => of::<CronTimes>(LOOK),
+        "convert_macro_to_flow" => of::<Converted>(LOOK),
+        "list_macro_assignments" => of::<Assignments>(LOOK),
+        // The phone's earlier choice is gone.
+        "set_macro_assignment" => of::<Assigned>(REMOVE),
+        "list_macro_hooks" => of::<Hooks>(LOOK),
         // It can start every macro in the queue, and clear it.
         "manage_macro_queue" => of::<Queue>(INPUT),
 

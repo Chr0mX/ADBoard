@@ -53,7 +53,7 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 
 | Needs | Tools |
 |---|---|
-| View on the phone | `list_devices`, `get_device`, `get_device_info`, `find_model` (no phone needed), `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls` |
+| View on the phone | `list_devices`, `get_device`, `get_device_info`, `find_model` (no phone needed), `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls`, `list_macro_assignments` |
 | Control on the phone | `screenshot`, `start_macro` (dry run), `stop_run` |
 | Control on the phone **and** Allow control | `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `tap_text`, `tap_element`, `gesture`, `start_macro` with `dryRun: false`, `pause_run` and `resume_run` with `deviceId`, `start_recording`, `stop_recording` |
 | Control on **every** phone named **and** Allow control | `start_follow` |
@@ -61,8 +61,8 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 | Full Admin on the whole phone | `list_device_files` |
 | Full Admin on the whole phone **and** Allow control | `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `run_shell` |
 | Any account, about its own follow session (a Global Admin: any) | `get_follow_sessions`; with Allow control, `stop_follow` and `resolve_follow_pause` |
-| Global Admin | `validate_flow`, `list_macro_revisions`, `list_files`, `read_file`, `list_schedules`, `manage_macro_queue` with `list`, `list_hosts`, `get_host_health`, `get_auto_rules`, `match_template` with `templatePath` |
-| Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro`, `delete_file`, `rename_file`, `set_wallpaper`, `delete_macro`, `rollback_macro`, `manage_macro_queue` (every other action), `pause_run` and `resume_run` with `tabId` |
+| Global Admin | `validate_flow`, `list_macro_revisions`, `list_files`, `read_file`, `list_schedules`, `check_cron`, `convert_macro_to_flow`, `list_macro_hooks`, `manage_macro_queue` with `list`, `list_hosts`, `get_host_health`, `get_auto_rules`, `match_template` with `templatePath` |
+| Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro`, `delete_file`, `rename_file`, `set_wallpaper`, `delete_macro`, `rollback_macro`, `set_macro_assignment`, `manage_macro_queue` (every other action), `pause_run` and `resume_run` with `tabId` |
 
 A phone the account may not see answers `notFound`, the same as a phone that is not there. Permissions are checked on the server for every call; what a tool says about itself (below) and what a client sends along decide nothing.
 
@@ -114,10 +114,19 @@ The four that change an app are refused while a macro runs on the phone or one o
 | Tool | Arguments | Answers with, or does |
 |---|---|---|
 | `get_device_info` | `deviceId`, `refresh` | what **Device → Information** shows (`model` is the hardware; `spoofed`, `romModel`, `vendorModel` and `modelCheck` say when a custom ROM names another phone; `hardware` is what the kernel and drivers show): identity, screen, battery and power, temperature, memory, storage, uptime, network, connection and Shizuku, `lastSeen`, and `offline` or `stale` (read more than 10 minutes ago) |
+| `list_macros` | none | each macro's `id`, `name`, `kind` (`flow` or `recorded`), `format` (the flow's schema, 2; 1 for a recorded one), `steps`, `resumeOnRestart` and `targetIds` |
+| `get_macro` | `macroId` | the whole macro, always with `resumeOnRestart`. `adboard://macros/{id}` is the same |
+| `start_macro` | `deviceId`, `macroId`, `dryRun` (true), `fromStepId`, `onlyStepId` | plays a macro, from a step, or one step alone |
+| `get_runs` | `deviceId` | live and last runs: `vars` (saved values), `screenshots` (the newest 10: `path`, `tag`, `at`, `bytes`, `discordStatus`, `discordReason`) and the latest `events` |
 | `pause_run`, `resume_run` | `deviceId` or `tabId` (one of them) | pauses or continues the run on a phone, or a macro on every phone it plays on |
 | `delete_macro` | `macroId`, `stopActive`, `ifUpdatedAt` | deletes a saved macro. The library's earlier version goes to `backups/history/` and the macro's file to `backups/deleted/`. A playing macro is refused (`deviceBusy`) unless `stopActive` is true |
 | `rollback_macro` | `macroId`, `revision` | puts one macro back as it was in a revision from `list_macro_revisions`, also a deleted one. The present version is kept, so it can be undone the same way |
 | `list_schedules` | none | each schedule (once, every, cron, event): on or off, what it plays, when next, how it went last |
+| `check_cron` | `expression`, `count` (3, at most 10) | the `next` times in milliseconds since 1970 and the clock's `utcOffsetMinutes`; a wrong expression is `invalidArgs` with the reason |
+| `convert_macro_to_flow` | `macroId` of a recorded macro | the `flow` it would become and `warnings`. Nothing is saved: pass the flow to `save_macro`. Steps that cannot be converted (several fingers) answer `validationFailed` and are listed in `refused` |
+| `list_macro_assignments` | none | which macro each phone plays when it is started without naming one, for the phones you may see |
+| `set_macro_assignment` | `deviceId`, `macroId` (none clears it) | chooses it. Starts nothing |
+| `list_macro_hooks` | none | the schedules that have a web address: `scheduleId`, `scheduleExists`, `enabled`, `macroId`. Never the key: ADBoard keeps only its hash, and does not note when an address was made |
 | `manage_macro_queue` | `action` (`list`, `add`, `remove`, `reorder`, `clear`, `start`, `stop`), `macroId`, `position`, `itemId`, `itemIds` | the queue of **Macros**, at most 100 items. It plays through the same runner, so one run per phone holds |
 
 ## Leader and followers
@@ -202,23 +211,26 @@ These only look, and their answers are bounded. Times are milliseconds since 197
 - `get_events` also takes `device` for `deviceId` and `run` for `runId`. `category` can be several with commas: `device`, `macro`, `app`, `scrcpy`, `health`, `adb`, `system`, `notification`.
 - A Standard User gets the events and crashes of the phones they may see, and is not told how many others there are. Events about ADBoard itself are for Global Admins only.
 - What a command printed on a phone, and a crash's stack trace, come from the phone's shell and log. Without Full Admin on that phone they are left out and the entry says `detailHidden` or `traceHidden`. One entry's details are cut at 1,500 characters.
+- A saved screenshot is a `macro.screenshot` event with `path`, `bytes`, `tag`, `model` and `discordStatus` in its `meta` ([fields](monitoring.md#screenshots-from-macros)). Without Control on the phone the path is left out here and in `get_runs`, with `pathHidden`.
 - ADBoard only knows crashes that happened while it was running and the phone was connected.
 - `get_logcat` reads the log once and ends; nothing keeps running on the phone. It looks through the newest 5,000 lines for the wanted level. For a phone on another ADBoard agent it is the agent's last 300 lines and what arrives within 4 seconds. Lines are cut at 500 characters, and values after `password=`, `token=` and the like are hidden, but a log can still hold private things its apps wrote. Six looks in 10 seconds per phone. iPhones have no logcat.
 
 ## Installing and saving
 
 - `install_apk` `{deviceId, file}` installs an APK that is already in the **APKs** folder of ADBoard's Files (`file` is `APKs/<name>.apk`), as an update when the app is there. No other folder, path on this computer or web address is accepted. It is refused with `deviceBusy` while a macro runs on the phone, and is written to the event history and the sign-in log.
-- `save_macro` `{macroId?, name?, flow, targetIds?, ifUpdatedAt?}` saves a flow. Without `macroId` it makes a new macro (which needs a `name`); with it, the flow of that macro is replaced and everything not given stays. Recorded touch macros cannot be changed this way.
+- `save_macro` `{macroId?, name?, flow, targetIds?, ifUpdatedAt?, resumeOnRestart?}` saves a flow. Without `macroId` it makes a new macro (which needs a `name`); with it, the flow of that macro is replaced and everything not given stays. Recorded touch macros cannot be changed this way.
   - The flow is checked first, as `validate_flow` does. With errors nothing is written, and the answer (`validationFailed`) has them in `issues`, each with its `stepId`, `field` and `message`.
   - The library's earlier version is kept in `backups/history/` before anything is written; if that fails, nothing is saved. `previousRevision` in the answer names it, `list_macro_revisions` lists them, and **Versions** in Macros puts one back.
   - `ifUpdatedAt` is the macro's `updatedAt` from `get_macro`. If somebody changed the macro since, the answer is `conflict` and nothing is written. Without it the flow is replaced whatever is there.
   - Pictures a flow looks for are not sent to the client: `get_macro` shows each as `kept:…`. Send that back and the picture stays.
+  - `resumeOnRestart` is **Resume after a restart**; left out it stays as it is. `resumeAfterRestart` is taken for it too.
+  - A flow can keep screenshots with the action `{"type":"screenshot"}` ([fields](macros.md#screenshots)). The `screenshot` tool only shows a picture and saves none: to keep one, play such a step and read the file with `read_file`.
   - Saving starts nothing. Try the macro with `start_macro`, which is a dry run by default.
 
 ## Behaviour
 
 - Positions are 0 to 1 across the screen. Pass the `screenWidth` and `screenHeight` that `screenshot` returned as `screen` if a phone is turned and has no live stream.
-- `start_macro` is a **dry run** unless `dryRun` is `false`. Only flow macros have a dry run; an older recorded macro needs `dryRun: false`.
+- `start_macro` is a **dry run** unless `dryRun` is `false`. It sends nothing to the phone, writes no screenshot and sends nothing to Discord. Only flow macros have a dry run; an older recorded macro needs `dryRun: false`.
 - One macro run per phone, the same lock the web UI uses. While a run holds a phone, direct input is refused (`deviceBusy`). `stop_run` stops at once.
 - `read_screen` reports a confidence per line when the chosen [text engine](macros.md#text-engines) gives one (PaddleOCR does); with the built-in one it is `null`.
 - `push_file` sends a file that is already in ADBoard's Files folder; `pull_file` saves into its `Downloads`. File contents never pass through MCP, paths cannot leave the folder, and nothing on this computer is overwritten.
@@ -230,8 +242,8 @@ These only look, and their answers are bounded. Times are milliseconds since 197
 
 Every tool carries the four MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and an `outputSchema`. A successful answer is in `structuredContent` and, as the same JSON, in a text block. A failure has `isError` and `structuredContent.error` with a `code` and `message`. These are hints for the client, for example when to ask before a call. ADBoard checks permissions itself, whatever a client does with them.
 
-- **Only looks:** the `list_`, `get_`, `read_`, `find_`, `locate_`, `match_`, `dump_` and `wait_` tools, `screenshot` and `validate_flow`.
-- **Can destroy:** the input tools and `open_app` (a tap can confirm anything), `run_shell`, `set_wallpaper`, `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `install_apk`, `push_file`, `delete_file`, `rename_file`, `delete_macro`, `save_macro`, `rollback_macro`, `start_macro`, `manage_macro_queue`, `resolve_follow_pause`.
+- **Only looks:** the `list_`, `get_`, `read_`, `find_`, `locate_`, `match_`, `dump_` and `wait_` tools, `screenshot`, `validate_flow`, `check_cron` and `convert_macro_to_flow`.
+- **Can destroy:** the input tools and `open_app` (a tap can confirm anything), `run_shell`, `set_wallpaper`, `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `install_apk`, `push_file`, `delete_file`, `rename_file`, `delete_macro`, `save_macro`, `rollback_macro`, `set_macro_assignment`, `start_macro`, `manage_macro_queue`, `resolve_follow_pause`.
 - **Reaches outside ADBoard** (`openWorldHint`): input and `open_app`, since the app on the phone can do anything, and `start_macro`, the queue and following.
 
 ## Prompts
@@ -242,7 +254,7 @@ Ready-made instructions a client can offer (in Claude Code, as slash commands). 
 |---|---|---|
 | `triage_crash` | `deviceId`, `package` | device information, crashes, log, events, app controls, then what to check next |
 | `check_offline_phones` | `hostId` | the phone list, hosts, health, events and each phone's last network details |
-| `build_flow_macro` | `deviceId`, `goal` | looking at the screen, choosing steps, `validate_flow`, a dry run, then `save_macro` |
+| `build_flow_macro` | `deviceId`, `goal` | looking at the screen, choosing steps, screenshots worth keeping, `validate_flow`, `save_macro`, a dry run, and reading the screenshots of a live run |
 | `verify_apk` | `deviceId`, `apkPath` | compatibility, `install_apk`, opening the app, crashes and the screen |
 
 ## Resources
@@ -265,7 +277,7 @@ With protocol `2026-07-28`, `subscriptions/listen` keeps one request open and se
 | `adboard://devices` | a phone connects, disconnects, comes back or has been offline for long |
 | `adboard://runs` | a macro run finishes or fails |
 | `adboard://devices/{id}/info` | that phone connects or disconnects |
-| `adboard://devices/{id}/events` | one of those, an app crash, or a finished run on that phone |
+| `adboard://devices/{id}/events` | one of those, an app crash, a finished run or a saved screenshot on that phone |
 
 At most 16 streams, 4 per account, and 64 URIs each. A client that does not take a message within 5 seconds is dropped. The account is checked again as the stream runs, so nothing is told about a phone it may not see, and the stream ends when the account is disabled or the MCP settings change. Nothing is replayed after a reconnect.
 

@@ -122,7 +122,7 @@ Click a step to open it.
 
 ## Flows
 
-A **flow** reacts to what the screen shows instead of tapping fixed spots. Press **New flow**, pick a phone, press **Record** and click the screen as you would on the phone: each click on a text becomes "wait for this text, then tap it". Add a **Check text** step after important taps, then **Save**. Try it with **Dry run** (nothing is sent) before **Run here**. **Emergency Stop** appears while it runs. Details: [Flow macros](../macros.md#flow-macros-v2).
+A **flow** reacts to what the screen shows instead of tapping fixed spots. Press **New flow**, pick a phone, press **Record** and click the screen as you would on the phone: each click on a text becomes "wait for this text, then tap it". Add a **Check text** step after important taps, then **Save**. Try it with **Dry run** (nothing is sent) before **Run here**. The action **Save a screenshot** keeps a picture in **Files**, under a name you choose, and can send it to Discord. **Emergency Stop** appears while it runs. Details: [Flow macros](../macros.md#flow-macros-v2).
 
 ## Settings
 

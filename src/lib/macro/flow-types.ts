@@ -73,6 +73,16 @@ export type FlowAction =
   | { type: "openApp"; packageName: string; activity: string; restart: boolean }
   | { type: "wait"; ms: number }
   | { type: "saveText"; variable: string }
+  | {
+      type: "screenshot";
+      tag: string;
+      subfolder: string;
+      reuseFrame: boolean;
+      sendToDiscord: boolean;
+      discordCaption: string;
+      discordCooldownSecs: number;
+      ignoreQuietHours: boolean;
+    }
   | { type: "none" };
 
 export type FlowActionType = FlowAction["type"];
@@ -125,13 +135,28 @@ export interface FlowIssue {
   message: string;
 }
 
+/** A picture a screenshot step kept, or would keep in a dry run. */
+export interface FlowScreenshot {
+  /** Missing in a dry run. */
+  id?: string;
+  stepId: string;
+  /** Inside Files: `Screenshots/<serial>/…`. */
+  path: string;
+  tag: string;
+  at: number;
+  bytes?: number;
+  /** Missing when the step does not send to Discord. */
+  discordStatus?: "queued" | "sent" | "failed" | "skipped" | "quiet_hours" | "rate_limited" | "remote_agent_unsupported" | "would_send" | string;
+  discordReason?: string;
+}
+
 /** One thing a flow run did (`ServerEvent::MacroFlow`). */
 export interface FlowEvent {
   runId: string;
   deviceId: string;
   macroId: string;
   revision: number;
-  state: "step" | "looking" | "matched" | "saved" | "action" | "retrying" | "finished" | string;
+  state: "step" | "looking" | "matched" | "saved" | "action" | "screenshot" | "retrying" | "finished" | string;
   dryRun: boolean;
   stepId?: string;
   stepNumber: number;
@@ -152,4 +177,6 @@ export interface FlowEvent {
   detail?: string;
   /** The values saved so far, when one was just saved. */
   vars?: Record<string, string>;
+  /** Set on `screenshot`. */
+  screenshot?: FlowScreenshot;
 }

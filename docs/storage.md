@@ -75,6 +75,7 @@ ADBoard\
 │                    device-info.json             last information snapshot of each phone (addresses, Wi-Fi name)
 │                    phone-specs.json             chip and RAM per model, downloaded weekly to spot a ROM naming another phone; safe to delete (it downloads again)
 ├── files\           Files area: Screenshots, Recordings, APKs, Downloads
+│                    Screenshots\<serial>\  each phone's screenshots; a flow's own go there too, in up to 3 folders it names
 ├── tools\ios\       iPhone tools downloaded in Settings (unless a tools folder ships beside the app)
 └── temp\            staged uploads and installs (runtime only)
 ```

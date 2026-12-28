@@ -195,3 +195,39 @@ async fn a_webhook_without_its_key_does_nothing() {
     let get = Request::builder().uri("/hooks/macro/nope").body(Body::empty()).unwrap();
     assert_eq!(rig.app.clone().oneshot(get).await.unwrap().status(), StatusCode::METHOD_NOT_ALLOWED);
 }
+
+/// The mock fleet's picture is really written, under the phone's serial, and the history says where.
+#[tokio::test]
+async fn a_screenshot_step_writes_a_file_and_an_event() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
+    let rig = Rig::new().await;
+    let unique = format!("t{}", uuid::Uuid::new_v4().simple());
+    let steps = serde_json::json!([{ "id": "a", "kind": "action", "action": { "type": "screenshot", "tag": "{model}_{step}", "subfolder": unique, "sendToDiscord": true } }]);
+    let flow = serde_json::json!({ "schema": 2, "limits": { "maxSteps": 10, "maxRuntimeMs": 60000 }, "steps": steps });
+    let start = format!("/api/macro/devices/{}/start", rig.phone);
+    let root = crate::device_ops::files_root();
+
+    let (status, out) = rig.call("POST", &start, serde_json::json!({ "tab": tab("shots", flow.clone()), "dryRun": true })).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let run = rig.finished().await;
+    let planned = run["screenshots"][0]["path"].as_str().unwrap().to_string();
+    let parts: Vec<&str> = planned.split('/').collect();
+    assert_eq!((run["status"].as_str(), parts[0], parts[2]), (Some("done"), "Screenshots", unique.as_str()), "{run}");
+    assert!(!root.join(parts[..3].join("/")).exists(), "a dry run writes nothing");
+
+    let (status, out) = rig.call("POST", &start, serde_json::json!({ "tab": tab("shots", flow) })).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let run = rig.finished().await;
+    let shot = &run["screenshots"][0];
+    // Nothing is set up in tests: the picture is kept all the same and the run goes on.
+    assert_eq!((run["status"].as_str(), shot["path"].as_str(), shot["discordStatus"].as_str()), (Some("done"), Some(planned.as_str()), Some("skipped")), "{run}");
+    let png = std::fs::read(root.join(&planned)).unwrap();
+    assert_eq!(shot["bytes"].as_u64(), Some(png.len() as u64));
+    crate::ocr::decode_png(&png).unwrap();
+    let events = crate::events::log().query(&crate::events::Query { run: run["runId"].as_str().map(str::to_string), ..Default::default() }).events;
+    let event = events.iter().find(|e| e.kind == "macro.screenshot").unwrap();
+    for (key, value) in [("path", planned.as_str()), ("macroId", "shots"), ("stepId", "a"), ("discordStatus", "skipped")] {
+        assert_eq!(event.meta[key], value, "{key}");
+    }
+    let _ = std::fs::remove_dir_all(root.join(parts[..3].join("/")));
+}

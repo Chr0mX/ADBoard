@@ -1197,7 +1197,8 @@ async fn a_person_fetches_only_the_screenshots_and_recordings_of_phones_they_con
     // A real file where a screenshot of s24 (serial R5CW90ABC1) lands, and one for s23 that Carl has no access to.
     let root = crate::device_ops::files_root();
     let unique = uuid::Uuid::new_v4().simple().to_string();
-    let (mine, theirs) = (format!("Screenshots/R5CW90ABC1/{unique}.png"), format!("Screenshots/R3CT50XYZ9/{unique}.png"));
+    // As a macro's screenshot step may file them: in folders of its own.
+    let (mine, theirs) = (format!("Screenshots/R5CW90ABC1/Farm {unique}/a/{unique}.png"), format!("Screenshots/R3CT50XYZ9/{unique}/{unique}.png"));
     for rel in [&mine, &theirs] {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1205,7 +1206,7 @@ async fn a_person_fetches_only_the_screenshots_and_recordings_of_phones_they_con
     }
     let wr = &w;
     let get = |token: &str, path: &str| {
-        let uri = format!("/api/host/files/raw?path={}", path.replace('/', "%2F"));
+        let uri = format!("/api/host/files/raw?path={}", path.replace('/', "%2F").replace(' ', "%20"));
         let token = token.to_string();
         async move { wr.send("GET", &uri, &token, &[], None).await }
     };
@@ -1222,11 +1223,11 @@ async fn a_person_fetches_only_the_screenshots_and_recordings_of_phones_they_con
     // View Only can watch but not take (or fetch) captures; the listing and everything else of the Files folder stays admin-only.
     assert_eq!(get(&viewer, &mine).await.status(), StatusCode::FORBIDDEN);
     assert_eq!(w.send("GET", "/api/host/files", &controller, &[], None).await.status(), StatusCode::FORBIDDEN);
-    assert_eq!(w.send("DELETE", &format!("/api/host/files?path={}", mine.replace('/', "%2F")), &controller, &[], None).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.send("DELETE", &format!("/api/host/files?path={}", mine.replace('/', "%2F").replace(' ', "%20")), &controller, &[], None).await.status(), StatusCode::FORBIDDEN);
     // A Global Admin is unaffected.
     assert_eq!(get(&w.server, &theirs).await.status(), StatusCode::OK);
-    for rel in [&mine, &theirs] {
-        let _ = std::fs::remove_file(root.join(rel));
+    for folder in [format!("Screenshots/R5CW90ABC1/Farm {unique}"), format!("Screenshots/R3CT50XYZ9/{unique}")] {
+        let _ = std::fs::remove_dir_all(root.join(folder));
     }
 }
 

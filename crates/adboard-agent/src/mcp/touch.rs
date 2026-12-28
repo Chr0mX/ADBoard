@@ -253,6 +253,7 @@ async fn tap_text_of(cx: &Context, caller: &Caller, args: TapTextArgs) -> ToolRe
         run_id: format!("mcp-{}", uuid::Uuid::new_v4().simple()),
         device_id: device.id.clone(),
         macro_id: "mcp".into(),
+        macro_name: "mcp".into(),
         repeat: Repeat::Cycles(1),
         from_step: None,
         only_step: None,

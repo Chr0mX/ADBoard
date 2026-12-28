@@ -53,7 +53,7 @@ fn color(severity: Severity) -> u32 {
     }
 }
 
-fn embed(event: &Event, detail: &str, host: &str) -> Value {
+pub(super) fn embed(event: &Event, detail: &str, host: &str) -> Value {
     let full = detail == "full";
     let mut fields = Vec::new();
     if let Some(name) = &event.device_name {
@@ -134,9 +134,19 @@ pub fn discord_payloads(batch: &[Event], detail: &str, host: &str) -> Vec<Value>
 
 /// Post one message. The reasons never contain the URL.
 pub async fn deliver_discord(url: &str, payload: &Value, backoff: &Backoff) -> Result<(), String> {
-    deliver("Discord", &Request::json(url, payload), backoff).await.map_err(|failure| match failure.status {
+    post(&Request::json(url, payload), backoff).await
+}
+
+/// Post one message with a picture, which its embed shows as `attachment://<name>`.
+pub async fn deliver_picture(url: &str, payload: &Value, name: &str, png: &[u8], backoff: &Backoff) -> Result<(), String> {
+    post(&Request::with_file(url, payload, name, "image/png", png), backoff).await
+}
+
+async fn post(request: &Request, backoff: &Backoff) -> Result<(), String> {
+    deliver("Discord", request, backoff).await.map_err(|failure| match failure.status {
         Some(404) => "The webhook was deleted or the URL is wrong (HTTP 404)".into(),
         Some(status @ (401 | 403)) => format!("Discord refused the webhook (HTTP {status})"),
+        Some(413) => "The picture is too large for this Discord channel (HTTP 413)".into(),
         _ => failure.reason,
     })
 }

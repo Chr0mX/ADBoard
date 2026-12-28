@@ -379,3 +379,58 @@ async fn queued_events_respect_rules_and_cooldowns_without_blocking() {
     }
     assert_eq!(bodies.lock().unwrap().len(), 1);
 }
+
+/* ------------------------------ pictures ------------------------------ */
+
+fn noise(side: u32) -> Vec<u8> {
+    let mut seed = 7u32;
+    let pixels = (0..side * side * 3).map(|_| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 24) as u8
+    });
+    crate::imaging::encode_png(&crate::ocr::RgbImage { width: side, height: side, pixels: pixels.collect() }).unwrap()
+}
+
+#[tokio::test]
+async fn a_picture_goes_to_discord_as_an_attachment() {
+    let file = std::env::temp_dir().join(format!("adboard-shot-{}.png", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&file, noise(400)).unwrap();
+    let event = sample("macro.screenshot", Severity::Info).run("run-7").detail("@everyone level 7").meta("macro", "Farm").meta("tag", "S24 é").meta("step", "Reward").meta("path", "Screenshots/R5/S24 é.png");
+    let shot = |file: &std::path::Path| shots::Shot { id: "shot-1".into(), file: file.to_path_buf(), event: event.clone() };
+    let (url, bodies, hits) = mock_server(vec!["HTTP/1.1 429 Too Many Requests\r\nRetry-After: 0.01\r\n\r\n", "HTTP/1.1 503 Busy\r\n\r\n"]).await;
+    shots::deliver(&url, &shot(&file), "PC", 1 << 20, &quick()).await.unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 3, "a rate limit and a server error are tried again");
+    let body = bodies.lock().unwrap()[2].clone();
+    let json = body.split("\r\n\r\n").nth(1).unwrap().split("\r\n--").next().unwrap();
+    let payload: Value = serde_json::from_str(json).unwrap();
+    assert_eq!(payload["allowed_mentions"], json!({ "parse": [] }));
+    let embed = &payload["embeds"][0];
+    assert_eq!((&embed["image"]["url"], &embed["description"]), (&json!("attachment://S24__.png"), &json!("@everyone level 7")));
+    let fields = embed["fields"].to_string();
+    assert!(["S24 (Galaxy S24)", "Farm", "Reward", "run-7", "Screenshots/R5/S24 é.png"].iter().all(|t| fields.contains(t)), "{fields}");
+    assert!(body.contains("name=\"payload_json\"") && body.contains("name=\"files[0]\"; filename=\"S24__.png\"\r\nContent-Type: image/png") && body.contains("PNG"));
+
+    // Too large: a smaller copy goes, the file stays as it is.
+    let before = std::fs::read(&file).unwrap();
+    let (url, bodies, _) = mock_server(vec![]).await;
+    shots::deliver(&url, &shot(&file), "PC", 200_000, &quick()).await.unwrap();
+    // The mock keeps the body as text, which is never shorter than its bytes.
+    let sent = bodies.lock().unwrap()[0].clone();
+    assert!(sent.contains("PNG") && sent.len() < before.len(), "{} of {}", sent.len(), before.len());
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+
+    // Refused, and gone: said without the address.
+    let (url, _, hits) = mock_server(vec!["HTTP/1.1 413 Too Large\r\n\r\n"]).await;
+    let refused = shots::deliver(&url, &shot(&file), "PC", 1 << 20, &quick()).await.unwrap_err();
+    assert!(refused.contains("too large") && !refused.contains("token") && hits.load(Ordering::SeqCst) == 1, "{refused}");
+    std::fs::remove_file(&file).unwrap();
+    assert!(shots::deliver(&url, &shot(&file), "PC", 1 << 20, &quick()).await.unwrap_err().contains("no longer"));
+}
+
+#[test]
+fn a_saved_picture_is_no_alert_but_a_failed_one_is() {
+    let mut s = Settings { webhook_url: "https://discord.com/api/webhooks/1/x".into(), ..Settings::default() };
+    s.categories.insert("macro".into(), "info".into());
+    assert!(!s.wants(&sample("macro.screenshot", Severity::Info)), "it goes by its step's own settings");
+    assert!(s.wants(&sample("macro.screenshot", Severity::Warning)));
+}

@@ -91,7 +91,7 @@ fn touched(event: &Event, asked: &[String], into: &mut BTreeSet<String>) {
     let (list, runs, info) = match event.kind.as_str() {
         "device.connected" | "device.reconnected" | "device.disconnected" | "device.offline_long" => (true, false, true),
         "macro.completed" | "macro.failed" => (false, true, false),
-        "app.crashed" => (false, false, false),
+        "app.crashed" | "macro.screenshot" => (false, false, false),
         _ => return,
     };
     for uri in asked {

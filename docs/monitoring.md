@@ -21,14 +21,14 @@ ADBoard records what happens to your phones, macro runs and ADBoard itself, and 
 - **Older events** loads the next 50. New events appear on their own while the tab is open.
 - A number on the **Events** tab counts new warnings and errors since you last opened it.
 
-Identical events close together (same kind, phone and text within 5 minutes) are shown once with ×N, so a phone that keeps dropping or a failing ADB poll can't flood the list.
+Identical events close together (same kind, phone and text within 5 minutes) are shown once with ×N, so a phone that keeps dropping or a failing ADB poll can't flood the list. Each saved screenshot has its own entry.
 
 ### What is recorded
 
 | Category | Events |
 |---|---|
 | Phones | phone tweaks and Shizuku starts, connected, went offline / disconnected, back online (with how long it was away), offline for longer than the alert time (when set), waiting for USB debugging approval, restart / power off / screen size results, screenshot and recording failures |
-| Macros | started, finished, stopped, failed — with the run id, macro, phone, failing step and reason (for text steps: what was not found), cycles, touches and duration. Testing a single step is not recorded |
+| Macros | started, finished, stopped, failed — with the run id, macro, phone, failing step and reason (for text steps: what was not found), cycles, touches and duration. Testing a single step is not recorded, but a screenshot it saves is. **Screenshot saved** (`macro.screenshot`) shows the picture and what became of it on Discord |
 | Apps & installs | APK installed / failed per phone, uninstall, clear data, app launch and force-stop failures, **app crashed** (Java or native, read from each phone's crash buffer, with the first lines of the report), changes made in Apps → Controls (app ops, permissions, bucket, battery, network, state, intents) |
 | Live screen | the scrcpy stream stopped (with its reason) and recovered |
 | Phone health | battery hot, battery low, storage nearly full, live screen stalled or crawling, and each of them fine again ([Phone health](#phone-health)) |
@@ -93,6 +93,30 @@ Choose a level for each category: *Off*, *Everything*, *Warnings and errors*, *E
 
 Each message is an embed coloured by severity, with the phone (and model), macro, severity and time; the footer names the ADBoard host and event kind. Events arriving within about 1.5 s go in one message (up to 10 embeds). Mentions are turned off, so text such as `@everyone` in a macro name never pings anyone.
 
+### Screenshots from macros
+
+A flow's [Save a screenshot](macros.md#screenshots) step can send its picture to the same webhook. The message shows the picture with the macro, step, phone and real model, file, run, time and the caption. Mentions are off here too.
+
+These messages are asked for one by one, so they are not batched, and neither the cooldown above nor the level chosen for **Macros** applies to them. What holds them back:
+
+- the step's own **At most one every**;
+- at most 6 pictures a minute of one phone and 20 in all, whatever the macro says;
+- quiet hours, unless the step has **Send during quiet hours**.
+
+The step does not wait for Discord. `discordStatus` in the event says what happened; it is missing when the step does not send:
+
+| `discordStatus` | Meaning |
+|---|---|
+| `queued` | on its way. If ADBoard is stopped before the answer, it stays like this |
+| `sent`, `failed` | Discord has it, or refused it or could not be reached after 4 tries; `discordReason` says why, and the event becomes a warning |
+| `skipped` | Discord is not set up or turned off, or the run was stopped |
+| `quiet_hours`, `rate_limited` | held back, and not sent later |
+| `remote_agent_unsupported` | this ADBoard is in Agent mode without a Discord of its own ([below](#other-adboard-computers)) |
+
+A picture over 7.5 MiB is sent as a smaller PNG; the file in Files stays as it is. A picture may take 30 s per try, other messages 10 s.
+
+The event also has `path` (inside Files), `bytes`, `tag`, `model`, `macro`, `macroId`, `step`, `stepId` and `shotId`. A screenshot that could not be saved is a warning with the reason, and is sent like other macro warnings.
+
 ### Webhook format
 
 ```json
@@ -152,6 +176,8 @@ Each run is an event (`rule.ran`, `rule.failed`), each stop by the hourly limit 
 ## Other ADBoard computers
 
 When another ADBoard joins as an agent ([Hosts](guide/hosts.md)), its events come to the controller's Events with that computer's name: macros, app crashes, ADB, phone health and ADBoard itself. Phones coming and going, live screens and commands are not sent, because the controller sees or does those itself. After a break the agent sends what it missed, at most the newest 500 events; nothing arrives twice. Events older than 10 minutes when they arrive are kept but not sent as notifications, and older than 2 minutes start no automatic action.
+
+A macro the controller plays on another computer's phone saves its screenshots on the controller and sends them from there. Only a macro that runs on an agent itself keeps them on that agent: the controller gets the event without the picture, and Discord gets it only when that agent has its own webhook. Passing pictures on would need a new kind of message between ADBoards and is not done.
 
 An agent on an older ADBoard keeps its events to itself, as before; the Hosts tab says so.
 

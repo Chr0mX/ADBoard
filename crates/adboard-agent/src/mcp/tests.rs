@@ -275,7 +275,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 64, "{listed}");
+    assert_eq!(tools.len(), 69, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -807,17 +807,17 @@ fn screenshots_are_scaled_to_both_caps() {
     ))
     .unwrap();
     let original = crate::ocr::decode_png(&png).unwrap();
-    let small = read::fit(png.clone(), 512, 4 * 1024 * 1024).unwrap();
+    let small = crate::imaging::fit(png.clone(), 512, 4 * 1024 * 1024).unwrap();
     assert_eq!(small.width.max(small.height), 512);
     assert_eq!(small.original, (original.width, original.height));
     let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h);
     assert!(
         (ratio(small.width, small.height) - ratio(original.width, original.height)).abs() < 0.01
     );
-    let tight = read::fit(png.clone(), 4096, 20 * 1024).unwrap();
+    let tight = crate::imaging::fit(png.clone(), 4096, 20 * 1024).unwrap();
     assert!(tight.png.len() <= 20 * 1024 && tight.width < original.width);
     assert!(
-        read::fit(png, 4096, 100).is_err(),
+        crate::imaging::fit(png, 4096, 100).is_err(),
         "nothing fits in 100 bytes"
     );
 }
@@ -1183,7 +1183,10 @@ fn any_args(tool: &str) -> Value {
     let app = json!({ "deviceId": "s24", "packageName": "org.telegram.messenger" });
     let texts = json!({ "deviceId": "s24", "texts": ["Sign in"], "timeoutSecs": 1 });
     match tool {
-        "list_devices" | "list_macros" | "list_files" | "list_hosts" | "get_host_health" | "get_auto_rules" | "list_schedules" | "get_follow_sessions" => json!({}),
+        "list_devices" | "list_macros" | "list_files" | "list_hosts" | "get_host_health" | "get_auto_rules" | "list_schedules" | "get_follow_sessions" | "list_macro_assignments" | "list_macro_hooks" => json!({}),
+        "check_cron" => json!({ "expression": "0 9 * * 1-5" }),
+        "convert_macro_to_flow" => json!({ "macroId": "m" }),
+        "set_macro_assignment" => json!({ "deviceId": "s24", "macroId": "m" }),
         "get_macro" | "list_macro_revisions" => json!({ "macroId": "m" }),
         "delete_macro" => json!({ "macroId": "m" }),
         "rollback_macro" => json!({ "macroId": "m", "revision": 1 }),
@@ -1219,8 +1222,8 @@ fn any_args(tool: &str) -> Value {
 
 #[tokio::test]
 async fn view_only_reaches_the_looking_tools_and_nothing_else() {
-    const VIEW_ONLY_MAY: [&str; 20] = [
-        "find_model",
+    const VIEW_ONLY_MAY: [&str; 21] = [
+        "find_model", "list_macro_assignments",
         "list_devices", "get_device", "get_device_info", "read_screen", "list_macros", "get_macro", "get_runs", "get_events", "get_crashes",
         "locate_text", "match_template", "wait_for_text", "wait_until_gone", "dump_ui_hierarchy", "find_elements", "wait_for_element",
         "list_packages", "get_app_controls", "get_follow_sessions",
@@ -1231,7 +1234,7 @@ async fn view_only_reaches_the_looking_tools_and_nothing_else() {
     world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
     let listed = world.rpc("tools/list", json!({})).await;
     let names: Vec<String> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-    assert_eq!(names.len(), 64, "every tool is listed and tried: {names:?}");
+    assert_eq!(names.len(), 69, "every tool is listed and tried: {names:?}");
     assert!(VIEW_ONLY_MAY.iter().all(|tool| names.iter().any(|n| n == tool)), "{names:?}");
     // A real picture from the screen, since a made-up one is refused as such.
     let shot = crate::flow::snapshots::take(&world.cx.state, "s24").await.unwrap();
@@ -2284,7 +2287,7 @@ async fn every_tool_says_what_it_does_and_what_it_answers() {
     let world = mock_world(UserRole::GlobalAdmin, |_| {});
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 64);
+    assert_eq!(tools.len(), 69);
     let mut names = std::collections::HashSet::new();
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
@@ -2318,7 +2321,7 @@ async fn every_tool_says_what_it_does_and_what_it_answers() {
     // A tool that changes anything is not called read-only, and the other way round.
     let hint = |name: &str, hint: &str| tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone();
     for name in names.iter().map(String::as_str) {
-        let looks = ["list_", "get_", "read_", "find_", "locate_", "match_", "dump_", "wait_"].iter().any(|p| name.starts_with(p)) || matches!(name, "screenshot" | "validate_flow");
+        let looks = ["list_", "get_", "read_", "find_", "locate_", "match_", "dump_", "wait_"].iter().any(|p| name.starts_with(p)) || matches!(name, "screenshot" | "validate_flow" | "check_cron" | "convert_macro_to_flow");
         assert_eq!(hint(name, "readOnlyHint"), looks, "{name}");
         assert!(!(needs_control(name, None) && looks), "{name} needs control and says it only looks");
     }
@@ -2531,7 +2534,7 @@ async fn prompts_take_their_arguments_and_leave_out_what_the_account_may_not_do(
     let offline = text(&get("check_offline_phones", json!({})).await);
     assert!(offline.contains("list_hosts") && offline.contains("get_host_health"), "{offline}");
     let build = text(&get("build_flow_macro", json!({ "deviceId": "s24", "goal": "open Settings" })).await);
-    for tool in ["dump_ui_hierarchy", "validate_flow", "save_macro", "dryRun", "open Settings"] {
+    for tool in ["dump_ui_hierarchy", "validate_flow", "save_macro", "dryRun", "open Settings", "\"type\":\"screenshot\"", "{model}", "read_file", "discordStatus"] {
         assert!(build.contains(tool), "{tool}: {build}");
     }
     let verify = text(&get("verify_apk", json!({ "deviceId": "s24", "apkPath": "APKs/game.apk" })).await);
@@ -2720,5 +2723,173 @@ async fn the_log_has_no_arguments_contents_or_secrets() {
     assert!(log.contains("MCP call") && log.contains("read_file") && log.contains("s24"), "the calls are logged: {log}");
     for secret in ["FILE-CONTENTS-MARKER", "TYPED-TEXT-MARKER", "SEARCHED-MARKER", "private-name", "NEW-NAME-MARKER", "GOAL-MARKER", TOKEN] {
         assert!(!log.contains(secret), "{secret}: {log}");
+    }
+}
+
+/* ------------------------------ macro parity ------------------------------ */
+
+fn shot_step(id: &str, more: Value) -> Value {
+    let mut action = json!({ "type": "screenshot" });
+    action.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    json!({ "id": id, "kind": "action", "action": action })
+}
+
+#[tokio::test]
+async fn a_screenshot_step_and_the_resume_switch_survive_saving() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let flow = |action: Value| json!({ "schema": 2, "limits": { "maxSteps": 5, "maxRuntimeMs": 60000 }, "steps": [shot_step("a", action)] });
+    let good = json!({ "tag": "{model}_{ts}", "subfolder": "{macro}", "sendToDiscord": true, "discordCaption": "on {device}", "discordCooldownSecs": 30 });
+    assert_eq!(world.ok("validate_flow", json!({ "flow": flow(good.clone()) })).await, json!({ "valid": true, "issues": [] }));
+    let saved = world.ok("save_macro", json!({ "name": "Shots", "flow": flow(good.clone()), "resumeOnRestart": true })).await;
+    assert_eq!(saved["resumeOnRestart"], true);
+    let id = saved["macroId"].clone();
+    let read = || async { world.ok("get_macro", json!({ "macroId": id })).await["macro"].clone() };
+    let first = read().await;
+    let action = &first["flow"]["steps"][0]["action"];
+    for (key, value) in good.as_object().unwrap() {
+        assert_eq!(&action[key], value, "{key}");
+    }
+    assert_eq!((action["reuseFrame"].as_bool(), first["resumeOnRestart"].as_bool()), (Some(true), Some(true)));
+
+    // Left out it stays; the other name is taken too; off is off, and said so.
+    world.ok("save_macro", json!({ "macroId": id, "flow": first["flow"] })).await;
+    assert_eq!(read().await["resumeOnRestart"], true);
+    let listed = world.ok("list_macros", json!({})).await["macros"][0].clone();
+    assert_eq!((listed["kind"].as_str(), listed["format"].as_u64(), listed["resumeOnRestart"].as_bool()), (Some("flow"), Some(2), Some(true)));
+    let resource = world.rpc("resources/read", json!({ "uri": format!("adboard://macros/{}", id.as_str().unwrap()) })).await;
+    assert!(resource["result"]["contents"][0]["text"].as_str().unwrap().contains("\"resumeOnRestart\":true"), "{resource}");
+    world.ok("save_macro", json!({ "macroId": id, "flow": first["flow"], "resumeAfterRestart": false })).await;
+    assert_eq!(read().await["resumeOnRestart"], false);
+    assert!(world.cx.store().get("macros").unwrap().value["tabs"][0].get("resumeOnRestart").is_none(), "stored only when on");
+
+    for bad in [json!({ "webhookUrl": "https://discord.com/api/webhooks/123456/abcdefghijklmnopqrstuvwxyz" }), json!({ "subfolder": "../../x" }), json!({ "tag": "x".repeat(200) }), json!({ "discordCooldownSecs": 100_000 })] {
+        assert_eq!(world.ok("validate_flow", json!({ "flow": flow(bad.clone()) })).await["valid"], false, "{bad}");
+        assert_eq!(world.error_of("save_macro", json!({ "macroId": id, "flow": flow(bad) })).await, "validationFailed");
+    }
+}
+
+#[tokio::test]
+async fn runs_show_values_and_pictures_and_where_they_are_only_to_control() {
+    let unique = format!("t{}", uuid::Uuid::new_v4().simple());
+    let steps = json!([
+        { "id": "a", "kind": "act", "find": "uiNode", "node": { "text": "battery (\\d+)", "mode": "regex" }, "action": { "type": "saveText", "variable": "level" } },
+        shot_step("b", json!({ "tag": "battery {level}", "subfolder": unique, "sendToDiscord": true })),
+        tap_step("c"),
+    ]);
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    world.grant("s24", Level::Control);
+    world.save_macros(json!([flow_tab("m", steps)]));
+
+    // From a later step the value is not there; one step alone plays only that one.
+    world.ok("start_macro", json!({ "deviceId": "s24", "macroId": "m", "fromStepId": "b" })).await;
+    let run = world.run_ended("s24").await;
+    assert_eq!((run["dryRun"].as_bool(), run["screenshots"][0]["tag"].as_str()), (Some(true), Some("battery {level}")), "{run}");
+    world.ok("start_macro", json!({ "deviceId": "s24", "macroId": "m", "onlyStepId": "c" })).await;
+    let run = world.run_ended("s24").await;
+    assert_eq!((run["status"].as_str(), run["flow"]["executed"].as_u64(), run["screenshots"].is_null()), (Some("done"), Some(1), true), "{run}");
+
+    world.ok("start_macro", json!({ "deviceId": "s24", "macroId": "m", "dryRun": false })).await;
+    let run = world.run_ended("s24").await;
+    let shot = &run["screenshots"][0];
+    let path = shot["path"].as_str().unwrap();
+    assert!(path.ends_with(&format!("/{unique}/battery 100.png")) && run["vars"]["level"] == "100", "{run}");
+    assert_eq!(shot["discordStatus"], "skipped", "{run}");
+    let root = crate::device_ops::files_root();
+    assert!(root.join(path).is_file());
+
+    // The history of this server, as the run's own is another one here.
+    let event = seen("macro", "macro.screenshot", crate::events::Severity::Info, Some("s24"), "caption").meta("path", path).meta("tag", "battery 100").meta("bytes", 9).meta("model", "SM-S921B").meta("discordStatus", "sent");
+    world.cx.event_log().record(event);
+    let events = world.ok("get_events", json!({ "deviceId": "s24", "category": "macro" })).await;
+    let meta = &events["events"][0]["meta"];
+    assert_eq!((meta["path"].as_str(), meta["bytes"].as_u64(), meta["discordStatus"].as_str(), meta["model"].as_str()), (Some(path), Some(9), Some("sent"), Some("SM-S921B")), "{events}");
+
+    // Who may only watch learns that a picture was taken, not where it is; without access there is nothing.
+    world.grant("s24", Level::View);
+    let runs = world.ok("get_runs", json!({})).await;
+    assert!(!runs.to_string().contains(&unique) && runs["runs"][0]["screenshots"][0]["pathHidden"] == true, "{runs}");
+    let events = world.ok("get_events", json!({})).await;
+    assert!(!events.to_string().contains(&unique) && events["events"][0]["meta"]["pathHidden"] == true && events["events"][0]["meta"]["tag"] == "battery 100", "{events}");
+    world.grant("s24", Level::None);
+    assert_eq!(world.error_of("get_events", json!({ "deviceId": "s24" })).await, "notFound");
+    assert!(world.ok("get_runs", json!({})).await["runs"].as_array().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(root.join(path).parent().unwrap());
+}
+
+#[tokio::test]
+async fn cron_conversion_and_web_addresses_only_look() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let next = world.ok("check_cron", json!({ "expression": "*/5 * * * *", "count": 4 })).await;
+    let times: Vec<u64> = next["next"].as_array().unwrap().iter().map(|t| t.as_u64().unwrap()).collect();
+    assert!(times.len() == 4 && times.windows(2).all(|w| w[1] - w[0] == 300_000), "{next}");
+    assert_eq!(world.error_of("check_cron", json!({ "expression": "every day" })).await, "invalidArgs");
+
+    let recorded = |id: &str, fingers: Value| json!({ "id": id, "name": id, "reference": { "width": 1000, "height": 2000 }, "stop": { "mode": "cycles", "cycles": 1 }, "steps": [{ "id": "s", "fingers": fingers }] });
+    let (one, two) = (json!([{ "x": 500, "y": 1000 }]), json!([{ "x": 1, "y": 1 }, { "x": 2, "y": 2 }]));
+    world.save_macros(json!([recorded("old", one), recorded("pinch", two), flow_tab("new", json!([tap_step("a")]))]));
+    let before = world.cx.store().get("macros").unwrap();
+    let done = world.ok("convert_macro_to_flow", json!({ "macroId": "old" })).await;
+    assert_eq!((done["saved"].as_bool(), done["flow"]["steps"][0]["action"]["point"]["x"].as_f64()), (Some(false), Some(0.5)), "{done}");
+    assert_eq!(world.ok("validate_flow", json!({ "flow": done["flow"] })).await["valid"], true);
+    let (refused, code) = world.tool("convert_macro_to_flow", json!({ "macroId": "pinch" })).await;
+    assert_eq!(code.as_deref(), Some("validationFailed"));
+    assert!(!refused["error"]["refused"].as_array().unwrap().is_empty(), "{refused}");
+    assert_eq!(world.error_of("convert_macro_to_flow", json!({ "macroId": "new" })).await, "invalidArgs");
+    assert_eq!(world.error_of("convert_macro_to_flow", json!({ "macroId": "gone" })).await, "notFound");
+    assert_eq!(world.cx.store().get("macros").unwrap(), before);
+
+    let schedule = |id: &str, enabled: bool| json!({ "id": id, "kind": "event", "enabled": enabled, "event": { "on": "webhook" }, "target": { "kind": "tab", "tabId": "new" } });
+    world.cx.store().put("macro-schedules", json!([schedule("s1", true), schedule("s2", false)]), 0).unwrap();
+    let hooks = library::hooks_value(&world.cx, vec!["s2".into(), "s1".into(), "deleted".into()]);
+    assert_eq!(hooks["hooks"], json!([
+        { "scheduleId": "deleted", "scheduleExists": false, "enabled": false, "macroId": null },
+        { "scheduleId": "s1", "scheduleExists": true, "enabled": true, "macroId": "new" },
+        { "scheduleId": "s2", "scheduleExists": true, "enabled": false, "macroId": "new" },
+    ]));
+    world.ok("list_macro_hooks", json!({})).await;
+}
+
+#[tokio::test]
+async fn a_phones_macro_is_chosen_by_an_admin_and_seen_by_who_sees_the_phone() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
+    // As the web app leaves it: a choice taken back is an empty one.
+    world.cx.store().put("macro-assignments", json!({ "s23": "m", "pixel": "" }), 0).unwrap();
+    let set = world.ok("set_macro_assignment", json!({ "deviceId": "s24", "macroId": "m" })).await;
+    assert_eq!(set, json!({ "deviceId": "s24", "macroId": "m", "previousMacroId": null }));
+    let all = world.ok("list_macro_assignments", json!({})).await;
+    let phones = |list: &Value| list["assignments"].as_array().unwrap().iter().map(|a| a["deviceId"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((phones(&all), all["assignments"][0]["macroName"].as_str()), (vec!["s23".to_string(), "s24".to_string()], Some("m")), "{all}");
+    assert_eq!(world.error_of("set_macro_assignment", json!({ "deviceId": "s24", "macroId": "gone" })).await, "notFound");
+    assert_eq!(world.error_of("set_macro_assignment", json!({ "deviceId": "nope", "macroId": "m" })).await, "notFound");
+    assert_eq!(world.ok("set_macro_assignment", json!({ "deviceId": "s24" })).await["previousMacroId"], "m");
+    assert_eq!(world.cx.store().get("macro-assignments").unwrap().value, json!({ "s23": "m", "s24": "", "pixel": "" }));
+    assert!(std::fs::read_to_string(&world.auth_log).unwrap().contains("mcp set_macro_assignment"));
+
+    let user = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    user.cx.store().put("macro-assignments", json!({ "s23": "m", "s24": "m" }), 0).unwrap();
+    user.grant("s24", Level::Control);
+    assert_eq!(phones(&user.ok("list_macro_assignments", json!({})).await), ["s24"]);
+    assert_eq!(user.error_of("set_macro_assignment", json!({ "deviceId": "s24", "macroId": "m" })).await, "forbidden");
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    off.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
+    assert_eq!(off.error_of("set_macro_assignment", json!({ "deviceId": "s24", "macroId": "m" })).await, "forbidden");
+}
+
+/// What a real phone would refuse is refused before anything is written.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_virtual_display_and_an_iphone_have_no_screenshot_step() {
+    let mock = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let (display, _) = mock.cx.state.create_virtual_display("s24", Default::default(), false).await.unwrap();
+    let (iphone, _) = recorded_world(|s| s.control = Some(true)).await;
+    iphone.cx.state.inner.devices.write().await[0].platform = adboard_protocol::Platform::Ios;
+    for (world, phone) in [(mock, display.id.as_str()), (iphone, "fake-0")] {
+        world.save_macros(json!([flow_tab("m", json!([shot_step("a", json!({}))]))]));
+        for dry_run in [true, false] {
+            world.ok("start_macro", json!({ "deviceId": phone, "macroId": "m", "dryRun": dry_run })).await;
+            let run = world.run_ended(phone).await;
+            assert_eq!((run["status"].as_str(), run["screenshots"].is_null()), (Some("failed"), true), "{phone}: {run}");
+        }
     }
 }
