@@ -268,6 +268,42 @@ async fn gesture_plays_on_every_target_with_its_timing() {
 }
 
 #[tokio::test]
+async fn a_gesture_that_fails_or_is_stopped_lifts_every_finger() {
+    let finger = |pointer: u8, x: f64| GestureStroke {
+        pointer,
+        start_ms: 0,
+        duration_ms: 80,
+        points: vec![NormalizedPoint { x, y: 0.5 }, NormalizedPoint { x, y: 0.2 }],
+    };
+    let events = crate::gesture::timeline(&[finger(0, 0.2), finger(1, 0.8)]).unwrap();
+    // The third event fails (both fingers are down by then); a second round stops instead of failing.
+    for stop in [false, true] {
+        let control = std::sync::Arc::new(crate::macro_runner::RunControl::default());
+        let options = input::GestureOptions { screen: None, stop: Some(control.clone()) };
+        let sent = std::sync::Mutex::new(Vec::new());
+        let failure = input::play_events(&events, &options, (1000, 2000), |phase, slot, _, _| {
+            let mut sent = sent.lock().unwrap();
+            sent.push((phase, slot));
+            let third = sent.len() == 3;
+            if third && stop {
+                control.stop();
+            }
+            let status = if third && !stop { InjectStatus::Error } else { InjectStatus::Ok };
+            std::future::ready(crate::session::InjectResult { status, detail: third.then(|| "the socket closed".to_string()) })
+        })
+        .await;
+        assert_eq!(failure.as_deref(), Some(if stop { "Stopped" } else { "the socket closed" }));
+        let sent = sent.into_inner().unwrap();
+        for slot in [0, 1] {
+            let mine: Vec<PointerPhase> = sent.iter().filter(|(_, s)| *s == slot).map(|(p, _)| *p).collect();
+            assert_eq!(mine.first(), Some(&PointerPhase::Down), "{sent:?}");
+            assert_eq!(mine.last(), Some(&PointerPhase::Up), "finger {slot} is lifted: {sent:?}");
+        }
+        assert!(sent.len() < events.len(), "it ended early: {sent:?}");
+    }
+}
+
+#[tokio::test]
 async fn pointer_rejects_unknown_video_size_and_accepts_real_frame() {
     let state = AppState::new(
         Role::Controller,

@@ -444,7 +444,9 @@ pub(super) async fn elements(cx: &Context, device: &Device, keep: Keep) -> Resul
     snapshots::tree(&cx.state, &device.id, keep).await.map_err(|failed| match failed {
         snapshots::Failed::NoPhone => ToolError::not_found("No such phone."),
         snapshots::Failed::NoSnapshot => ToolError::new(Code::Unavailable, "The computer with this phone runs an older ADBoard: update it first."),
-        snapshots::Failed::Unavailable(message) | snapshots::Failed::Other(message) => ToolError::new(Code::Unavailable, short(&message)),
+        snapshots::Failed::Unavailable(message) => ToolError::new(Code::Unavailable, short(&message)),
+        // No current view of the screen, the same answer as when its text cannot be read.
+        snapshots::Failed::Other(message) => ToolError::new(Code::StaleFrame, format!("Could not read the screen: {}", short(&message))),
     })
 }
 

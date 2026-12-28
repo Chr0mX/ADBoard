@@ -10,7 +10,7 @@ In ADBoard: **Settings → MCP server** (a Global Admin, with a password set on 
 2. Type your password and **Save changes**. The token is shown **once**, with a ready command for Claude Code. Only its hash is kept; **Replace token** makes a new one and ends the old one.
 3. The card shows the address for clients.
 
-The same card has **Allow control** (input, live macro runs, file transfers, installing, changing and removing apps, saving macros) and **Allow other computers**. Both start off. Changes apply at once, with no restart, and are written to the sign-in log. While the server is off, `/mcp` answers 404.
+The same card has **Allow control** (input, live macro runs, pausing them, following, recording, file transfers and file changes, installing, changing and removing apps, saving, deleting and restoring macros, the queue) and **Allow other computers**. Both start off. Changes apply at once, with no restart, and are written to the sign-in log. While the server is off, `/mcp` answers 404.
 
 ### Or set it where the agent starts
 
@@ -22,7 +22,7 @@ ADBOARD_MCP_TOKEN=<a long random string>   # for example: openssl rand -hex 32
 ADBOARD_MCP_USER=<an ADBoard account>      # needed once ADBoard has accounts
 ```
 
-The two switches are `ADBOARD_MCP_CONTROL=1` and `ADBOARD_MCP_REMOTE=1`. Three limits exist only here: `ADBOARD_MCP_SNAPSHOT_MAX_PX` (longest side of a screenshot, 2048), `ADBOARD_MCP_SNAPSHOT_MAX_BYTES` (its size, 4 MB) and `ADBOARD_MCP_MAX_FILE_BYTES` (largest file for `push_file`, `pull_file` and `install_apk`, 256 MB).
+The two switches are `ADBOARD_MCP_CONTROL=1` and `ADBOARD_MCP_REMOTE=1`. Four limits exist only here: `ADBOARD_MCP_SNAPSHOT_MAX_PX` (longest side of a screenshot, 2048), `ADBOARD_MCP_SNAPSHOT_MAX_BYTES` (its size, 4 MB), `ADBOARD_MCP_MAX_FILE_BYTES` (largest file for `push_file`, `pull_file`, `install_apk` and `read_file`, 256 MB) and `ADBOARD_MCP_MAX_INLINE_DOWNLOAD_BYTES` (the most `read_file` answers with at once, 4 MiB, from 1 KiB to 16 MiB).
 
 ## Connect a client
 
@@ -53,19 +53,22 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 
 | Needs | Tools |
 |---|---|
-| View on the phone | `list_devices`, `get_device`, `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls` |
+| View on the phone | `list_devices`, `get_device`, `get_device_info`, `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls` |
 | Control on the phone | `screenshot`, `start_macro` (dry run), `stop_run` |
-| Control on the phone **and** Allow control | `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `tap_text`, `tap_element`, `gesture`, `start_macro` with `dryRun: false` |
+| Control on the phone **and** Allow control | `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `tap_text`, `tap_element`, `gesture`, `start_macro` with `dryRun: false`, `pause_run` and `resume_run` with `deviceId`, `start_recording`, `stop_recording` |
+| Control on **every** phone named **and** Allow control | `start_follow` |
 | Full Admin on the phone | `get_logcat` |
+| Full Admin on the whole phone | `list_device_files` |
 | Full Admin on the whole phone **and** Allow control | `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls` |
-| Global Admin | `validate_flow`, `list_macro_revisions`, `list_files`, `match_template` with `templatePath` |
-| Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro` |
+| Any account, about its own follow session (a Global Admin: any) | `get_follow_sessions`; with Allow control, `stop_follow` and `resolve_follow_pause` |
+| Global Admin | `validate_flow`, `list_macro_revisions`, `list_files`, `read_file`, `list_schedules`, `manage_macro_queue` with `list`, `list_hosts`, `get_host_health`, `get_auto_rules`, `match_template` with `templatePath` |
+| Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro`, `delete_file`, `rename_file`, `delete_macro`, `rollback_macro`, `manage_macro_queue` (every other action), `pause_run` and `resume_run` with `tabId` |
 
-Apps belong to the phone, so `list_packages` and `get_app_controls` on a virtual display need View on the phone behind it, and the four tools that change apps need Full Admin on it. Access to the display alone is refused.
+A phone the account may not see answers `notFound`, the same as a phone that is not there. Permissions are checked on the server for every call; what a tool says about itself (below) and what a client sends along decide nothing.
+
+Apps and files belong to the phone, so on a virtual display `list_packages` and `get_app_controls` need View on the phone behind it, and `list_device_files` and the four tools that change apps need Full Admin on it. Access to the display alone is refused.
 
 `screenshot` needs Control because ADBoard's own screenshot does, and `get_logcat` needs Full Admin because the Logcat tab does. The log is the whole phone's, so naming a virtual display needs Full Admin on its phone as well; so do the command output and crash traces filed under a display.
-
-Resources, filtered the same way: `adboard://devices`, `adboard://macros`, `adboard://runs`, `adboard://health`.
 
 ## Finding, waiting and touching
 
@@ -106,6 +109,58 @@ Android only. `packageName` is checked strictly before anything reaches the phon
 
 The four that change an app are refused while a macro runs on the phone or one of its displays. They are written to the sign-in log (without the package name) and to the [event history](monitoring.md), as the same actions from the web pages are.
 
+## Device information, runs, macros and the queue
+
+| Tool | Arguments | Answers with, or does |
+|---|---|---|
+| `get_device_info` | `deviceId`, `refresh` | what **Device → Information** shows: identity, screen, battery and power, temperature, memory, storage, uptime, network, connection and Shizuku, `lastSeen`, and `offline` or `stale` (read more than 10 minutes ago) |
+| `pause_run`, `resume_run` | `deviceId` or `tabId` (one of them) | pauses or continues the run on a phone, or a macro on every phone it plays on |
+| `delete_macro` | `macroId`, `stopActive`, `ifUpdatedAt` | deletes a saved macro. The library's earlier version goes to `backups/history/` and the macro's file to `backups/deleted/`. A playing macro is refused (`deviceBusy`) unless `stopActive` is true |
+| `rollback_macro` | `macroId`, `revision` | puts one macro back as it was in a revision from `list_macro_revisions`, also a deleted one. The present version is kept, so it can be undone the same way |
+| `list_schedules` | none | each schedule (once, every, cron, event): on or off, what it plays, when next, how it went last |
+| `manage_macro_queue` | `action` (`list`, `add`, `remove`, `reorder`, `clear`, `start`, `stop`), `macroId`, `position`, `itemId`, `itemIds` | the queue of **Macros**, at most 100 items. It plays through the same runner, so one run per phone holds |
+
+## Leader and followers
+
+The same sessions as [the web pages' following](macros.md), one per account.
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `get_follow_sessions` | none | every session and where each follower stands. A Global Admin sees all, others their own |
+| `start_follow` | `leaderId`, `followerIds` (1 to 32), `timeoutSecs` (15, 3 to 120), `similarity` (0.8, 0.5 to 0.95) | starts following and replaces your earlier session |
+| `stop_follow` | `sessionId` (your own when left out) | ends it |
+| `resolve_follow_pause` | `deviceId` (the follower), `action` (`retry`, `send_anyway`, `skip`, `remove`), `sessionId`, `step` | decides for a paused follower. With `step`, nothing is done if it has moved on |
+
+Input sent over MCP to the leader of your own session is repeated on the followers: `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `tap_text`, `tap_element` and `gesture`, whose answers then carry `mirroredStep`. Without this a session started over MCP would repeat nothing. `open_app` is not repeated, as on the page.
+
+## Files and recordings
+
+| Tool | Arguments | Answers with, or does |
+|---|---|---|
+| `read_file` | `path` (inside Files), `encoding` (`utf8`, `base64`), `offset`, `maxBytes` | `content`, `offset`, `bytesRead`, `eof`, `totalBytes`, and `sha256` of the whole file. `utf8` refuses a file that is not text, and a range starts and ends at a whole character |
+| `delete_file` | `path` | deletes one file, not a folder. There is no undo |
+| `rename_file` | `path`, `newPath`, `overwrite` (false) | renames or moves a file. A taken name is refused (`conflict`) unless `overwrite` is true |
+| `list_device_files` | `deviceId`, `path` (`/sdcard`), `limit` (200, at most 500), `offset` | the folder's `entries`: `name`, `kind`, `size`, `mtime`, `permissions`; `total` and `truncated` |
+| `start_recording` | `deviceId`, `maxDurationSecs` (60, at most 600) | `recordingId`. The recording stops by itself at the limit and is saved |
+| `stop_recording` | `recordingId` or `deviceId` | `path` (in `Recordings/<serial>/`), `durationMs`, `bytes`. Asking again answers the same |
+
+- Paths stay inside the Files folder. `..`, absolute paths, links and names Windows reserves are refused. `read_file`, `delete_file` and `rename_file` are written to the sign-in log with the path, never with contents.
+- Video bytes never pass through MCP. Fetch a recording with `read_file`, in ranges when it is large.
+- **Android's own recorder stops after 180 seconds**, so a longer `maxDurationSecs` is cut to that. Only phones plugged into this computer can be recorded; a virtual display cannot.
+- A `recordingId` belongs to the account that started it. `stop_recording` with `deviceId` also stops a recording started by a script or the web API, and then answers `startedElsewhere` with the path on the phone, where the video stays. At most 32 recordings are remembered, a finished one for an hour.
+
+## The fleet
+
+For a Global Admin. None of these answers holds a password, token or webhook address.
+
+| Tool | Answers with |
+|---|---|
+| `list_hosts` | this computer and the [agents connected to it](deployment.md): status, version, phones, capabilities, last heard from, reconnects |
+| `get_host_health` | uptime, memory, `adb` and `scrcpy`, phones, streams, H.265 conversions, pages connected, text reading, the queue and alert delivery counts |
+| `get_auto_rules` | the [auto-remediation rules](monitoring.md) with their cooldowns and limits, and how often they ran or were held back |
+
+An agent running an older ADBoard reports no version or capabilities.
+
 ## Finding out what happened
 
 These only look, and their answers are bounded. Times are milliseconds since 1970.
@@ -140,7 +195,61 @@ These only look, and their answers are bounded. Times are milliseconds since 197
 - `read_screen` reports a confidence per line when the chosen [text engine](macros.md#text-engines) gives one (PaddleOCR does); with the built-in one it is `null`.
 - `push_file` sends a file that is already in ADBoard's Files folder; `pull_file` saves into its `Downloads`. File contents never pass through MCP, paths cannot leave the folder, and nothing on this computer is overwritten.
 - A failed tool answers with a code: `invalidArgs`, `validationFailed`, `forbidden`, `notFound`, `deviceOffline`, `staleFrame`, `deviceBusy`, `conflict`, `unavailable`, `rateLimited`, `timeout`, `cancelled` or `internal`.
-- Every call is logged in `adboard.log` (account, address, tool, phone, dry or live, outcome, time taken). Calls that act are also in the sign-in log. Arguments are not logged.
+- Every call is logged in `adboard.log` (account, address, tool, phone, dry or live, outcome, time taken). Calls that act are also in the sign-in log, as is `read_file`. Arguments are not logged.
+- Calls are limited per account over 10 seconds, for example 50 inputs or 6 waits per phone, 10 macro starts, 60 `read_file`. Past the limit the answer is `rateLimited`.
+
+## What each tool says about itself
+
+Every tool carries the four MCP annotations (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`) and an `outputSchema`. A successful answer is in `structuredContent` and, as the same JSON, in a text block. A failure has `isError` and `structuredContent.error` with a `code` and `message`. These are hints for the client, for example when to ask before a call. ADBoard checks permissions itself, whatever a client does with them.
+
+- **Only looks:** the `list_`, `get_`, `read_`, `find_`, `locate_`, `match_`, `dump_` and `wait_` tools, `screenshot` and `validate_flow`.
+- **Can destroy:** the input tools and `open_app` (a tap can confirm anything), `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls`, `install_apk`, `push_file`, `delete_file`, `rename_file`, `delete_macro`, `save_macro`, `rollback_macro`, `start_macro`, `manage_macro_queue`, `resolve_follow_pause`.
+- **Reaches outside ADBoard** (`openWorldHint`): input and `open_app`, since the app on the phone can do anything, and `start_macro`, the queue and following.
+
+## Prompts
+
+Ready-made instructions a client can offer (in Claude Code, as slash commands). Each step that needs a tool the account may not use is left out, and the prompt says which.
+
+| Prompt | Arguments | Walks through |
+|---|---|---|
+| `triage_crash` | `deviceId`, `package` | device information, crashes, log, events, app controls, then what to check next |
+| `check_offline_phones` | `hostId` | the phone list, hosts, health, events and each phone's last network details |
+| `build_flow_macro` | `deviceId`, `goal` | looking at the screen, choosing steps, `validate_flow`, a dry run, then `save_macro` |
+| `verify_apk` | `deviceId`, `apkPath` | compatibility, `install_apk`, opening the app, crashes and the screen |
+
+## Resources
+
+| URI | Is | Needs |
+|---|---|---|
+| `adboard://devices`, `adboard://macros`, `adboard://runs`, `adboard://health` | the lists, filtered for the account | as the matching tools |
+| `adboard://devices/{id}/info` | `get_device_info` of one phone | View on the phone |
+| `adboard://devices/{id}/events` | the newest events of one phone | View on the phone |
+| `adboard://macros/{id}` | one macro | as `get_macro` |
+
+A virtual display's id has a `#`, which a URI takes as `%23`.
+
+## Change notifications
+
+With protocol `2026-07-28`, `subscriptions/listen` keeps one request open and sends `notifications/resources/updated` when something it names changes. Read the resource to see what.
+
+| Subscribed URI | Sent when |
+|---|---|
+| `adboard://devices` | a phone connects, disconnects, comes back or has been offline for long |
+| `adboard://runs` | a macro run finishes or fails |
+| `adboard://devices/{id}/info` | that phone connects or disconnects |
+| `adboard://devices/{id}/events` | one of those, an app crash, or a finished run on that phone |
+
+At most 16 streams, 4 per account, and 64 URIs each. A client that does not take a message within 5 seconds is dropped. The account is checked again as the stream runs, so nothing is told about a phone it may not see, and the stream ends when the account is disabled or the MCP settings change. Nothing is replayed after a reconnect.
+
+## Long calls as tasks
+
+A client that declares the tasks extension (`io.modelcontextprotocol/tasks`) gets a task in place of an answer for `wait_for_text`, `wait_until_gone`, `wait_for_element`, `install_apk` and `start_recording`: it asks with `tasks/get` and stops it with `tasks/cancel`. A recording task ends when the recording does, and cancelling it stops the recording. A task belongs to the account that made it and is checked against that account's access on every call. At most 8 of an account's run at once. One still running 20 minutes after it was made fails; a finished one can be read for 20 minutes.
+
+Other clients get the answer to the call itself, as before. There is no `async` argument.
+
+## Protocol notes
+
+ADBoard uses `rmcp` 3.17.0, which serves both `subscriptions/listen` and the tasks extension itself; nothing is written by hand on the wire. Clients on older protocol versions keep working, without these two. The older `resources/subscribe` is not served. No header of a request is filled from a tool argument (`x-mcp-header`), and nothing a client puts in `_meta` affects who it is or what it may do.
 
 ## Network
 
@@ -152,3 +261,4 @@ By default only programs on the same computer are accepted. **Allow other comput
 2. `start_macro` without `dryRun`; follow it with `get_runs`; confirm the phone did not move.
 3. `get_events` with `severity` `warning`; with Full Admin on a phone, `get_logcat` with `lines` 20.
 4. Switch **Allow control** on, and `press_key` `HOME` on one phone.
+5. On a real Android phone: `dump_ui_hierarchy`, then `tap_element` on something harmless; `start_recording` for 10 seconds and play the file.

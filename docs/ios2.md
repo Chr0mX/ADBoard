@@ -91,7 +91,7 @@ Coordinates are the screen's 0..65535 space. They are written for the screen as 
 | **Rotate** | turns the phone a quarter turn through the CoreDevice orientation service; native backend only, and not shown for an older iPhone |
 | **Reconnect video** | starts the stream again |
 | APK install, scrcpy options (quality, audio, screen off, stay awake, screen size), Restart device, Restart ADB, Power off, Quiet Mode, virtual displays, Apps, Files, Shell Automation, ADB shell, Logcat | not offered for an iPhone, or iPhones are left out of the list and the page says so. The agent refuses them too. The rule is in one place: `src/lib/devices/phone-kind.ts` |
-| Text steps and flows in macros, the MCP tools `screenshot` and `read_screen` | refused with the reason: ADBoard reads the screen with adb |
+| Text steps and flows in macros, the MCP tools `screenshot` and `read_screen` and those that find, wait for and tap what is on the screen | refused with the reason: ADBoard reads the screen with adb |
 
 ## What is verified, and what is not
 

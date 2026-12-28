@@ -3,6 +3,9 @@
 
 use super::*;
 use crate::flow::coords::to_pixel;
+use crate::gesture::TouchEvent;
+use crate::session::InjectResult;
+use std::future::Future;
 
 /// What a flow adds to a gesture; browsers and original macros pass none.
 #[derive(Clone, Default)]
@@ -35,6 +38,43 @@ impl GestureOptions {
 }
 
 const STOPPED: &str = "Stopped";
+
+/// Play a timeline of finger events on a `size` screen. Whatever is still down when it finishes, fails or is stopped
+/// is lifted, so the phone is never left with a stuck finger. Returns why it did not finish.
+pub(super) async fn play_events<F, Fut>(events: &[TouchEvent], options: &GestureOptions, size: (u32, u32), mut send: F) -> Option<String>
+where
+    F: FnMut(PointerPhase, u8, u32, u32) -> Fut,
+    Fut: Future<Output = InjectResult>,
+{
+    let started = tokio::time::Instant::now();
+    let mut down: HashMap<u8, (u32, u32)> = HashMap::new();
+    let mut failure: Option<String> = None;
+    for event in events {
+        if options.wait(started + Duration::from_millis(u64::from(event.at_ms))).await {
+            failure = Some(STOPPED.into());
+            break;
+        }
+        let x = to_pixel(event.x, size.0);
+        let y = to_pixel(event.y, size.1);
+        let r = send(event.phase, event.slot, x, y).await;
+        if r.status == InjectStatus::Error {
+            failure = Some(r.detail.unwrap_or_else(|| "touch failed".into()));
+            break;
+        }
+        match event.phase {
+            PointerPhase::Down | PointerPhase::Move => {
+                down.insert(event.slot, (x, y));
+            }
+            _ => {
+                down.remove(&event.slot);
+            }
+        }
+    }
+    for (slot, (x, y)) in down {
+        let _ = send(PointerPhase::Up, slot, x, y).await;
+    }
+    failure
+}
 
 pub(super) fn frame_tap(
     point: NormalizedPoint,
@@ -428,38 +468,10 @@ impl AppState {
             Ok(events) => events,
             Err(e) => return result(InjectStatus::Error, Some(e)),
         };
-        let started = tokio::time::Instant::now();
-        let mut down: HashMap<u8, (u32, u32)> = HashMap::new();
-        let mut failure: Option<String> = None;
-        for event in &events {
-            if options.wait(started + Duration::from_millis(u64::from(event.at_ms))).await {
-                failure = Some(STOPPED.into());
-                break;
-            }
-            let x = to_pixel(event.x, width);
-            let y = to_pixel(event.y, height);
-            let r = sessions
-                .inject_slot(&device.serial, event.phase, event.slot, x, y, width, height)
-                .await;
-            if r.status == InjectStatus::Error {
-                failure = Some(r.detail.unwrap_or_else(|| "touch failed".into()));
-                break;
-            }
-            match event.phase {
-                PointerPhase::Down | PointerPhase::Move => {
-                    down.insert(event.slot, (x, y));
-                }
-                _ => {
-                    down.remove(&event.slot);
-                }
-            }
-        }
-        // Lift anything still down so the phone is never left with a stuck finger.
-        for (slot, (x, y)) in down {
-            let _ = sessions
-                .inject_slot(&device.serial, PointerPhase::Up, slot, x, y, width, height)
-                .await;
-        }
+        let failure = play_events(&events, options, (width, height), |phase, slot, x, y| {
+            sessions.inject_slot(&device.serial, phase, slot, x, y, width, height)
+        })
+        .await;
         match failure {
             Some(e) => {
                 warn!(serial = %device.serial, error = %e, "[gesture] failed");

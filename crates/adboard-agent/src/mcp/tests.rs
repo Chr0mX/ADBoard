@@ -1178,6 +1178,80 @@ async fn what_a_whole_phone_says_is_not_read_through_its_virtual_display() {
 
 /* ------------------------------ finding and waiting ------------------------------ */
 
+/// Arguments that pass validation, so that only the account's level can refuse the call.
+fn any_args(tool: &str) -> Value {
+    let app = json!({ "deviceId": "s24", "packageName": "org.telegram.messenger" });
+    let texts = json!({ "deviceId": "s24", "texts": ["Sign in"], "timeoutSecs": 1 });
+    match tool {
+        "list_devices" | "list_macros" | "list_files" | "list_hosts" | "get_host_health" | "get_auto_rules" | "list_schedules" | "get_follow_sessions" => json!({}),
+        "get_macro" | "list_macro_revisions" => json!({ "macroId": "m" }),
+        "delete_macro" => json!({ "macroId": "m" }),
+        "rollback_macro" => json!({ "macroId": "m", "revision": 1 }),
+        "manage_macro_queue" => json!({ "action": "list" }),
+        "locate_text" => json!({ "deviceId": "s24", "texts": ["Sign in"] }),
+        "wait_for_text" | "wait_until_gone" | "tap_text" => texts,
+        "find_elements" | "wait_for_element" | "tap_element" | "match_template" | "dump_ui_hierarchy" | "gesture" => screen_args(tool, "s24"),
+        "get_app_controls" | "force_stop_app" | "clear_app_data" | "uninstall_apk" => app,
+        "set_app_controls" => json!({ "deviceId": "s24", "packageName": "org.telegram.messenger", "batteryExempt": true }),
+        "open_app" => json!({ "deviceId": "s24", "packageName": "com.app" }),
+        "tap" | "long_press" => json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }),
+        "swipe" => json!({ "deviceId": "s24", "fromX": 0.5, "fromY": 0.8, "toX": 0.5, "toY": 0.2 }),
+        "type_text" => json!({ "deviceId": "s24", "text": "a" }),
+        "press_key" => json!({ "deviceId": "s24", "key": "home" }),
+        "start_macro" => json!({ "deviceId": "s24", "macroId": "m", "dryRun": false }),
+        "validate_flow" => json!({ "flow": good_flow() }),
+        "save_macro" => json!({ "name": "New", "flow": good_flow() }),
+        "install_apk" => json!({ "deviceId": "s24", "file": "APKs/game.apk" }),
+        "push_file" => json!({ "deviceId": "s24", "file": "a.txt" }),
+        "pull_file" => json!({ "deviceId": "s24", "remotePath": "/sdcard/a.txt" }),
+        "read_file" => json!({ "path": "a.txt" }),
+        "delete_file" => json!({ "path": "a.txt" }),
+        "rename_file" => json!({ "path": "a.txt", "newPath": "b.txt" }),
+        "start_follow" => json!({ "leaderId": "s24", "followerIds": ["s23"] }),
+        "stop_follow" => json!({ "sessionId": "nobody" }),
+        "resolve_follow_pause" => json!({ "sessionId": "nobody", "deviceId": "s24", "action": "skip" }),
+        _ => json!({ "deviceId": "s24" }),
+    }
+}
+
+#[tokio::test]
+async fn view_only_reaches_the_looking_tools_and_nothing_else() {
+    const VIEW_ONLY_MAY: [&str; 19] = [
+        "list_devices", "get_device", "get_device_info", "read_screen", "list_macros", "get_macro", "get_runs", "get_events", "get_crashes",
+        "locate_text", "match_template", "wait_for_text", "wait_until_gone", "dump_ui_hierarchy", "find_elements", "wait_for_element",
+        "list_packages", "get_app_controls", "get_follow_sessions",
+    ];
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    world.grant("s24", Level::View);
+    world.grant("s23", Level::View);
+    world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
+    let listed = world.rpc("tools/list", json!({})).await;
+    let names: Vec<String> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names.len(), 61, "every tool is listed and tried: {names:?}");
+    assert!(VIEW_ONLY_MAY.iter().all(|tool| names.iter().any(|n| n == tool)), "{names:?}");
+    // A real picture from the screen, since a made-up one is refused as such.
+    let shot = crate::flow::snapshots::take(&world.cx.state, "s24").await.unwrap();
+    let png = base64::engine::general_purpose::STANDARD.decode(shot.image.trim_start_matches("data:image/png;base64,")).unwrap();
+    let area = crate::ocr::Area { x: 0.3, y: 0.55, width: 0.4, height: 0.14 };
+    let picture = crate::flow::template::cut(&crate::ocr::decode_png(&png).unwrap(), area).unwrap().0;
+    for tool in &names {
+        let mut args = any_args(tool);
+        if tool == "match_template" {
+            args["templateBase64"] = json!(picture);
+        }
+        let (value, code) = world.tool(tool, args).await;
+        let code = code.as_deref();
+        if VIEW_ONLY_MAY.contains(&tool.as_str()) {
+            assert!(!matches!(code, Some("forbidden" | "invalidArgs")), "{tool}: {value}");
+        } else if matches!(tool.as_str(), "stop_follow" | "resolve_follow_pause") {
+            // There is no such session, and nobody is told more than that.
+            assert_eq!(code, Some("notFound"), "{tool}: {value}");
+        } else {
+            assert_eq!(code, Some("forbidden"), "{tool}: {value}");
+        }
+    }
+}
+
 const LOOK_TOOLS: [&str; 7] = ["dump_ui_hierarchy", "find_elements", "locate_text", "match_template", "wait_for_text", "wait_until_gone", "wait_for_element"];
 const TOUCH_TOOLS: [&str; 3] = ["tap_text", "tap_element", "gesture"];
 
@@ -1412,6 +1486,10 @@ async fn phones_that_cannot_be_read_say_so() {
         let (value, code) = world.tool(tool, screen_args(tool, "s23")).await;
         assert_eq!(code.as_deref(), Some("unavailable"), "{tool}: {value}");
     }
+    for tool in APP_READS.into_iter().chain(APP_WRITES) {
+        assert_eq!(world.error_of(tool, app_args(tool, "s23")).await, "unavailable", "{tool}");
+    }
+    assert_eq!(world.error_of("list_device_files", json!({ "deviceId": "s23" })).await, "unavailable");
 }
 
 #[cfg(unix)]
@@ -1440,6 +1518,19 @@ async fn an_element_is_read_from_the_phone_and_touched_where_it_is() {
     // A real iPhone's screen cannot be read by adb.
     world.cx.state.inner.devices.write().await[0].platform = adboard_protocol::Platform::Ios;
     assert_eq!(world.error_of("locate_text", json!({ "deviceId": "fake-0", "texts": ["a"] })).await, "unavailable");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nothing_is_touched_without_a_current_view_of_the_screen() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    // This adb gives neither a picture nor a list of elements.
+    std::fs::write(log.parent().unwrap().join("adb"), format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 0\n", log.display())).unwrap();
+    let by_text = json!({ "deviceId": "fake-0", "texts": ["Sign in"], "timeoutSecs": 1 });
+    assert_eq!(world.error_of("tap_text", by_text).await, "staleFrame");
+    assert_eq!(world.error_of("tap_element", json!({ "deviceId": "fake-0", "text": "Sign in" })).await, "staleFrame");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("screencap") && !calls.contains("input "), "{calls}");
 }
 
 /* ------------------------------ apps ------------------------------ */
