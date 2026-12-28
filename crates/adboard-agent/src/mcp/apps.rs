@@ -103,7 +103,7 @@ fn package(name: &str) -> Result<String, ToolError> {
     valid_package(name).then(|| name.to_string()).ok_or_else(|| ToolError::invalid("that is not a package name"))
 }
 
-fn android_only(device: &Device) -> Result<(), ToolError> {
+pub(super) fn android_only(device: &Device) -> Result<(), ToolError> {
     if device.platform == Platform::Ios {
         return Err(ToolError::new(Code::Unavailable, "Apps can only be managed on an Android phone."));
     }
@@ -125,7 +125,7 @@ async fn readable_phone(cx: &Context, caller: &Caller, device_id: &str, tool: &s
 }
 
 /// Run one device command and give what the phone answered.
-async fn command(cx: &Context, device: &Device, op: &str, arg: Option<String>, arg2: Option<String>, record: bool) -> Result<String, ToolError> {
+pub(super) async fn command(cx: &Context, device: &Device, op: &str, arg: Option<String>, arg2: Option<String>, record: bool) -> Result<String, ToolError> {
     let recorded = arg.clone();
     let request = DeviceCommandRequest { target_ids: vec![device.id.clone()], op: op.into(), arg, arg2 };
     let failed = |message: &str| ToolError::new(Code::Unavailable, format!("The phone did not do it: {}", short(message.trim())));

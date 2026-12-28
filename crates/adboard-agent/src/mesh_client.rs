@@ -218,6 +218,7 @@ async fn session(
             }),
         ),
         latest_event: Some(crate::events::log().latest_id()),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
     });
     send(&mut sink, &hello).await?;
 

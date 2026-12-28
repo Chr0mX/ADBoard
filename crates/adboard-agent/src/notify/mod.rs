@@ -522,6 +522,28 @@ fn status_of(channel: Channel) -> Status {
     status
 }
 
+/// How each alert channel has been doing, without addresses or error texts (those can quote an address).
+pub fn delivery() -> Value {
+    let s = settings();
+    let channels = Channel::ALL.into_iter().map(|channel| {
+        let status = status_of(channel);
+        let figures = json!({
+            "active": s.active(channel),
+            "lastAttemptAt": status.last_attempt_at,
+            "lastOkAt": status.last_ok_at,
+            "lastErrorAt": status.last_error_at,
+            "sent": status.sent,
+            "failed": status.failed,
+            "dropped": status.dropped,
+            "suppressed": status.suppressed,
+            "quiet": status.quiet,
+            "queued": status.queued,
+        });
+        (channel.id().to_string(), figures)
+    });
+    Value::Object(channels.collect())
+}
+
 pub fn public_settings() -> PublicSettings {
     let s = settings();
     let mut channels = json!(s.channels.public());

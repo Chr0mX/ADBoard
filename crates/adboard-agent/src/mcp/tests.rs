@@ -107,7 +107,14 @@ async fn recorded_world(change: impl FnOnce(&mut Env)) -> (World, PathBuf) {
     let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/ocr-login.png");
     // `ui.xml` beside the log is what `uiautomator dump` prints, when a test writes one.
     let elements = dir.join("ui.xml");
-    let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *screencap*) cat '{picture}';; *uiautomator*) cat '{}' 2>/dev/null;; esac\nexit 0\n", log.display(), elements.display());
+    // `ls.txt` beside it is what listing a folder on the phone prints.
+    let listing = dir.join("ls.txt");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *screencap*) cat '{picture}';; *uiautomator*) cat '{}' 2>/dev/null;; *'ls -lAp'*) cat '{}' 2>/dev/null;; esac\nexit 0\n",
+        log.display(),
+        elements.display(),
+        listing.display()
+    );
     std::fs::write(&adb, script).unwrap();
     std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
     let state = AppState::new(
@@ -262,7 +269,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 41, "{listed}");
+    assert_eq!(tools.len(), 61, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -1570,4 +1577,454 @@ async fn app_changes_are_the_commands_the_phone_understands() {
         world.ok(tool, args).await;
         assert!(calls().contains(&format!("-s FAKE1 shell {command}")), "{tool}: {}", calls());
     }
+}
+
+/* ------------------------------ runs, queue, schedules ------------------------------ */
+
+fn slow_macro(id: &str) -> Value {
+    let wait = json!({ "id": "w", "kind": "action", "action": { "type": "wait", "ms": 20000 } });
+    flow_tab(id, json!([wait]))
+}
+
+#[tokio::test]
+async fn runs_are_paused_and_continued_by_phone_or_by_macro() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    world.grant("s24", Level::Control);
+    world.save_macros(json!([slow_macro("slow")]));
+    world.ok("start_macro", json!({ "deviceId": "s24", "macroId": "slow", "dryRun": false })).await;
+    let paused = world.ok("pause_run", json!({ "deviceId": "s24" })).await;
+    assert_eq!(paused["paused"], true, "{paused}");
+    let runs = world.ok("get_runs", json!({ "deviceId": "s24" })).await;
+    assert_eq!(runs["paused"], json!(["s24"]), "{runs}");
+    assert_eq!(world.ok("resume_run", json!({ "deviceId": "s24" })).await["resumed"], true);
+    // Every phone of a macro is a Global Admin's, as on the web.
+    assert_eq!(world.error_of("pause_run", json!({ "tabId": "slow" })).await, "forbidden");
+    for bad in [json!({}), json!({ "deviceId": "s24", "tabId": "slow" })] {
+        assert_eq!(world.error_of("pause_run", bad.clone()).await, "invalidArgs", "{bad}");
+    }
+    assert_eq!(world.error_of("pause_run", json!({ "deviceId": "s23" })).await, "notFound");
+    world.ok("stop_run", json!({ "deviceId": "s24" })).await;
+
+    let admin = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    admin.save_macros(json!([slow_macro("slow")]));
+    admin.ok("start_macro", json!({ "deviceId": "s24", "macroId": "slow", "dryRun": false })).await;
+    assert_eq!(admin.ok("pause_run", json!({ "tabId": "slow" })).await["paused"], true);
+    assert_eq!(admin.ok("resume_run", json!({ "tabId": "slow" })).await["resumed"], true);
+    assert_eq!(admin.ok("pause_run", json!({ "tabId": "other" })).await["paused"], false);
+    admin.ok("stop_run", json!({ "deviceId": "s24" })).await;
+
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    assert_eq!(off.error_of("pause_run", json!({ "deviceId": "s24" })).await, "forbidden");
+}
+
+#[tokio::test]
+async fn a_macro_is_deleted_kept_and_put_back() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    world.save_macros(json!([slow_macro("slow"), flow_tab("tap", json!([tap_step("a")]))]));
+    world.ok("start_macro", json!({ "deviceId": "s24", "macroId": "slow", "dryRun": false })).await;
+    assert_eq!(world.error_of("delete_macro", json!({ "macroId": "slow" })).await, "deviceBusy");
+    assert_eq!(world.error_of("delete_macro", json!({ "macroId": "nope" })).await, "notFound");
+    assert_eq!(world.error_of("delete_macro", json!({ "macroId": "tap", "ifUpdatedAt": 5 })).await, "conflict");
+    let gone = world.ok("delete_macro", json!({ "macroId": "slow", "stopActive": true })).await;
+    assert_eq!((gone["deleted"].as_bool(), gone["stoppedRun"].as_bool()), (Some(true), Some(true)), "{gone}");
+    assert_eq!(world.error_of("get_macro", json!({ "macroId": "slow" })).await, "notFound");
+    let kept = std::fs::read_dir(world.scratch.join("data/backups/deleted")).unwrap().count();
+    assert_eq!(kept, 1, "the deleted macro's file is set aside");
+
+    let revision = gone["previousRevision"].as_u64().unwrap();
+    assert_eq!(world.error_of("rollback_macro", json!({ "macroId": "slow", "revision": 999 })).await, "notFound");
+    assert_eq!(world.error_of("rollback_macro", json!({ "macroId": "nope", "revision": revision })).await, "notFound");
+    let back = world.ok("rollback_macro", json!({ "macroId": "slow", "revision": revision })).await;
+    assert_eq!((back["recreated"].as_bool(), back["restoredFrom"].as_u64()), (Some(true), Some(revision)), "{back}");
+    let tab = world.ok("get_macro", json!({ "macroId": "slow" })).await;
+    assert_eq!(tab["macro"]["flow"]["steps"][0]["action"]["ms"], 20000, "{tab}");
+    // Over a present macro it is an ordinary change, and can be undone the same way.
+    let again = world.ok("rollback_macro", json!({ "macroId": "slow", "revision": revision })).await;
+    assert_eq!(again["recreated"], false, "{again}");
+    assert!(again["previousRevision"].as_u64() > Some(revision), "{again}");
+
+    let log = std::fs::read_to_string(&world.auth_log).unwrap();
+    assert!(log.contains("mcp delete_macro") && log.contains("mcp rollback_macro"), "{log}");
+}
+
+#[tokio::test]
+async fn the_queue_is_edited_and_played_and_schedules_are_listed() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    world.save_macros(json!([slow_macro("slow"), flow_tab("tap", json!([tap_step("a")]))]));
+    let queue = |action: &str, extra: Value| {
+        let mut args = json!({ "action": action });
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+    assert_eq!(world.error_of("manage_macro_queue", queue("start", json!({}))).await, "validationFailed");
+    world.ok("manage_macro_queue", queue("add", json!({ "macroId": "tap" }))).await;
+    let two = world.ok("manage_macro_queue", queue("add", json!({ "macroId": "slow", "position": 0 }))).await;
+    assert_eq!((two["items"][0]["macroId"].as_str(), two["items"][1]["name"].as_str()), (Some("slow"), Some("tap")), "{two}");
+    let ids: Vec<&str> = two["items"].as_array().unwrap().iter().map(|i| i["id"].as_str().unwrap()).collect();
+    let turned = world.ok("manage_macro_queue", queue("reorder", json!({ "itemIds": [ids[1], ids[0]] }))).await;
+    assert_eq!(turned["items"][0]["macroId"], "tap", "{turned}");
+    assert_eq!(world.error_of("manage_macro_queue", queue("reorder", json!({ "itemIds": [ids[0]] }))).await, "invalidArgs");
+    assert_eq!(world.error_of("manage_macro_queue", queue("add", json!({ "macroId": "nope" }))).await, "notFound");
+    assert_eq!(world.error_of("manage_macro_queue", queue("remove", json!({ "itemId": "nope" }))).await, "notFound");
+    assert_eq!(world.error_of("manage_macro_queue", queue("shuffle", json!({}))).await, "invalidArgs");
+    let one = world.ok("manage_macro_queue", queue("remove", json!({ "itemId": ids[1] }))).await;
+    assert_eq!(one["items"].as_array().unwrap().len(), 1, "{one}");
+
+    let playing = world.ok("manage_macro_queue", queue("start", json!({}))).await;
+    assert_eq!(playing["running"], true, "{playing}");
+    assert_eq!(world.error_of("manage_macro_queue", queue("start", json!({}))).await, "conflict");
+    assert_eq!(world.ok("manage_macro_queue", queue("stop", json!({}))).await["stopped"], true);
+    let mut ended = false;
+    for _ in 0..80 {
+        ended = world.ok("manage_macro_queue", queue("list", json!({}))).await["running"] == false;
+        if ended {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ended);
+    let cleared = world.ok("manage_macro_queue", queue("clear", json!({}))).await;
+    assert_eq!(cleared["items"], json!([]), "{cleared}");
+
+    let at = 1_900_000_000_000u64;
+    world
+        .cx
+        .store()
+        .put("macro-schedules", json!([
+            { "id": "s1", "kind": "once", "at": at, "everyMinutes": 5, "enabled": true, "target": { "kind": "tab", "tabId": "tap" } },
+            { "id": "s2", "kind": "event", "at": 8.64e15, "enabled": true, "event": { "on": "crash" }, "target": { "kind": "queue" }, "lastResult": "Started the queue" },
+        ]), 0)
+        .unwrap();
+    let listed = world.ok("list_schedules", json!({})).await;
+    let first = &listed["schedules"][0];
+    assert_eq!((first["nextRunAt"].as_u64(), first["target"]["name"].as_str(), first["webhook"].as_bool()), (Some(at), Some("tap"), Some(false)), "{listed}");
+    let second = &listed["schedules"][1];
+    assert!(second["nextRunAt"].is_null() && second["at"].is_null() && second["event"]["on"] == "crash", "{listed}");
+
+    // Listing needs no Allow control; a Standard account may do neither.
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    off.ok("manage_macro_queue", queue("list", json!({}))).await;
+    assert_eq!(off.error_of("manage_macro_queue", queue("clear", json!({}))).await, "forbidden");
+    let user = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    user.grant("s24", Level::Admin);
+    for (tool, args) in [
+        ("manage_macro_queue", queue("list", json!({}))),
+        ("list_schedules", json!({})),
+        ("delete_macro", json!({ "macroId": "tap" })),
+        ("rollback_macro", json!({ "macroId": "tap", "revision": 1 })),
+        ("list_hosts", json!({})),
+        ("get_host_health", json!({})),
+        ("get_auto_rules", json!({})),
+        ("read_file", json!({ "path": "a" })),
+        ("delete_file", json!({ "path": "a" })),
+        ("rename_file", json!({ "path": "a", "newPath": "b" })),
+    ] {
+        assert_eq!(user.error_of(tool, args).await, "forbidden", "{tool}");
+    }
+}
+
+/* ------------------------------ follow ------------------------------ */
+
+/// The follower as `get_follow_sessions` shows it, once it is in `state`.
+async fn follower_in(world: &World, state: &str) -> Value {
+    for _ in 0..100 {
+        let listed = world.ok("get_follow_sessions", json!({})).await;
+        let follower = listed["sessions"][0]["followers"][0].clone();
+        if follower["state"] == state {
+            return follower;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the follower never was {state}");
+}
+
+#[tokio::test]
+async fn following_mirrors_input_and_pauses_are_decided() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let started = world.ok("start_follow", json!({ "leaderId": "s24", "followerIds": ["s23"] })).await;
+    let session = started["session"]["id"].as_str().unwrap().to_string();
+    assert_eq!((started["session"]["leaderId"].as_str(), started["session"]["mine"].as_bool()), (Some("s24"), Some(true)), "{started}");
+
+    // Input to the leader is a step for the followers; input to another phone is not.
+    let other = world.ok("tap", json!({ "deviceId": "s23", "x": 0.5, "y": 0.5 })).await;
+    assert!(other["mirroredStep"].is_null(), "{other}");
+    let tapped = world.ok("tap", json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 })).await;
+    assert_eq!(tapped["mirroredStep"], 1, "{tapped}");
+    // The mock fleet has no picture to compare, so the follower waits for a decision.
+    let paused = follower_in(&world, "behind").await;
+    assert_eq!(paused["pausedAtStep"], 1, "{paused}");
+
+    let resolve = |action: &str, extra: Value| {
+        let mut args = json!({ "deviceId": "s23", "action": action });
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+    assert_eq!(world.error_of("resolve_follow_pause", resolve("send_anyway", json!({ "step": 7 }))).await, "conflict");
+    assert_eq!(world.error_of("resolve_follow_pause", resolve("shout", json!({}))).await, "invalidArgs");
+    assert_eq!(world.error_of("resolve_follow_pause", json!({ "deviceId": "s24", "action": "skip" })).await, "notFound");
+    world.ok("resolve_follow_pause", resolve("send_anyway", json!({ "step": 1, "sessionId": session }))).await;
+    let sent = follower_in(&world, "inStep").await;
+    assert_eq!((sent["done"].as_u64(), sent["unchecked"].as_u64()), (Some(1), Some(1)), "{sent}");
+    let not_paused = world.tool("resolve_follow_pause", resolve("skip", json!({}))).await;
+    assert_eq!(not_paused.1.as_deref(), Some("validationFailed"), "{}", not_paused.0);
+
+    world.ok("press_key", json!({ "deviceId": "s24", "key": "HOME" })).await;
+    follower_in(&world, "behind").await;
+    world.ok("resolve_follow_pause", resolve("retry", json!({}))).await;
+    follower_in(&world, "behind").await;
+    world.ok("resolve_follow_pause", resolve("skip", json!({}))).await;
+    assert_eq!(follower_in(&world, "inStep").await["done"], 2);
+    world.ok("gesture", json!({ "deviceId": "s24", "fingers": [{ "points": [{ "x": 0.2, "y": 0.2 }], "durationMs": 20 }] })).await;
+    follower_in(&world, "behind").await;
+    world.ok("resolve_follow_pause", resolve("remove", json!({}))).await;
+    follower_in(&world, "dropped").await;
+
+    assert_eq!(world.ok("stop_follow", json!({})).await["sessionId"], session.as_str());
+    assert_eq!(world.error_of("stop_follow", json!({})).await, "notFound");
+    assert!(world.ok("tap", json!({ "deviceId": "s24", "x": 0.1, "y": 0.1 })).await["mirroredStep"].is_null());
+}
+
+#[tokio::test]
+async fn follow_sessions_belong_to_their_owner_and_need_control_on_every_phone() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    world.grant("s24", Level::Control);
+    world.grant("s23", Level::View);
+    let follow = json!({ "leaderId": "s24", "followerIds": ["s23"] });
+    assert_eq!(world.error_of("start_follow", follow.clone()).await, "forbidden");
+    let hidden = json!({ "leaderId": "s24", "followerIds": ["tab-s9"] });
+    assert_eq!(world.error_of("start_follow", hidden).await, "notFound");
+    assert_eq!(world.error_of("start_follow", json!({ "leaderId": "s24", "followerIds": [] })).await, "validationFailed");
+    assert_eq!(world.error_of("start_follow", json!({ "leaderId": "s24", "followerIds": ["s24"] })).await, "validationFailed");
+
+    // Somebody else's session is not there for this account.
+    let phones = Arc::new(NoPhones);
+    let theirs = world
+        .cx
+        .state
+        .inner
+        .follows
+        .start(crate::follow::Start { owner: "somebody".into(), leader: ("s24".into(), "S24".into()), followers: vec![("s23".into(), "S23".into())], timeout_secs: None, similarity: None }, phones)
+        .unwrap();
+    assert_eq!(world.ok("get_follow_sessions", json!({})).await["sessions"], json!([]));
+    assert_eq!(world.error_of("stop_follow", json!({ "sessionId": theirs.id })).await, "notFound");
+    let resolve = json!({ "sessionId": theirs.id, "deviceId": "s23", "action": "remove" });
+    assert_eq!(world.error_of("resolve_follow_pause", resolve.clone()).await, "notFound");
+
+    // A Global Admin sees it and may end it.
+    let admin = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let theirs = admin
+        .cx
+        .state
+        .inner
+        .follows
+        .start(crate::follow::Start { owner: "somebody".into(), leader: ("s24".into(), "S24".into()), followers: vec![("s23".into(), "S23".into())], timeout_secs: None, similarity: None }, Arc::new(NoPhones))
+        .unwrap();
+    let seen = admin.ok("get_follow_sessions", json!({})).await;
+    assert_eq!((seen["sessions"][0]["id"].as_str(), seen["sessions"][0]["mine"].as_bool()), (Some(theirs.id.as_str()), Some(false)), "{seen}");
+    admin.ok("stop_follow", json!({ "sessionId": theirs.id })).await;
+}
+
+/// A follow engine's phones that never show anything.
+struct NoPhones;
+
+impl crate::follow::Phones for NoPhones {
+    fn look<'a>(&'a self, _: &'a str, _: crate::ocr::Area, _: &'a crate::flow::schema::TemplateSpec) -> futures_util::future::BoxFuture<'a, Result<Option<crate::flow::matching::Found>, String>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn perform<'a>(&'a self, _: &'a str, _: &'a crate::follow::Action) -> futures_util::future::BoxFuture<'a, Result<(), String>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn allowed<'a>(&'a self, _: &'a str) -> futures_util::future::BoxFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+}
+
+/* ------------------------------ files and recordings ------------------------------ */
+
+#[tokio::test]
+async fn files_are_read_in_ranges_and_changed_only_inside_the_folder() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let files = world.scratch.join("files");
+    let text = "héllo wörld, a few bytes";
+    std::fs::write(files.join("Downloads/a.txt"), text).unwrap();
+    std::fs::write(files.join("Downloads/b.bin"), [0u8, 159, 146, 150, 0, 1]).unwrap();
+
+    let whole = world.ok("read_file", json!({ "path": "Downloads/a.txt" })).await;
+    assert_eq!((whole["content"].as_str(), whole["eof"].as_bool(), whole["totalBytes"].as_u64()), (Some(text), Some(true), Some(text.len() as u64)), "{whole}");
+    assert_eq!(whole["sha256"], crate::users::sha256_hex(text), "{whole}");
+    // Byte 2 is inside "é": the range moves to the next whole character, and ends before one it would cut.
+    let part = world.ok("read_file", json!({ "path": "Downloads/a.txt", "offset": 2, "maxBytes": 7 })).await;
+    assert_eq!((part["offset"].as_u64(), part["content"].as_str(), part["bytesRead"].as_u64()), (Some(3), Some("llo w"), Some(5)), "{part}");
+    assert_eq!(part["eof"], false);
+    let next = world.ok("read_file", json!({ "path": "Downloads/a.txt", "offset": 8 })).await;
+    assert!(next["content"].as_str().unwrap().starts_with("ö"), "{next}");
+
+    assert_eq!(world.error_of("read_file", json!({ "path": "Downloads/b.bin" })).await, "invalidArgs");
+    let raw = world.ok("read_file", json!({ "path": "Downloads/b.bin", "encoding": "base64", "offset": 1, "maxBytes": 3 })).await;
+    assert_eq!((raw["content"].as_str(), raw["bytesRead"].as_u64()), (Some("n5KW"), Some(3)), "{raw}");
+    for bad in [
+        json!({ "path": "../secret" }),
+        json!({ "path": "/etc/passwd" }),
+        json!({ "path": "Downloads/a.txt:stream" }),
+        json!({ "path": "Downloads" }),
+        json!({ "path": "Downloads/a.txt", "offset": 1000 }),
+        json!({ "path": "Downloads/a.txt", "encoding": "hex" }),
+    ] {
+        assert_eq!(world.error_of("read_file", bad.clone()).await, "invalidArgs", "{bad}");
+    }
+    assert_eq!(world.error_of("read_file", json!({ "path": "Downloads/none" })).await, "notFound");
+
+    std::fs::write(files.join("Downloads/c.txt"), b"other").unwrap();
+    assert_eq!(world.error_of("rename_file", json!({ "path": "Downloads/a.txt", "newPath": "Downloads/c.txt" })).await, "conflict");
+    assert_eq!(std::fs::read(files.join("Downloads/c.txt")).unwrap(), b"other");
+    for bad in ["Downloads/CON", "Downloads/a.", "../a.txt", "Downloads"] {
+        assert_eq!(world.error_of("rename_file", json!({ "path": "Downloads/a.txt", "newPath": bad })).await, "invalidArgs", "{bad}");
+    }
+    assert_eq!(world.error_of("rename_file", json!({ "path": "Downloads/a.txt", "newPath": "Nowhere/a.txt" })).await, "notFound");
+    let replaced = world.ok("rename_file", json!({ "path": "Downloads/a.txt", "newPath": "Downloads/c.txt", "overwrite": true })).await;
+    assert_eq!(replaced["replaced"], true, "{replaced}");
+    let moved = world.ok("rename_file", json!({ "path": "Downloads/c.txt", "newPath": "Downloads/d.txt" })).await;
+    assert_eq!(moved["replaced"], false, "{moved}");
+    for bad in ["", "Downloads", "Downloads/.."] {
+        assert_eq!(world.error_of("delete_file", json!({ "path": bad })).await, "invalidArgs", "{bad:?}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(files.join("Downloads/d.txt"), files.join("Downloads/link")).unwrap();
+        for tool in ["read_file", "delete_file"] {
+            assert_eq!(world.error_of(tool, json!({ "path": "Downloads/link" })).await, "invalidArgs", "{tool}");
+        }
+    }
+    world.ok("delete_file", json!({ "path": "Downloads/d.txt" })).await;
+    assert!(!files.join("Downloads/d.txt").exists());
+
+    let log = std::fs::read_to_string(&world.auth_log).unwrap();
+    assert!(log.contains("mcp delete_file") && log.contains("mcp read_file") && log.contains("Downloads/d.txt"), "{log}");
+    assert!(!log.contains("wörld") && !log.contains("llo w"), "contents are never logged: {log}");
+
+    // Reading needs no Allow control; changing does.
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    std::fs::write(off.scratch.join("files/Downloads/a.txt"), b"x").unwrap();
+    off.ok("read_file", json!({ "path": "Downloads/a.txt" })).await;
+    assert_eq!(off.error_of("delete_file", json!({ "path": "Downloads/a.txt" })).await, "forbidden");
+}
+
+#[tokio::test]
+async fn a_recording_stops_by_itself_and_is_one_state_with_the_web() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    assert_eq!(world.error_of("start_recording", json!({ "deviceId": "s24", "maxDurationSecs": 601 })).await, "invalidArgs");
+    let started = world.ok("start_recording", json!({ "deviceId": "s24", "maxDurationSecs": 600 })).await;
+    // Android's recorder itself ends after three minutes.
+    assert_eq!((started["maxDurationSecs"].as_u64(), started["simulated"].as_bool()), (Some(180), Some(true)), "{started}");
+    let id = started["recordingId"].as_str().unwrap();
+    assert_eq!(world.error_of("start_recording", json!({ "deviceId": "s24" })).await, "conflict");
+    let saved = world.ok("stop_recording", json!({ "recordingId": id })).await;
+    let path = saved["path"].as_str().unwrap();
+    assert!(path.starts_with("Recordings/R5CW90ABC1/") && path.ends_with(".mp4"), "{saved}");
+    assert_eq!(std::fs::metadata(world.scratch.join("files").join(path)).unwrap().len(), saved["bytes"].as_u64().unwrap());
+    assert_eq!(world.ok("stop_recording", json!({ "recordingId": id })).await["path"], path, "stopping again changes nothing");
+    assert_eq!(world.error_of("stop_recording", json!({ "recordingId": "rec-other" })).await, "notFound");
+    assert_eq!(world.error_of("stop_recording", json!({ "deviceId": "s24" })).await, "validationFailed");
+
+    let short = world.ok("start_recording", json!({ "deviceId": "s24", "maxDurationSecs": 1 })).await;
+    tokio::time::sleep(Duration::from_millis(1800)).await;
+    assert!(world.cx.state.inner.recordings.active("s24").is_none(), "it stopped by itself");
+    let saved = world.ok("stop_recording", json!({ "recordingId": short["recordingId"] })).await;
+    assert_eq!(saved["durationMs"], 1000, "{saved}");
+
+    // What a script or the web API started is the same recording to MCP.
+    let web = adboard_protocol::DeviceCommandRequest { target_ids: vec!["s24".into()], op: "recordStart".into(), arg: None, arg2: None };
+    assert!(world.cx.state.handle_command(web).await.unwrap().results[0].ok);
+    assert_eq!(world.error_of("start_recording", json!({ "deviceId": "s24" })).await, "conflict");
+    let stopped = world.ok("stop_recording", json!({ "deviceId": "s24" })).await;
+    assert_eq!((stopped["startedElsewhere"].as_bool(), stopped["phonePath"].as_str().is_some()), (Some(true), true), "{stopped}");
+}
+
+#[tokio::test]
+async fn phone_files_need_full_admin_on_the_whole_phone_and_hidden_phones_stay_hidden() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    let (display, _) = world.cx.state.create_virtual_display("s24", Default::default(), false).await.unwrap();
+    world.grant(&display.id, Level::Admin);
+    assert_eq!(world.error_of("list_device_files", json!({ "deviceId": display.id })).await, "forbidden");
+    let calls = |phone: &str| {
+        [
+            ("get_device_info", json!({ "deviceId": phone })),
+            ("list_device_files", json!({ "deviceId": phone })),
+            ("pause_run", json!({ "deviceId": phone })),
+            ("resume_run", json!({ "deviceId": phone })),
+            ("start_recording", json!({ "deviceId": phone })),
+            ("stop_recording", json!({ "deviceId": phone })),
+            ("start_follow", json!({ "leaderId": phone, "followerIds": ["s23"] })),
+        ]
+    };
+    for (tool, args) in calls("s23") {
+        assert_eq!(world.error_of(tool, args).await, "notFound", "{tool}");
+    }
+    world.grant("s24", Level::View);
+    world.ok("get_device_info", json!({ "deviceId": "s24" })).await;
+    for (tool, args) in calls("s24").into_iter().skip(1) {
+        assert_eq!(world.error_of(tool, args).await, "forbidden", "{tool}");
+    }
+    world.grant("s24", Level::Admin);
+    let listed = world.ok("list_device_files", json!({ "deviceId": "s24", "limit": 2, "offset": 1 })).await;
+    assert_eq!((listed["total"].as_u64(), listed["returned"].as_u64(), listed["truncated"].as_bool()), (Some(7), Some(2), Some(true)), "{listed}");
+    assert_eq!(listed["entries"][0]["kind"], "dir", "{listed}");
+    for bad in [json!({ "path": "relative" }), json!({ "path": "/sdcard/../data" }), json!({ "path": "/sd\u{7}card" }), json!({ "limit": 501 })] {
+        let mut args = bad.clone();
+        args["deviceId"] = json!("s24");
+        assert_eq!(world.error_of("list_device_files", args).await, "invalidArgs", "{bad}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn phone_files_come_with_their_kind_and_permissions_and_a_recording_is_pulled() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    std::fs::write(
+        log.parent().unwrap().join("ls.txt"),
+        "total 8\ndrwxrwx--x 2 u0_a1 media_rw 4096 2026-09-28 14:08 DCIM/\n-rw-rw---- 1 u0_a1 media_rw 482113 2026-09-28 14:08 My Photo.jpg\nlrwxrwxrwx 1 root root 4 2026-09-28 14:08 link -> /x\n",
+    )
+    .unwrap();
+    let listed = world.ok("list_device_files", json!({ "deviceId": "fake-0", "path": "/sdcard" })).await;
+    let entry = &listed["entries"][1];
+    assert_eq!((entry["name"].as_str(), entry["kind"].as_str(), entry["size"].as_u64(), entry["permissions"].as_str()), (Some("My Photo.jpg"), Some("file"), Some(482113), Some("-rw-rw----")), "{listed}");
+    assert_eq!((listed["entries"][0]["kind"].as_str(), listed["entries"][2]["kind"].as_str()), (Some("dir"), Some("link")), "{listed}");
+
+    // The stand-in adb "pulls" nothing, so saving fails and says so; the recorder was started and stopped.
+    std::fs::write(&log, "").unwrap();
+    let started = world.ok("start_recording", json!({ "deviceId": "fake-0" })).await;
+    assert!(started["phonePath"].as_str().unwrap().starts_with("/sdcard/Movies/adboard-"), "{started}");
+    let (value, code) = world.tool("stop_recording", json!({ "recordingId": started["recordingId"] })).await;
+    assert_eq!(code.as_deref(), Some("unavailable"), "{value}");
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(calls.contains("screenrecord --bit-rate") && calls.contains("pkill -2 screenrecord") && calls.contains("-s FAKE1 pull /sdcard/Movies/adboard-"), "{calls}");
+    assert!(!calls.contains("rm -f"), "the phone's copy stays when it could not be saved: {calls}");
+}
+
+/* ------------------------------ fleet ------------------------------ */
+
+#[tokio::test]
+async fn device_and_fleet_information_is_given_without_secrets() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let info = world.ok("get_device_info", json!({ "deviceId": "s24" })).await;
+    assert_eq!((info["deviceId"].as_str(), info["offline"].as_bool(), info["online"].as_bool()), (Some("s24"), Some(false), Some(true)), "{info}");
+    assert!(info["info"].is_object() && info["stale"].is_boolean(), "{info}");
+    assert_eq!(world.error_of("get_device_info", json!({ "deviceId": "nope" })).await, "notFound");
+
+    let hosts = world.ok("list_hosts", json!({})).await;
+    let local = hosts["hosts"].as_array().unwrap().iter().find(|h| h["local"] == true).expect("this computer");
+    assert_eq!(local["capabilities"]["version"], env!("CARGO_PKG_VERSION"), "{hosts}");
+
+    let health = world.ok("get_host_health", json!({})).await;
+    for key in ["uptimeSecs", "adb", "scrcpy", "phones", "streams", "h265Conversions", "webSockets", "textReading", "queue", "alerts"] {
+        assert!(!health[key].is_null(), "{key}: {health}");
+    }
+    #[cfg(target_os = "linux")]
+    assert!(health["memoryBytes"].as_u64().unwrap() > 1_000_000, "{health}");
+    let shown = health.to_string();
+    assert!(!shown.contains("http") && !shown.contains("\"lastError\"") && !shown.contains(TOKEN), "{shown}");
+
+    let rules = world.ok("get_auto_rules", json!({})).await;
+    assert!(rules["enabled"].is_boolean() && rules["rules"].is_array() && rules["limits"]["maxPerHour"].is_u64(), "{rules}");
+    assert_eq!((rules["ranLastHour"].as_u64(), rules["stoppedByLimit"].as_u64()), (Some(0), Some(0)), "{rules}");
 }

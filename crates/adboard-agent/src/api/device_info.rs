@@ -35,17 +35,24 @@ fn missing() -> Response {
     (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "No such phone." }))).into_response()
 }
 
-pub(super) async fn device_info_get(State(state): State<AppState>, ctx: Ctx, Path(key): Path<String>, Query(query): Query<InfoQuery>) -> Response {
+/// What `ctx` may know about the phone `key` (an id or serial): the snapshot, read again when `refresh`, or the saved
+/// one of a phone that is unplugged. `None`: no such phone for this person.
+pub(crate) async fn info_for(state: &AppState, ctx: &Ctx, key: &str, refresh: bool) -> Option<DeviceInfoSnapshot> {
     let devices = state.list_devices().await;
     if let Some(device) = devices.iter().find(|d| d.id == key || d.serial == key) {
-        if !may_see_all_of(&state, &ctx, &device.id).await {
-            return missing();
+        if !may_see_all_of(state, ctx, &device.id).await {
+            return None;
         }
-        let snapshot = crate::device_info::snapshot(&state, device, query.refresh == Some(1)).await;
-        return Json(named(&ctx, snapshot)).into_response();
+        let snapshot = crate::device_info::snapshot(state, device, refresh).await;
+        return Some(named(ctx, snapshot));
     }
-    match state.info_store().get(&key).filter(|s| may_see(&ctx, &s.device_id)) {
-        Some(saved) => Json(named(&ctx, DeviceInfoSnapshot { online: false, ..saved })).into_response(),
+    let saved = state.info_store().get(key).filter(|s| may_see(ctx, &s.device_id))?;
+    Some(named(ctx, DeviceInfoSnapshot { online: false, ..saved }))
+}
+
+pub(super) async fn device_info_get(State(state): State<AppState>, ctx: Ctx, Path(key): Path<String>, Query(query): Query<InfoQuery>) -> Response {
+    match info_for(&state, &ctx, &key, query.refresh == Some(1)).await {
+        Some(snapshot) => Json(snapshot).into_response(),
         None => missing(),
     }
 }

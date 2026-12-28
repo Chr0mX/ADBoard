@@ -736,7 +736,7 @@ fn listing_time(date: &str, time: &str) -> i64 {
     days_from_civil(d[0], d[1], d[2]) * 86400 + t[0] * 3600 + t[1] * 60 + t.get(2).copied().unwrap_or(0)
 }
 
-/// Rows of plain `ls -lAp` (Android toybox/toolbox) as `name\tdir\tsize\tmtime`.
+/// Rows of plain `ls -lAp` (Android toybox/toolbox) as `name\tdir\tsize\tmtime\tpermissions`.
 /// Handles `perms links owner group size YYYY-MM-DD HH:MM name` and the same
 /// with a single epoch field instead of date and time.
 pub fn parse_ls_detail(output: &str) -> String {
@@ -761,7 +761,8 @@ pub fn parse_ls_detail(output: &str) -> String {
         if name.is_empty() {
             continue;
         }
-        rows.push(format!("{name}\t{}\t{}\t{mtime}", u8::from(dir), parts[4]));
+        // The permissions come last: a reader of the four columns before them is not disturbed.
+        rows.push(format!("{name}\t{}\t{}\t{mtime}\t{}", u8::from(dir), parts[4], parts[0]));
     }
     rows.join("\n")
 }
@@ -1049,11 +1050,11 @@ mod tests {
         let toybox = "-rw-rw---- 1 u0_a1 media_rw 482113 2026-09-28 14:08 My Photo.jpg\ndrwxrwx--x 2 u0_a1 media_rw 4096 2026-09-28 14:08 DCIM/";
         assert_eq!(
             super::parse_ls_detail(toybox),
-            "My Photo.jpg\t0\t482113\t1790604480\nDCIM\t1\t4096\t1790604480"
+            "My Photo.jpg\t0\t482113\t1790604480\t-rw-rw----\nDCIM\t1\t4096\t1790604480\tdrwxrwx--x"
         );
         assert_eq!(
             super::parse_ls_detail(out),
-            "My Photos\t1\t4096\t1790000000\nIMG 1.jpg\t0\t482113\t1790000100\nlink\t0\t4\t1790000100"
+            "My Photos\t1\t4096\t1790000000\tdrwxrwx--x\nIMG 1.jpg\t0\t482113\t1790000100\t-rw-rw----\nlink\t0\t4\t1790000100\tlrwxrwxrwx"
         );
     }
     #[test]

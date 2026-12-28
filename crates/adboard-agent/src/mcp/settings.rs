@@ -38,6 +38,8 @@ pub struct Limits {
     pub snapshot_max_px: u32,
     pub snapshot_max_bytes: usize,
     pub max_file_bytes: u64,
+    /// Most bytes of a file one `read_file` answer carries.
+    pub max_inline_bytes: u64,
 }
 
 impl Default for Limits {
@@ -46,6 +48,7 @@ impl Default for Limits {
             snapshot_max_px: 2048,
             snapshot_max_bytes: 4 * 1024 * 1024,
             max_file_bytes: 256 * 1024 * 1024,
+            max_inline_bytes: 4 * 1024 * 1024,
         }
     }
 }
@@ -101,6 +104,12 @@ impl Env {
                     defaults.max_file_bytes,
                     1,
                     crate::uploads::MAX_UPLOAD_BYTES,
+                ),
+                max_inline_bytes: number(
+                    "MCP_MAX_INLINE_DOWNLOAD_BYTES",
+                    defaults.max_inline_bytes,
+                    1024,
+                    16 * 1024 * 1024,
                 ),
             },
         }

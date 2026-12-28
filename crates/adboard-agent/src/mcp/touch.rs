@@ -4,6 +4,7 @@
 
 use super::control::{busy, Screen};
 use super::errors::{short, Code, ToolError, ToolResult};
+use super::follow;
 use super::read::{caller, reply, Roi};
 use super::screen::{self, area_of, element_json, text_spec, Selector};
 use super::{Caller, Context, Server};
@@ -14,7 +15,7 @@ use crate::flow::schema::{Action, Flow, Limits, Point, Roi as FlowRoi, Step, Ste
 use crate::flow::validate;
 use crate::gesture::{MAX_POINTS, MAX_STROKES, MIN_STROKE_MS};
 use crate::device_manager::GestureOptions;
-use crate::macro_runner::{MacroRuns, RunControl, RunDevice, Size};
+use crate::macro_runner::{RunControl, RunDevice, Size};
 use adboard_protocol::{ControlMode, Device, FlowEvent, FlowReason, GestureRequest, GestureStroke, InjectStatus, NormalizedPoint};
 use futures_util::future::BoxFuture;
 use rmcp::handler::server::wrapper::Parameters;
@@ -137,21 +138,39 @@ fn done(mut value: Value, simulated: bool) -> ToolResult {
     Ok(CallToolResult::structured(value))
 }
 
-/// The sink of a flow step, which looks once more for a macro run just before it touches.
+/// With the number the followers got this input as, when somebody follows.
+fn with_step(step: Option<u64>, mut value: Value) -> Value {
+    if let Some(step) = step {
+        value["mirroredStep"] = json!(step);
+    }
+    value
+}
+
+/// The sink of a flow step, which looks once more for a macro run just before it touches, and tells followers.
 struct Unless {
     inner: Arc<dyn ActionSink>,
-    runs: &'static MacroRuns,
-    device_id: String,
+    cx: Context,
+    caller: Caller,
+    device: Device,
     held: Arc<AtomicBool>,
+    mirrored: Arc<Mutex<Option<u64>>>,
 }
 
 impl ActionSink for Unless {
     fn perform<'a>(&'a self, action: DeviceAction, screen: (u32, u32), control: &'a Arc<RunControl>) -> BoxFuture<'a, Result<(), String>> {
-        if self.runs.device_busy(&self.device_id) {
-            self.held.store(true, Ordering::Relaxed);
-            return Box::pin(async { Err("a macro is running".into()) });
-        }
-        self.inner.perform(action, screen, control)
+        Box::pin(async move {
+            let mirror = match follow::step_of(&action) {
+                Some(step) => follow::watch(&self.cx, &self.caller, &self.device, step).await,
+                None => None,
+            };
+            if self.cx.runs.device_busy(&self.device.id) {
+                self.held.store(true, Ordering::Relaxed);
+                return Err("a macro is running".into());
+            }
+            self.inner.perform(action, screen, control).await?;
+            *self.mirrored.lock().unwrap_or_else(|e| e.into_inner()) = mirror.and_then(follow::Mirror::commit);
+            Ok(())
+        })
     }
 }
 
@@ -218,7 +237,15 @@ async fn tap_text_of(cx: &Context, caller: &Caller, args: TapTextArgs) -> ToolRe
     let ports = (crate::flow::adapters::phone_ports(cx.state.clone()))(run_device(&device));
     let guard = cx.input_control(&device.id);
     let held = Arc::new(AtomicBool::new(false));
-    let sink = Arc::new(Unless { inner: ports.sink, runs: cx.runs, device_id: device.id.clone(), held: Arc::clone(&held) });
+    let mirrored = Arc::new(Mutex::new(None));
+    let sink = Arc::new(Unless {
+        inner: ports.sink,
+        cx: cx.clone(),
+        caller: caller.clone(),
+        device: device.clone(),
+        held: Arc::clone(&held),
+        mirrored: Arc::clone(&mirrored),
+    });
     let seen = Arc::new(Seen::default());
     let io = Io::live(ports.frames, ports.ocr, sink, seen.clone());
     let spec = RunSpec {
@@ -236,8 +263,9 @@ async fn tap_text_of(cx: &Context, caller: &Caller, args: TapTextArgs) -> ToolRe
     let error = match finished.reason {
         FlowReason::Completed => {
             let event = seen.0.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or_else(ToolError::internal)?;
+            let step = *mirrored.lock().unwrap_or_else(|e| e.into_inner());
             return done(
-                json!({
+                with_step(step, json!({
                     "ok": true,
                     "deviceId": device.id,
                     "action": event.action,
@@ -247,7 +275,7 @@ async fn tap_text_of(cx: &Context, caller: &Caller, args: TapTextArgs) -> ToolRe
                     "box": event.area,
                     "point": event.target,
                     "frameAgeMs": event.frame_age_ms,
-                }),
+                })),
                 simulated,
             );
         }
@@ -298,12 +326,18 @@ async fn tap_element_of(cx: &Context, caller: &Caller, args: TapElementArgs) -> 
         return Err(busy(&device));
     }
     let sink = (crate::flow::adapters::phone_ports(cx.state.clone()))(run_device(&device)).sink;
-    let sent = sink.perform(DeviceAction::Press { point: Point { x, y }, duration_ms: TAP_MS }, listed.size, &guard.control).await;
+    let tap = DeviceAction::Press { point: Point { x, y }, duration_ms: TAP_MS };
+    let mirror = match follow::step_of(&tap) {
+        Some(step) => follow::watch(cx, caller, &device, step).await,
+        None => None,
+    };
+    let sent = sink.perform(tap, listed.size, &guard.control).await;
     if guard.control.stopped() {
         return Err(ToolError::new(Code::Cancelled, "Stopped."));
     }
     sent.map_err(|message| ToolError::new(Code::Unavailable, format!("The phone did not take it: {}", short(&message))))?;
-    done(json!({ "ok": true, "deviceId": device.id, "action": "tap", "element": element_json(index, node), "point": { "x": x, "y": y }, "total": total }), simulated)
+    let step = mirror.and_then(follow::Mirror::commit);
+    done(with_step(step, json!({ "ok": true, "deviceId": device.id, "action": "tap", "element": element_json(index, node), "point": { "x": x, "y": y }, "total": total })), simulated)
 }
 
 /// The fingers as the gesture runner takes them: one slot each, positions kept on the screen.
@@ -346,6 +380,7 @@ async fn gesture_of(cx: &Context, caller: &Caller, args: GestureArgs) -> ToolRes
     let strokes = strokes(args.fingers)?;
     cx.throttle(caller, &format!("mcp-input:{}", device.id), 50)?;
     let fingers = strokes.len();
+    let mirror = follow::watch(cx, caller, &device, crate::follow::Action::Gesture { strokes: strokes.clone() }).await;
     let request = GestureRequest { mode: ControlMode::Selected, target_ids: vec![device.id.clone()], strokes };
     let guard = cx.input_control(&device.id);
     let options = GestureOptions { screen: args.screen.map(|s| (s.width, s.height)).filter(|(w, h)| *w > 0 && *h > 0), stop: Some(guard.control.clone()) };
@@ -360,7 +395,8 @@ async fn gesture_of(cx: &Context, caller: &Caller, args: GestureArgs) -> ToolRes
     if target.inject == InjectStatus::Error {
         return Err(failed(target.detail.unwrap_or_else(|| "touch failed".into())));
     }
-    done(json!({ "ok": true, "deviceId": device.id, "action": "gesture", "fingers": fingers }), target.inject == InjectStatus::Stub)
+    let step = mirror.and_then(follow::Mirror::commit);
+    done(with_step(step, json!({ "ok": true, "deviceId": device.id, "action": "gesture", "fingers": fingers })), target.inject == InjectStatus::Stub)
 }
 
 #[tool_router(router = touch_tools, vis = "pub(super)")]

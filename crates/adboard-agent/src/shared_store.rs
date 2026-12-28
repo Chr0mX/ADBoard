@@ -774,6 +774,11 @@ impl SharedStore {
         )
     }
 
+    /// One earlier revision, if it is still kept.
+    pub fn revision(&self, name: &str, rev: u64) -> Option<StoredValue> {
+        valid_name(name).then(|| self.history_value(name, rev)).flatten()
+    }
+
     /// Put an earlier revision back as a new revision (itself undoable).
     pub fn restore(&self, name: &str, rev: u64) -> Result<u64, PutError> {
         if !valid_name(name) {

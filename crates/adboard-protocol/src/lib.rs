@@ -659,6 +659,9 @@ pub struct AgentHello {
     /// This agent can send its events; the id of its newest one (absent on older agents).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_event: Option<u64>,
+    /// Its ADBoard release (absent on older agents).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 /// Agent → controller frames.
@@ -1143,6 +1146,7 @@ mod tests {
             inject: InjectMode::Stub,
             http_base: Some("http://127.0.0.1:3849".into()),
             latest_event: Some(7),
+            version: None,
         });
         let json = serde_json::to_string(&hello).unwrap();
         let back: AgentToController = serde_json::from_str(&json).unwrap();

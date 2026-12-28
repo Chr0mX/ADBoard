@@ -10,6 +10,7 @@
 use super::feed::HevcFeed;
 use super::passthrough::Origin;
 use crate::video::{start_annexb_reader_pump, AnnexBPumpMeta, VideoHub, VideoPump};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -74,6 +75,32 @@ pub fn ffmpeg_args(fps: u32) -> Vec<String> {
 
 /// Start ffmpeg on `feed` and pump its H.264 into the hub. The pump ends (and `VideoPump::is_finished` turns
 /// true) when ffmpeg stops, when the feed's picture size changes, or when the phone's stream goes away.
+static CONVERTING: AtomicUsize = AtomicUsize::new(0);
+static STARTED: AtomicU64 = AtomicU64::new(0);
+
+/// Held by a pump while its ffmpeg converts.
+pub struct Converting;
+
+impl Converting {
+    fn new() -> Self {
+        CONVERTING.fetch_add(1, Ordering::Relaxed);
+        STARTED.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Converting {
+    fn drop(&mut self) {
+        CONVERTING.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// H.265 → H.264 conversions running now, and started since ADBoard started (a viewer that cannot decode H.265 starts
+/// one).
+pub fn conversions() -> (usize, u64) {
+    (CONVERTING.load(Ordering::Relaxed), STARTED.load(Ordering::Relaxed))
+}
+
 pub async fn start_hevc_pump(
     hub: Arc<VideoHub>,
     serial: String,
@@ -176,6 +203,7 @@ pub async fn start_hevc_pump(
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     pump.attach_child(child, true);
+    pump.converting = Some(Converting::new());
     Ok(pump)
 }
 

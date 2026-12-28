@@ -125,6 +125,17 @@ pub struct StopArgs {
     pub device_id: String,
 }
 
+/// Which run: one phone's, or every run of one macro.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PauseArgs {
+    /// The phone whose run it is. Give this or tabId.
+    pub device_id: Option<String>,
+    /// A macro's id: every phone playing it. Needs a Global Admin.
+    pub tab_id: Option<String>,
+}
+
 fn caller(context: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
     super::caller_of(context).map_err(|_| ToolError::forbidden("Not signed in."))
 }
@@ -186,6 +197,11 @@ async fn act(
     let guard = cx.input_control(&device.id);
     let name = action.name();
     let screen = screen.map_or((0, 0), |s| (s.width, s.height));
+    // While this account follows with this phone as the leader: its screen before the input.
+    let mirror = match super::follow::step_of(&action) {
+        Some(step) => super::follow::watch(cx, caller, &device, step).await,
+        None => None,
+    };
     let sent = sink.perform(action, screen, &guard.control).await;
     if guard.control.stopped() {
         return Err(ToolError::new(Code::Cancelled, "Stopped."));
@@ -197,6 +213,9 @@ async fn act(
         )
     })?;
     let mut value = json!({ "ok": true, "deviceId": device.id, "action": name });
+    if let Some(step) = mirror.and_then(super::follow::Mirror::commit) {
+        value["mirroredStep"] = json!(step);
+    }
     if simulated {
         value["simulated"] = json!(true);
     }
@@ -257,6 +276,28 @@ async fn start(cx: &Context, caller: &Caller, args: StartArgs) -> ToolResult {
     Ok(CallToolResult::structured(
         json!({ "dryRun": dry_run, "run": run }),
     ))
+}
+
+/// Hold or continue a run, with the same reach as the web routes: a phone's run with Control on the phone, a macro's
+/// runs as a Global Admin.
+async fn hold(cx: &Context, caller: &Caller, args: PauseArgs, pause: bool) -> ToolResult {
+    let tool = if pause { "pause_run" } else { "resume_run" };
+    let done = if pause { "paused" } else { "resumed" };
+    let mut value = json!({});
+    match (args.device_id, args.tab_id) {
+        (Some(device_id), None) => {
+            let device = cx.phone(caller, &device_id, Level::Control, &format!("mcp {tool}")).await?;
+            value[done] = json!(if pause { cx.runs.pause_device(&device.id) } else { cx.runs.resume_device(&device.id) });
+            value["deviceId"] = json!(device.id);
+        }
+        (None, Some(tab_id)) => {
+            cx.admin(caller, &format!("mcp {tool}"))?;
+            value[done] = json!(if pause { cx.runs.pause(&tab_id) } else { cx.runs.resume(&tab_id) });
+            value["tabId"] = json!(tab_id);
+        }
+        _ => return Err(ToolError::invalid("give deviceId or tabId, one of the two")),
+    }
+    Ok(CallToolResult::structured(value))
 }
 
 #[tool_router(router = control_tools, vis = "pub(super)")]
@@ -486,5 +527,15 @@ impl Server {
             }
             .await,
         )
+    }
+
+    #[tool(description = "Hold a macro run before its next step, on one phone (deviceId) or everywhere a macro plays (tabId).")]
+    async fn pause_run(&self, Parameters(args): Parameters<PauseArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { hold(&self.cx, &caller(&context)?, args, true).await }.await)
+    }
+
+    #[tool(description = "Continue a paused macro run.")]
+    async fn resume_run(&self, Parameters(args): Parameters<PauseArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { hold(&self.cx, &caller(&context)?, args, false).await }.await)
     }
 }

@@ -28,6 +28,22 @@ struct HostRecord {
     link: HostLink,
     last_seen_ms: u64,
     silent: bool,
+    capabilities: Option<HostCapabilities>,
+}
+
+/// What an agent said it can do when it connected.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostCapabilities {
+    /// Its ADBoard release (`null` from older agents).
+    pub version: Option<String>,
+    pub adb: adboard_protocol::AdbAvailability,
+    pub scrcpy: adboard_protocol::ScrcpyAvailability,
+    pub inject: adboard_protocol::InjectMode,
+    /// It gave an address this controller can reach for video and files.
+    pub video_proxy: bool,
+    /// It sends its events here.
+    pub events: bool,
 }
 
 /// How a host's connection changed.
@@ -181,6 +197,7 @@ impl MeshRegistry {
             link: HostLink::default(),
             last_seen_ms: now,
             silent: false,
+            capabilities: None,
         });
         (record.name, record.os) = (name.into(), os.into());
         record.connections += 1;
@@ -188,6 +205,17 @@ impl MeshRegistry {
         record.link.connected_ms = now;
         record.link.events = false;
         (record.last_seen_ms, record.silent) = (now, false);
+    }
+
+    pub fn note_capabilities(&self, host_id: &str, capabilities: HostCapabilities) {
+        if let Some(record) = self.records().get_mut(host_id) {
+            record.capabilities = Some(capabilities);
+        }
+    }
+
+    /// What the agent said when it last connected.
+    pub fn capabilities_of(&self, host_id: &str) -> Option<HostCapabilities> {
+        self.records().get(host_id).and_then(|record| record.capabilities.clone())
     }
 
     /// The agent sends its events here.

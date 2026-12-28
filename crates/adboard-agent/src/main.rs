@@ -46,6 +46,7 @@ mod remote_events;
 mod auto_rules;
 mod script_runner;
 mod rate_limit;
+mod screen_recording;
 mod scrcpy_control;
 mod scrcpy_video;
 mod session;

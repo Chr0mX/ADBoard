@@ -12,7 +12,11 @@ mod control;
 mod diagnostics;
 mod errors;
 mod files;
+mod fleet;
+mod follow;
+mod library;
 mod read;
+mod recording;
 mod resources;
 mod screen;
 mod settings;
@@ -85,6 +89,8 @@ pub struct Context {
     inflight: Arc<Mutex<HashMap<String, Vec<Arc<RunControl>>>>>,
     /// Turns for the tools that wait on a screen.
     waits: Arc<tokio::sync::Semaphore>,
+    /// Screen recordings started through this server.
+    recordings: Arc<recording::Handles>,
 }
 
 impl Context {
@@ -99,6 +105,7 @@ impl Context {
             events: Arc::default(),
             inflight: Arc::default(),
             waits: Arc::new(tokio::sync::Semaphore::new(screen::MAX_WAITS)),
+            recordings: Arc::default(),
         }
     }
 
@@ -316,9 +323,10 @@ impl Drop for InputGuard {
     }
 }
 
-/// Tools that send something to a phone, or write a file or a macro. They need `ADBOARD_MCP_CONTROL=1`; so does a live
-/// `start_macro`, which checks for itself. `stop_run` does not: stopping is always allowed.
-const NEEDS_CONTROL: [&str; 17] = [
+/// Tools that send something to a phone, or change a file, a macro or a session. They need `ADBOARD_MCP_CONTROL=1`; so
+/// does a live `start_macro`, which checks for itself, and every `manage_macro_queue` action but `list`. `stop_run` does
+/// not: stopping is always allowed.
+const NEEDS_CONTROL: [&str; 28] = [
     "force_stop_app",
     "clear_app_data",
     "uninstall_apk",
@@ -336,7 +344,23 @@ const NEEDS_CONTROL: [&str; 17] = [
     "pull_file",
     "install_apk",
     "save_macro",
+    "delete_macro",
+    "rollback_macro",
+    "pause_run",
+    "resume_run",
+    "start_follow",
+    "stop_follow",
+    "resolve_follow_pause",
+    "delete_file",
+    "rename_file",
+    "start_recording",
+    "stop_recording",
 ];
+
+/// `action` is `manage_macro_queue`'s.
+fn needs_control(tool: &str, action: Option<&str>) -> bool {
+    NEEDS_CONTROL.contains(&tool) || (tool == "manage_macro_queue" && !library::queue_only_looks(action))
+}
 
 fn time_limit(tool: &str) -> Duration {
     Duration::from_secs(match tool {
@@ -347,6 +371,10 @@ fn time_limit(tool: &str) -> Duration {
         "wait_for_text" | "wait_until_gone" | "wait_for_element" => screen::MAX_WAIT_SECS + 60,
         "tap_text" => touch::MAX_TAP_WAIT_SECS + 90,
         "read_screen" | "locate_text" | "list_packages" => 90,
+        // Bringing a video off the phone takes a while.
+        "stop_recording" => 300,
+        "read_file" => 120,
+        "start_recording" | "list_device_files" | "get_device_info" => 60,
         "screenshot" | "match_template" | "dump_ui_hierarchy" | "find_elements" | "tap_element" => 60,
         "get_app_controls" | "force_stop_app" | "clear_app_data" | "uninstall_apk" | "set_app_controls" => 60,
         _ => 30,
@@ -368,7 +396,11 @@ impl Server {
             + Self::touch_tools()
             + Self::app_tools()
             + Self::file_tools()
-            + Self::authoring_tools();
+            + Self::authoring_tools()
+            + Self::library_tools()
+            + Self::follow_tools()
+            + Self::recording_tools()
+            + Self::fleet_tools();
         Self {
             cx,
             tools: Arc::new(tools),
@@ -411,16 +443,10 @@ impl Server {
         Ok(result)
     }
 
-    /// Who, what, on which phone, how it ended. Never the arguments: typed text and paths stay out of the logs.
-    fn audit(
-        &self,
-        caller: &Caller,
-        tool: &str,
-        device: &str,
-        dry_run: Option<bool>,
-        result: &CallToolResult,
-        took: Duration,
-    ) {
+    /// Who, what, on which phone, how it ended. Never the arguments: typed text, contents and paths stay out of the
+    /// log. The sign-in log also names the file a file tool was about, as it does for the web pages.
+    fn audit(&self, caller: &Caller, call: &Call, result: &CallToolResult, took: Duration) {
+        let tool = call.name.as_str();
         let outcome = result
             .structured_content
             .as_ref()
@@ -428,7 +454,7 @@ impl Server {
             .and_then(|v| v["error"]["code"].as_str())
             .unwrap_or("ok")
             .to_string();
-        let mode = match dry_run {
+        let mode = match call.dry_run {
             Some(true) => "dry run",
             Some(false) => "live",
             None => "",
@@ -439,28 +465,60 @@ impl Server {
             transport = "http",
             ip = %caller.client.ip_text(),
             tool,
-            device,
+            device = call.subject,
             mode,
             outcome,
             ms = took.as_millis() as u64,
             "MCP call"
         );
-        // Reads go to the log above only; the sign-in log keeps what changed something.
-        if NEEDS_CONTROL.contains(&tool) || matches!(tool, "start_macro" | "stop_run") {
+        // Reads go to the log above only; the sign-in log keeps what changed something, and files that left.
+        if needs_control(tool, call.action.as_deref()) || matches!(tool, "start_macro" | "stop_run" | "read_file") {
             let detail = if mode.is_empty() {
                 outcome
             } else {
                 format!("{mode}: {outcome}")
             };
             let event = match tool {
-                "push_file" | "pull_file" | "install_apk" => auth_log::FILE_ACTION,
-                "save_macro" => auth_log::SETTINGS_CHANGED,
+                "push_file" | "pull_file" | "install_apk" | "read_file" | "delete_file" | "rename_file" => auth_log::FILE_ACTION,
+                "save_macro" | "delete_macro" | "rollback_macro" => auth_log::SETTINGS_CHANGED,
+                "manage_macro_queue" if !matches!(call.action.as_deref(), Some("start" | "stop")) => auth_log::SETTINGS_CHANGED,
                 _ => auth_log::DEVICE_ACTION,
             };
             caller
                 .ctx(&self.cx.auth)
-                .audit(event, device, &format!("mcp {tool}"), &detail);
+                .audit(event, &call.target, &format!("mcp {tool}"), &detail);
         }
+    }
+}
+
+/// What of a call's arguments is logged.
+struct Call {
+    name: String,
+    /// The phone, or the macro it is about.
+    subject: String,
+    /// The same, or for a file tool the file: for the sign-in log only.
+    target: String,
+    /// `manage_macro_queue`'s action.
+    action: Option<String>,
+    dry_run: Option<bool>,
+}
+
+impl Call {
+    fn of(request: &CallToolRequestParams) -> Self {
+        let name = request.name.to_string();
+        let argument = |key: &str| request.arguments.as_ref().and_then(|a| a.get(key)).and_then(|v| v.as_str()).map(errors::short);
+        let subject = argument("deviceId")
+            .or_else(|| argument("leaderId"))
+            .or_else(|| argument("tabId"))
+            .or_else(|| argument("macroId").filter(|_| matches!(name.as_str(), "save_macro" | "delete_macro" | "rollback_macro" | "manage_macro_queue")))
+            .or_else(|| argument("recordingId"))
+            .unwrap_or_default();
+        let target = argument("path")
+            .filter(|_| matches!(name.as_str(), "read_file" | "delete_file" | "rename_file"))
+            .unwrap_or_else(|| subject.clone());
+        let dry_run = (name == "start_macro").then(|| request.arguments.as_ref().and_then(|a| a.get("dryRun")).and_then(Value::as_bool).unwrap_or(true));
+        let action = argument("action").filter(|_| name == "manage_macro_queue");
+        Self { name, subject, target, action, dry_run }
     }
 }
 
@@ -516,27 +574,17 @@ impl ServerHandler for Server {
                 None,
             ));
         }
-        let argument = |key: &str| request.arguments.as_ref().and_then(|a| a.get(key)).cloned();
-        // The phone, or for `save_macro` the macro it is about.
-        let device = argument("deviceId")
-            .or_else(|| argument("macroId").filter(|_| name == "save_macro"))
-            .and_then(|v| v.as_str().map(errors::short))
-            .unwrap_or_default();
-        let dry_run = (name == "start_macro").then(|| {
-            argument("dryRun")
-                .and_then(|v: Value| v.as_bool())
-                .unwrap_or(true)
-        });
+        let call = Call::of(&request);
         let started = Instant::now();
-        let result = if NEEDS_CONTROL.contains(&name.as_str()) && !caller.settings.control {
+        let result = if needs_control(&call.name, call.action.as_deref()) && !caller.settings.control {
             ToolError::forbidden(
                 "Control over MCP is off. Allow it in ADBoard's settings (MCP server).",
             )
             .into_result()
         } else {
-            self.run(&name, request, context).await?
+            self.run(&call.name, request, context).await?
         };
-        self.audit(&caller, &name, &device, dry_run, &result, started.elapsed());
+        self.audit(&caller, &call, &result, started.elapsed());
         Ok(result.into())
     }
 

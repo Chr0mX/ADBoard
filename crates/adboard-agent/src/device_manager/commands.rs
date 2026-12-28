@@ -89,6 +89,7 @@ impl AppState {
             })
             .collect();
         results.extend(remote);
+        self.inner.recordings.note(op, &results);
 
         Ok(DeviceCommandResponse {
             id: format!("cmd-{}", uuid::Uuid::new_v4()),
@@ -281,6 +282,8 @@ impl AppState {
                     device,
                     "Download/\nDCIM/\nPictures/\nMovies/\nAndroid/\nScreenshot_2026-09-28-14-08-00-very-long-camera-roll-name.png\n".into(),
                 ),
+                "recordStart" => op_ok(device, format!("/sdcard/Movies/adboard-{}.mp4 (mock phone)", adboard_protocol::now_ms())),
+                "recordStop" => op_ok(device, "recording stopped (mock phone)".into()),
                 // Mock phones "open" and remove apps so those actions can be tried.
                 "launch" | "forceStop" | "clearData" | "uninstall" if arg.is_some_and(crate::device_ops::valid_package) => {
                     let did = match op {

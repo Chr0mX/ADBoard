@@ -222,7 +222,7 @@ pub(super) async fn handle_logcat_socket(socket: WebSocket, state: AppState, ser
 static BROWSERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Pages holding a live event socket right now.
-pub(super) fn browser_count() -> usize {
+pub(crate) fn browser_count() -> usize {
     BROWSERS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
@@ -512,6 +512,17 @@ pub(super) async fn handle_agent_frame(
                 )
                 .await?;
             *registered_host.lock().await = Some((hello.host_id.clone(), conn_id));
+            mesh.note_capabilities(
+                &hello.host_id,
+                crate::mesh::HostCapabilities {
+                    version: hello.version.clone(),
+                    adb: hello.adb,
+                    scrcpy: hello.scrcpy,
+                    inject: hello.inject,
+                    video_proxy: hello.http_base.is_some(),
+                    events: hello.latest_event.is_some(),
+                },
+            );
             if let Some(away) = mesh.away_for(&hello.host_id) {
                 crate::remote_events::host_event("system.host_back", &hello.host_id, &hello.host_name, format!("It was away for {}.", crate::events::duration_label(away / 1000)));
             }

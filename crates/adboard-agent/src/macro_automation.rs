@@ -221,6 +221,7 @@ pub struct QueueProgress {
 }
 
 struct QueueRun {
+    runs: &'static macro_runner::MacroRuns,
     stop: Arc<AtomicBool>,
     current_tab: Arc<Mutex<Option<String>>>,
 }
@@ -240,7 +241,11 @@ pub fn queue_progress() -> QueueProgress {
 }
 
 fn workspace_tabs() -> Vec<MacroTab> {
-    let stored = shared_store::store().get("macros").map(|s| s.value).unwrap_or(Value::Null);
+    tabs_in(shared_store::store())
+}
+
+fn tabs_in(store: &shared_store::SharedStore) -> Vec<MacroTab> {
+    let stored = store.get("macros").map(|s| s.value).unwrap_or(Value::Null);
     stored
         .get("tabs")
         .and_then(Value::as_array)
@@ -253,14 +258,19 @@ pub fn shared_tab(tab_id: &str) -> Option<MacroTab> {
     workspace_tabs().into_iter().find(|t| t.id == tab_id)
 }
 
-fn queue_items() -> Vec<QueueItem> {
-    let stored = shared_store::store().get("macro-queue").map(|s| s.value).unwrap_or(Value::Null);
+fn queue_items(store: &shared_store::SharedStore) -> Vec<QueueItem> {
+    let stored = store.get("macro-queue").map(|s| s.value).unwrap_or(Value::Null);
     serde_json::from_value(stored).unwrap_or_default()
 }
 
 /// Play the shared queue once, in order. Err when it is already playing or empty.
 pub fn run_queue(state: AppState) -> Result<(), String> {
-    let items = queue_items();
+    run_queue_in(state, shared_store::store(), macro_runner::runs())
+}
+
+/// [`run_queue`] with this library and run registry.
+pub fn run_queue_in(state: AppState, store: &'static shared_store::SharedStore, runs: &'static macro_runner::MacroRuns) -> Result<(), String> {
+    let items = queue_items(store);
     if items.is_empty() {
         return Err("The queue is empty".into());
     }
@@ -271,7 +281,7 @@ pub fn run_queue(state: AppState) -> Result<(), String> {
         if slot.is_some() {
             return Err("The queue is already playing".into());
         }
-        *slot = Some(QueueRun { stop: stop.clone(), current_tab: current_tab.clone() });
+        *slot = Some(QueueRun { runs, stop: stop.clone(), current_tab: current_tab.clone() });
     }
     let set = |change: &dyn Fn(&mut QueueProgress)| {
         let mut p = progress_slot().lock().unwrap_or_else(|e| e.into_inner());
@@ -293,7 +303,7 @@ pub fn run_queue(state: AppState) -> Result<(), String> {
                 });
                 continue;
             }
-            let Some(tab) = workspace_tabs().into_iter().find(|t| t.id == item.tab_id) else {
+            let Some(tab) = tabs_in(store).into_iter().find(|t| t.id == item.tab_id) else {
                 set(&|p| {
                     p.states.insert(item.id.clone(), ItemState { state: "skipped".into(), detail: Some("tab was deleted".into()) });
                 });
@@ -303,10 +313,18 @@ pub fn run_queue(state: AppState) -> Result<(), String> {
                 p.states.insert(item.id.clone(), ItemState { state: "running".into(), detail: None });
             });
             *current_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(tab.id.clone());
-            let outcome = match start_tab(&state, tab, Vec::new(), None).await {
+            let how: StartOptions = None.into();
+            let started = match check_start(&tab, &how) {
+                Ok(()) => {
+                    let devices = run_devices(&state, &tab.target_ids).await;
+                    runs.start(tab, devices, how, run_tools(&state))
+                }
+                Err(error) => Err(error),
+            };
+            let outcome = match started {
                 Err(error) => ItemState { state: "skipped".into(), detail: Some(error) },
                 // Next item once every phone of this tab has finished.
-                Ok(report) => combine(&macro_runner::runs().wait_devices(&report.started).await),
+                Ok(report) => combine(&runs.wait_devices(&report.started).await),
             };
             set(&|p| {
                 p.states.insert(item.id.clone(), outcome.clone());
@@ -324,7 +342,7 @@ pub fn stop_queue() -> bool {
     let Some(run) = slot.as_ref() else { return false };
     run.stop.store(true, Ordering::SeqCst);
     if let Some(tab) = run.current_tab.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-        macro_runner::runs().stop(&tab);
+        run.runs.stop(&tab);
     }
     true
 }

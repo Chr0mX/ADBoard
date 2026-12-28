@@ -285,6 +285,19 @@ impl Follows {
         Some(session.view())
     }
 
+    /// Every running session with whose it is.
+    pub fn sessions(&self) -> Vec<(String, SessionView)> {
+        let mut out: Vec<(String, SessionView)> = lock(&self.sessions).values().filter(|s| !*s.ended.borrow()).map(|s| (s.owner.clone(), s.view())).collect();
+        out.sort_by(|a, b| a.1.id.cmp(&b.1.id));
+        out
+    }
+
+    /// The id of this person's session when `device_id` leads it. Unlike [`Follows::current`] this is not a sign of
+    /// life from the person.
+    pub fn leading(&self, owner: &str, device_id: &str) -> Option<String> {
+        lock(&self.sessions).values().find(|s| s.owner == owner && s.leader_id == device_id && !*s.ended.borrow()).map(|s| s.id.clone())
+    }
+
     pub fn leader(&self, owner: &str, id: &str) -> Result<String, Failed> {
         Ok(self.of(owner, id)?.leader_id.clone())
     }

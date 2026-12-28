@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
 /// As many macros as the web UI keeps.
-const MAX_MACROS: usize = 50;
+pub(super) const MAX_MACROS: usize = 50;
 const MAX_NAME: usize = 60;
 const APK_FOLDER: &str = "APKs/";
 /// Somebody else may save at the same moment; the change is then made to their version.
@@ -118,7 +118,7 @@ pub fn with_pictures(flow: &mut Value, library: &Value) -> Result<(), ToolError>
 /* ------------------------------ saving ------------------------------ */
 
 /// `name`, or "name 2", "name 3"…, as the web UI names a second one.
-fn free_name(name: &str, tabs: &[Value], own_id: Option<&str>) -> String {
+pub(super) fn free_name(name: &str, tabs: &[Value], own_id: Option<&str>) -> String {
     let taken = |wanted: &str| {
         tabs.iter()
             .filter(|t| t.get("id").and_then(Value::as_str) != own_id || own_id.is_none())

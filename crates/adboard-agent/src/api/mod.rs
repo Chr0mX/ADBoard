@@ -24,16 +24,18 @@ use account::*;
 use mcp_settings::*;
 use node::*;
 use device_info::*;
+pub(crate) use device_info::info_for as device_info_for;
 use auth::*;
 use guard::{authorize, op_is_read_only};
 pub(crate) use guard::{device_json, scrub_target_ids, stops_an_app, visible_devices, visible_ids, Ctx};
 pub(crate) use auth::{host_is_direct, host_name, percent_encode, tokens_match};
 use follow::{follow_command, follow_get, follow_start, follow_step, follow_stop};
+pub(crate) use follow::begin as begin_follow;
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 use instance::*;
 pub(crate) use input::validate_apk_upload;
-pub(crate) use ws::http_to_ws_device_url;
+pub(crate) use ws::{browser_count, http_to_ws_device_url};
 use monitoring::*;
 use ws::*;
 use wireless::*;
@@ -650,6 +652,11 @@ async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
 /// This process's id (random, new at every start) and when it started.
 static PROCESS: std::sync::LazyLock<(String, std::time::Instant)> =
     std::sync::LazyLock::new(|| (uuid::Uuid::new_v4().simple().to_string()[..12].to_string(), std::time::Instant::now()));
+
+/// How long this process has been running.
+pub(crate) fn uptime_secs() -> u64 {
+    PROCESS.1.elapsed().as_secs()
+}
 
 /// Keep the per-phone history that video diagnostics snapshots include (see `video_diag`).
 pub fn spawn_video_history(state: AppState) {

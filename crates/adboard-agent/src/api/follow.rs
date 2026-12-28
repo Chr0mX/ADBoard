@@ -130,22 +130,20 @@ fn cannot_follow(device: &Device) -> Option<&'static str> {
     }
 }
 
-pub(super) async fn follow_start(State(state): State<AppState>, ctx: Ctx, Json(body): Json<StartBody>) -> Result<Json<SessionView>, Refused> {
-    // The guard checked `targetIds`; the leader has to be one of them.
-    if !body.target_ids.contains(&body.leader) {
-        return Err(refused(StatusCode::BAD_REQUEST, "The leader must be one of the phones."));
-    }
+/// Start following for the person behind `ctx`, who the caller of this has checked may control every phone named.
+/// `target_ids` is the leader and every follower. Ends that person's earlier session.
+pub(crate) async fn begin(state: &AppState, ctx: &Ctx, leader: &str, target_ids: &[String], timeout_secs: Option<u32>, similarity: Option<f64>) -> Result<SessionView, (StatusCode, String)> {
     let devices = state.list_devices().await;
-    let find = |id: &str| devices.iter().find(|d| d.id == id).ok_or_else(|| refused(StatusCode::NOT_FOUND, "No such phone."));
-    let leader = find(&body.leader)?;
+    let find = |id: &str| devices.iter().find(|d| d.id == id).ok_or_else(|| (StatusCode::NOT_FOUND, "No such phone.".to_string()));
+    let leader = find(leader)?;
     let mut followers: Vec<(String, String)> = Vec::new();
-    for id in &body.target_ids {
-        if *id == body.leader || followers.iter().any(|(f, _)| f == id) {
+    for id in target_ids {
+        if *id == leader.id || followers.iter().any(|(f, _)| f == id) {
             continue;
         }
         let device = find(id)?;
         if let Some(why) = cannot_follow(device) {
-            return Err(refused(StatusCode::BAD_REQUEST, format!("{} {why}.", device.name)));
+            return Err((StatusCode::BAD_REQUEST, format!("{} {why}.", device.name)));
         }
         followers.push((device.id.clone(), device.name.clone()));
     }
@@ -153,12 +151,23 @@ pub(super) async fn follow_start(State(state): State<AppState>, ctx: Ctx, Json(b
         owner: ctx.owner_key(),
         leader: (leader.id.clone(), leader.name.clone()),
         followers,
-        timeout_secs: body.timeout_secs,
-        similarity: body.similarity,
+        timeout_secs,
+        similarity,
     };
-    let ids = start.followers.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(",");
     let phones = Arc::new(FollowPhones { state: state.clone(), ctx: Ctx::new(ctx.auth.clone(), ctx.principal.clone(), ctx.client.clone(), ctx.agent.clone()) });
-    let view = state.inner.follows.start(start, phones).map_err(failed)?;
+    state.inner.follows.start(start, phones).map_err(|error| match error {
+        Failed::Unknown => (StatusCode::NOT_FOUND, "Following has ended.".to_string()),
+        Failed::Invalid(message) => (StatusCode::BAD_REQUEST, message),
+    })
+}
+
+pub(super) async fn follow_start(State(state): State<AppState>, ctx: Ctx, Json(body): Json<StartBody>) -> Result<Json<SessionView>, Refused> {
+    // The guard checked `targetIds`; the leader has to be one of them.
+    if !body.target_ids.contains(&body.leader) {
+        return Err(refused(StatusCode::BAD_REQUEST, "The leader must be one of the phones."));
+    }
+    let view = begin(&state, &ctx, &body.leader, &body.target_ids, body.timeout_secs, body.similarity).await.map_err(|(status, message)| refused(status, message))?;
+    let ids = view.followers.iter().map(|f| f.device_id.as_str()).collect::<Vec<_>>().join(",");
     ctx.audit(auth_log::FILE_ACTION, &ids, "follow", &format!("following {}", body.leader));
     Ok(Json(view))
 }

@@ -112,6 +112,8 @@ pub struct InnerState {
     pub ios: Arc<crate::ios::manager::IosManager>,
     /// Leader-and-followers sessions, one per person.
     pub follows: crate::follow::Follows,
+    /// Which phones have their screen recorded now.
+    pub recordings: crate::screen_recording::Recordings,
 }
 
 pub struct QrPairSlot {
@@ -214,6 +216,7 @@ impl AppState {
                 connections: connections::ConnectionHub::default(),
                 ios,
                 follows: Default::default(),
+                recordings: Default::default(),
             }),
         };
         let events = app.inner.events.clone();

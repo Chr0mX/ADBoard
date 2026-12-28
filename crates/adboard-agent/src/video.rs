@@ -493,6 +493,8 @@ pub struct VideoPump {
     child: Option<Child>,
     /// An iPhone's stream that is passed through: what each lane looks like now.
     lanes: Option<Arc<crate::hevc::passthrough::Lanes>>,
+    /// Counts this pump as a running conversion.
+    pub converting: Option<crate::hevc::transcode::Converting>,
 }
 
 impl VideoPump {
@@ -510,6 +512,7 @@ impl VideoPump {
             live_ffmpeg: false,
             child: None,
             lanes: Some(lanes),
+            converting: None,
         }
     }
 
@@ -733,6 +736,7 @@ where
         live_ffmpeg: false,
         child: None,
         lanes: None,
+        converting: None,
     }
 }
 
@@ -788,6 +792,7 @@ pub async fn start_scrcpy_fixture_pump(hub: Arc<VideoHub>, serial: String) -> Vi
         live_ffmpeg: false,
         child: None,
         lanes: None,
+        converting: None,
     }
 }
 
@@ -857,6 +862,7 @@ pub async fn start_testpattern_pump(
         live_ffmpeg: false,
         child: None,
         lanes: None,
+        converting: None,
     })
 }
 
