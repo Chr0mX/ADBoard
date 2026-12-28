@@ -3,7 +3,7 @@
 import { createViewGate } from "@/lib/macro/view-gate";
 import { createPoller } from "@/lib/ui/poller";
 import { useSyncExternalStore } from "react";
-import { devicesClient } from "@/lib/api/client";
+import { macroDevicesClient as devicesClient } from "@/lib/api/client";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
 import { createPauseGate, runMacroTab, type MacroTab, type RunDevice, type RunSnapshot } from "@/lib/macro/core";
 import type { Device } from "@/lib/devices/types";

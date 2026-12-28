@@ -9,6 +9,7 @@
 - [Controlling the phone](#controlling-the-phone)
 - [iPhones](#iphones)
 - [Who gets your input: Selected, Multi and All](#who-gets-your-input-selected-multi-and-all)
+- [Leader and followers](#leader-and-followers)
 - [The tool row](#the-tool-row)
 - [More tools (the ^ button)](#more-tools-the--button)
 - [Virtual displays](#virtual-displays)
@@ -140,6 +141,37 @@ Ticking a tick box, or Ctrl/Shift/Cmd-clicking a phone, adds it to the ticked se
 If you have saved groups of phones (in the **Shell Automation** tab, under Groups), a **Group control** row appears under the buttons, with one button per group and the number of phones in it. Click a group to tick exactly that group's phones and switch to Multi. The group button is lit while it matches your ticked set.
 
 The mode and the ticks only affect where input goes. The big picture always shows one phone, the highlighted one.
+
+## Leader and followers
+
+**Multi** and **All** send each input to every phone at the same moment. With **Leader and followers** you drive one phone, and each other phone gets the same input only when its own screen shows what yours showed at that moment. Use it for the same steps on several phones that do not keep the same pace.
+
+**Start.** Focus the phone you will drive, tick the phones that should follow, and press **Lead … from …** under the mode switch. Control goes to **Selected**. **Wait** is how long a follower may look for a screen before it stops (5, 15, 30 or 60 seconds). **Match** is how alike its screen has to be: **Loose**, **Normal** or **Strict**.
+
+**What is compared.** For a touch, the part of the screen around the finger. It may be a little away from the same place on the follower (up to 8% of the screen on each side), and the touch then moves with it. For Back, Home, the other keys and typing, the whole screen. Where the part around the finger is one flat colour, a wider part is used, and then the whole screen. Where the whole screen is one flat colour, there is nothing to wait for: the input is sent and counted as **sent unchecked**.
+
+**What you see.** Each follower shows how many steps it has done. A follower whose screen does not match in time stops and says **Fell behind**; the others go on. A notice also appears. Then:
+
+| Button | What it does |
+|---|---|
+| **Try again** | Looks for the same screen again, with a new time limit. |
+| **Send anyway** | Sends this one input without checking. The next one is checked again. |
+| **Skip step** | Leaves this input out and goes to the next. |
+| **Remove** | This phone gets nothing more. |
+| **Stop** | Ends leading. |
+
+You can also touch a follower's picture yourself (in the Grid view, or by focusing it) to bring it back into line, then **Skip step**.
+
+**Limits.**
+
+- Followers must be online Android phones that you may control. An iPhone or a virtual display can lead, but cannot follow, because their screens cannot be read.
+- A follower's screen is read with a screenshot over ADB, so a follower is at least that far behind you.
+- Screens that keep moving around the button (a video, a 3D scene, a timer) may never match. Lower **Match**, or use **Send anyway**.
+- Only what you do on this page is followed: touches, keys, typing, Back, Home, volume, power, and replayed gestures. Macros the agent runs, MCP, APK installs and the clipboard are not.
+- What you do while the control mode is not **Selected**, or while another phone is focused, is not passed on. The panel says **Not leading**.
+- A phone that refuses your touch passes nothing on.
+- If the page had no picture of your phone when you gave an input, followers stop at that step and ask.
+- A session ends when you press **Stop**, when the agent restarts, or after 10 minutes with no input and no open page.
 
 ## The tool row
 

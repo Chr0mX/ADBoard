@@ -112,6 +112,20 @@ All `POST`, with `{mode, targetIds, …}` (`mode` is `selected`, `multi` or `all
 | `/api/input/refresh` | View | Asks for a new keyframe; optional `reason` for the log (see [Keyframe requests](#keyframe-requests-retries-and-the-storm-brake)) |
 | `/api/input/install` | Full Admin | The APK as the request body, or a staged upload (below). Headers: `x-adboard-filename`, `x-adboard-targets` (comma-separated ids), `x-adboard-mode` |
 
+### Leader and followers
+
+The page drives the leader over the routes above and hands each input to the agent as a step (see [Leader and followers](guide/control.md#leader-and-followers)). A session belongs to the account that started it; others get 404.
+
+| Method and path | Who | Body |
+|---|---|---|
+| `GET /api/follow` | Signed in | Answers `{session}`: the caller's session, or `null` |
+| `POST /api/follow` | Control on every phone named | `leader`, `targetIds` (the leader and the followers), optional `timeoutSecs` (3–120, default 15) and `similarity` (0.5–0.95, default 0.8). Ends the caller's earlier session |
+| `POST /api/follow/{id}/steps` | Its owner, with Control on the leader | `kind`: `gesture` (`strokes`), `nav` (`action`), `text` (`text`) or `key` (`keycode`, `metastate`); `references`: up to 4 pictures of the leader's screen, best first (`image` PNG base64, `screenWidth`, `screenHeight`, `roi`, optional `anchor`). No pictures: every follower stops at the step |
+| `POST /api/follow/{id}/followers/{deviceId}` | Its owner, with Control on that phone (not needed to remove) | `action`: `retry`, `send`, `skip` or `remove` |
+| `DELETE /api/follow/{id}` | Its owner | Ends the session |
+
+A follower's right to the phone is checked again before each step is sent to it. A follower more than 200 steps behind is dropped.
+
 ### Device operations and files
 
 | Method | Path | Who | Notes |

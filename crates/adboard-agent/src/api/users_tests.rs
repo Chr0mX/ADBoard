@@ -1337,3 +1337,39 @@ async fn access_to_a_virtual_display_is_not_access_to_the_phone_behind_it() {
     assert_eq!(json(w.send("GET", "/api/devices/s24%23vd1/info", &alice, &[], None).await).await["deviceId"], "s24#vd1");
     assert!(w.state.info_store().list().iter().all(|s| s.device_id != "s24#vd1"), "nothing is saved for a display that will be gone");
 }
+
+#[tokio::test]
+async fn following_needs_control_of_every_phone_and_a_session_is_its_owners_alone() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    let (bob_id, bob) = w.user("bob", UserRole::Standard);
+    for id in [&alice_id, &bob_id] {
+        w.auth.access.set_grant(id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
+    }
+    w.auth.access.set_grant(&alice_id, Target::Phone("s23".into()), Some(Level::View)).unwrap();
+    let start = serde_json::json!({ "leader": "s24", "targetIds": ["s24", "s23"] });
+    // Only watching the follower is not enough.
+    assert_eq!(w.send("POST", "/api/follow", &alice, &[], Some(start.clone())).await.status(), StatusCode::FORBIDDEN);
+    // A phone she was not given is not there for her.
+    let hidden = serde_json::json!({ "leader": "s24", "targetIds": ["s24", "s21"] });
+    assert_eq!(w.send("POST", "/api/follow", &alice, &[], Some(hidden)).await.status(), StatusCode::NOT_FOUND);
+
+    w.auth.access.set_grant(&alice_id, Target::Phone("s23".into()), Some(Level::Control)).unwrap();
+    let started = w.send("POST", "/api/follow", &alice, &[], Some(start)).await;
+    assert_eq!(started.status(), StatusCode::OK);
+    let id = json(started).await["id"].as_str().unwrap().to_string();
+
+    let steps = format!("/api/follow/{id}/steps");
+    let home = serde_json::json!({ "kind": "nav", "action": "home" });
+    assert_eq!(w.send("POST", &steps, &alice, &[], Some(home.clone())).await.status(), StatusCode::OK);
+    // Somebody else's session does not exist for Bob.
+    assert_eq!(w.send("POST", &steps, &bob, &[], Some(home.clone())).await.status(), StatusCode::NOT_FOUND);
+    assert_eq!(w.send("DELETE", &format!("/api/follow/{id}"), &bob, &[], None).await.status(), StatusCode::NOT_FOUND);
+    assert!(json(w.send("GET", "/api/follow", &bob, &[], None).await).await["session"].is_null());
+    assert_eq!(json(w.send("GET", "/api/follow", &alice, &[], None).await).await["session"]["followers"][0]["deviceId"], "s23");
+
+    // Access taken away stops the leader's steps at once.
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::View)).unwrap();
+    assert_eq!(w.send("POST", &steps, &alice, &[], Some(home)).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(w.send("DELETE", &format!("/api/follow/{id}"), &alice, &[], None).await.status(), StatusCode::OK);
+}

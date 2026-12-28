@@ -1,6 +1,7 @@
 import { receiveFlowEvent } from "@/lib/macro/flow";
 import type { FlowEvent } from "@/lib/macro/flow-types";
 import { MOCK_DEVICES } from "@/lib/devices/mock-data";
+import { followedClient } from "@/lib/follow/followed-client";
 import { responseError } from "@/lib/api/http-error";
 import type {
   ControlMode,
@@ -879,7 +880,13 @@ function createDevicesClient(): DevicesClient {
 }
 
 /** Singleton for the app — agent when configured, mock otherwise. */
-export const devicesClient: DevicesClient = createDevicesClient();
+const directClient = createDevicesClient();
+
+/** What the person does goes through this one, so leader-and-followers sees it. */
+export const devicesClient: DevicesClient = followedClient(directClient);
+
+/** For macros run by the page: they name their own phones, and followers must not get their steps a second time. */
+export const macroDevicesClient: DevicesClient = directClient;
 
 export function isAgentConfigured(): boolean {
   return agentBaseUrl() !== null;

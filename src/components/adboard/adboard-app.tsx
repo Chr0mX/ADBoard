@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ControlHeader } from "@/components/adboard/control-header";
 import { ControlModes } from "@/components/adboard/control-modes";
+import { FollowNotices, FollowPanel } from "@/components/adboard/follow-panel";
 import { DeviceGrid } from "@/components/adboard/device-grid";
 import { PhoneScreen } from "@/components/adboard/phone-screen";
 import { ScreenChips, ScreenGrid } from "@/components/adboard/screen-grid";
@@ -241,7 +242,7 @@ export function ADBoardApp() {
     >
     <div
       className="pc-shell fixed flex flex-col overflow-hidden"
-      data-ui-build="pc-shell-v145"
+      data-ui-build="pc-shell-v146"
     >
       <div className="pc-atmosphere" aria-hidden />
       {/* Keyboard users: jump past the section bar. Visible only when focused. */}
@@ -309,6 +310,7 @@ export function ADBoardApp() {
         )}
 
         <TouchDiagnostics />
+        <FollowNotices />
         {!loading && section === "control" && (
           <>
             {error && !fillWindow && (
@@ -501,6 +503,13 @@ export function ADBoardApp() {
                       onClear={clearSelected}
                       onSelectGroup={selectGroup}
                     />
+                    <FollowPanel
+                      devices={devices}
+                      activeId={activeId}
+                      selectedIds={selectedIds}
+                      controlMode={controlMode}
+                      onStarted={() => setControlMode("selected")}
+                    />
                   </div>
                 )}
                 <DeviceGrid
@@ -539,6 +548,13 @@ export function ADBoardApp() {
                       onSelectAll={selectAll}
                       onClear={clearSelected}
                       onSelectGroup={selectGroup}
+                    />
+                    <FollowPanel
+                      devices={devices}
+                      activeId={activeId}
+                      selectedIds={selectedIds}
+                      controlMode={controlMode}
+                      onStarted={() => setControlMode("selected")}
                     />
                   </>
                 )}

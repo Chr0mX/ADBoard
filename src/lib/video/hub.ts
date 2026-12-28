@@ -243,6 +243,9 @@ const forcedAccel = (() => {
 /** Whether the browser reports a hardware H264 decoder (null until asked; perf mode only). */
 let hardwareDecoderSupported: boolean | null = null;
 
+// Canvases a picture has been drawn into: before that a canvas is blank, whatever its size.
+const painted = new WeakSet<HTMLCanvasElement>();
+
 // One 2D context per canvas, looked up once instead of on every frame.
 const contexts = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D | null>();
 function contextOf(canvas: HTMLCanvasElement) {
@@ -548,6 +551,7 @@ class SharedStream {
     // Shrinking a lot with plain bilinear sampling makes small text shimmer.
     context.imageSmoothingQuality = next.width * 2 < width ? "medium" : "low";
     context.drawImage(source, 0, 0, next.width, next.height);
+    painted.add(canvas);
   }
 
   private paint(source: CanvasImageSource, width: number, height: number) {
@@ -1718,6 +1722,17 @@ export function subscribeVideo(serial: string, view: VideoView): () => void {
 /** A view of `serial` moved in or out of sight (its `visible()` changed). */
 export function notifyVideoVisibility(serial: string) {
   streams.get(serial)?.viewVisibilityChanged();
+}
+
+/** The largest picture of a phone on screen now, for whoever needs to see what the person sees. */
+export function videoCanvas(serial: string): HTMLCanvasElement | null {
+  let largest: HTMLCanvasElement | null = null;
+  for (const view of streams.get(serial)?.views ?? []) {
+    if (view.visible && !view.visible()) continue;
+    const canvas = view.canvas();
+    if (canvas && painted.has(canvas) && canvas.width > (largest?.width ?? 0)) largest = canvas;
+  }
+  return largest;
 }
 
 export function videoState(serial: string): VideoState {

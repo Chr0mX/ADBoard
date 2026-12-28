@@ -20,6 +20,9 @@ export const USER_KEYS = [
   "adboard-shell-history",
   // What the Add virtual display dialog starts from.
   "adboard-virtual-display-defaults",
+  // How long a follower may wait for its screen, and how alike it has to be.
+  "adboard-follow-wait",
+  "adboard-follow-match",
   "adboard-mono-font",
   "adboard-theme-mode",
   "adboard-theme-dark",

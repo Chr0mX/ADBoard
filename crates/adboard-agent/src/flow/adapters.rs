@@ -173,6 +173,19 @@ impl AgentSink {
         Ok(true)
     }
 
+    async fn key(&self, keycode: u32, metastate: u32) -> Result<(), String> {
+        if !self.typing_ready().await? {
+            return Ok(());
+        }
+        // Both halves even if Stop arrives between them: a key is never left down.
+        for action in ["down", "up"] {
+            let request = KeyInjectRequest { mode: ControlMode::Selected, target_ids: vec![self.device_id.clone()], action: action.into(), keycode, repeat: 0, metastate };
+            let response = self.state.handle_key(request).await?;
+            self.outcome(response.results)?;
+        }
+        Ok(())
+    }
+
     fn outcome(&self, results: Vec<adboard_protocol::DeviceOpResult>) -> Result<(), String> {
         match results.into_iter().find(|r| r.device_id == self.device_id) {
             Some(r) if r.ok => Ok(()),
@@ -186,6 +199,11 @@ impl AgentSink {
         let response = self.state.handle_command(request).await?;
         self.outcome(response.results)
     }
+}
+
+/// Press and release a key with its modifiers, starting the control channel it needs.
+pub(crate) async fn press_key(state: AppState, device_id: String, keycode: u32, metastate: u32) -> Result<(), String> {
+    AgentSink { state, device_id }.key(keycode, metastate).await
 }
 
 impl ActionSink for AgentSink {
@@ -204,18 +222,7 @@ impl ActionSink for AgentSink {
                     let response = self.state.handle_text(TextInjectRequest { mode: ControlMode::Selected, target_ids: vec![self.device_id.clone()], text }).await?;
                     self.outcome(response.results)
                 }
-                DeviceAction::Key { code, .. } => {
-                    if !self.typing_ready().await? {
-                        return Ok(());
-                    }
-                    // Both halves even if Stop arrives between them: a key is never left down.
-                    for action in ["down", "up"] {
-                        let request = KeyInjectRequest { mode: ControlMode::Selected, target_ids: vec![self.device_id.clone()], action: action.into(), keycode: code, repeat: 0, metastate: 0 };
-                        let response = self.state.handle_key(request).await?;
-                        self.outcome(response.results)?;
-                    }
-                    Ok(())
-                }
+                DeviceAction::Key { code, .. } => self.key(code, 0).await,
                 DeviceAction::OpenApp { package_name, activity, restart } => {
                     if restart {
                         // Not running is fine: opening it is what matters.

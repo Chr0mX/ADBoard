@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { OctagonX, Play, RefreshCw, ScanSearch } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import { devicesClient } from "@/lib/api/client";
+import { macroDevicesClient } from "@/lib/api/client";
 import type { MacroTab } from "@/lib/macro/core";
 import {
   areaForLine,
@@ -310,7 +310,7 @@ export function FlowStage({
     if (!device) return;
     const points = gesture.type === "swipe" ? [gesture.from, gesture.to] : [gesture.at];
     const durationMs = gesture.type === "tap" ? 50 : gesture.durationMs;
-    await devicesClient.sendGesture("selected", [device], [{ pointer: 0, startMs: 0, durationMs, points }]);
+    await macroDevicesClient.sendGesture("selected", [device], [{ pointer: 0, startMs: 0, durationMs, points }]);
   };
 
   const add = async () => {

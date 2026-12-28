@@ -1,5 +1,6 @@
 //! HTTP + WebSocket API for the ADBoard UI + agent mesh.
 
+mod follow;
 mod ios;
 mod virtual_display;
 mod wireless;
@@ -27,6 +28,7 @@ use auth::*;
 use guard::{authorize, op_is_read_only};
 pub(crate) use guard::{device_json, scrub_target_ids, stops_an_app, visible_devices, visible_ids, Ctx};
 pub(crate) use auth::{host_is_direct, host_name, percent_encode, tokens_match};
+use follow::{follow_command, follow_get, follow_start, follow_step, follow_stop};
 use ios::{ios_devices, ios_home, ios_restart, ios_tool_download, ios_tools};
 use input::*;
 use instance::*;
@@ -289,6 +291,10 @@ pub fn router_with_shared_auth(state: AppState, auth: Arc<WebAuth>) -> Router {
         .route("/api/sessions/{serial}/start", post(start_session))
         .route("/api/sessions/{serial}/stop", post(stop_session))
         .route("/api/sessions/{serial}/restart", post(restart_session))
+        .route("/api/follow", get(follow_get).post(follow_start))
+        .route("/api/follow/{id}", axum::routing::delete(follow_stop))
+        .route("/api/follow/{id}/steps", post(follow_step))
+        .route("/api/follow/{id}/followers/{device_id}", post(follow_command))
         .route("/api/input/tap", post(input_tap))
         .route("/api/input/pointer", post(input_pointer))
         .route("/api/input/gesture", post(input_gesture))

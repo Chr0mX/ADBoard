@@ -68,6 +68,9 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 
         ["", "api", "input", "tap" | "pointer" | "gesture" | "nav" | "text" | "key" | "refresh" | "install" | "clipboard"] => PhoneBody,
         ["", "api", "input", "clipboard", "pull"] => PhoneBody,
+        // Starting names every phone in the body; the rest acts on the caller's own session, checked by the handler.
+        ["", "api", "follow"] => if get { AnyUser } else { PhoneBody },
+        ["", "api", "follow", _] | ["", "api", "follow", _, "steps"] | ["", "api", "follow", _, "followers", _] => SelfAuthorizing,
         ["", "api", "device", "command" | "push"] => PhoneBody,
         ["", "api", "device", "pull"] => PhoneQuery("deviceId", Level::Admin),
         ["", "api", "uploads", _] => UploadAdmin,

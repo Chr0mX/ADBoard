@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { ControlModes } from "@/components/adboard/control-modes";
+import { FollowNotices, FollowPanel } from "@/components/adboard/follow-panel";
 import { DeviceGrid } from "@/components/adboard/device-grid";
 import { PhoneScreen } from "@/components/adboard/phone-screen";
 import { MultiDeviceToolbar } from "@/components/adboard/multi-device-toolbar";
@@ -209,7 +210,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     <DeskProvider
       value={{ section, focusTool, openedFor, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
-      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v76">
+      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v77">
         <div className="pc-atmosphere" aria-hidden />
         <div data-m-top-cap aria-hidden />
         {showHeader && (
@@ -307,6 +308,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
             </div>
           )}
           <TouchDiagnostics />
+          <FollowNotices />
           {!loading && control && (
             <>
               {stripOn && (
@@ -386,6 +388,14 @@ export function MobileApp({ children }: { children?: ReactNode }) {
 
         {devicesOpen && (
           <BottomSheet title="Phones" onClose={closeDevices} hasAddress dataSheet="devices">
+            {/* At the top, so the fixed actions below do not leave the list no room. */}
+            <FollowPanel
+              devices={devices}
+              activeId={activeId}
+              selectedIds={selectedIds}
+              controlMode={controlMode}
+              onStarted={() => setControlMode("selected")}
+            />
             <PhoneStrip devices={devices} activeId={activeId} favs={phones.favs} notes={phones.notes} onPick={(id) => { pickPhone(id); closeDevices(); }} onlyFavs className="-mx-3" />
             <DeviceGrid
               devices={devices}

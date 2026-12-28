@@ -1,4 +1,4 @@
-import { devicesClient } from "@/lib/api/client";
+import { macroDevicesClient as devicesClient } from "@/lib/api/client";
 import { actionOf, touchGeometry, touchStrokes } from "@/lib/desk/actions";
 import { replayGesture } from "@/lib/desk/gesture";
 import type { DeviceProfile, MacroStep, SavedMacro } from "@/lib/desk/store";

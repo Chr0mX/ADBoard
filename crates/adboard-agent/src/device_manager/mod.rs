@@ -110,6 +110,8 @@ pub struct InnerState {
     pub connections: connections::ConnectionHub,
     /// iPhones found on USB and their WebDriverAgent bring-up.
     pub ios: Arc<crate::ios::manager::IosManager>,
+    /// Leader-and-followers sessions, one per person.
+    pub follows: crate::follow::Follows,
 }
 
 pub struct QrPairSlot {
@@ -211,6 +213,7 @@ impl AppState {
                 api_token,
                 connections: connections::ConnectionHub::default(),
                 ios,
+                follows: Default::default(),
             }),
         };
         let events = app.inner.events.clone();
