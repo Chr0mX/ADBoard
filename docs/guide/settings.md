@@ -211,7 +211,7 @@ Data & storage lives in the **Storage** tab, a tab of its own at the top of the 
 | **Logs** | `adboard.log` and the Shell Automation run history |
 | **Backups** | Earlier versions, deleted items, unreadable files, **Back up** copies and data moved from older versions |
 | **Files** | The Files area: screenshots, recordings, APKs and downloads |
-| **Phone Models** (folder `device`) | Phone model names, from the device-model list ADBoard downloads (at most once a day) |
+| **Phone Models** (folder `device`) | Phone model names, from the device-model list ADBoard downloads (at most once a day), and the chip and RAM of each model (weekly) |
 
 Each row has two buttons:
 

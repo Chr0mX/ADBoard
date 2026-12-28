@@ -113,7 +113,7 @@ The four that change an app are refused while a macro runs on the phone or one o
 
 | Tool | Arguments | Answers with, or does |
 |---|---|---|
-| `get_device_info` | `deviceId`, `refresh` | what **Device → Information** shows (`model` is the hardware; `romModel` is there when a custom ROM names another phone): identity, screen, battery and power, temperature, memory, storage, uptime, network, connection and Shizuku, `lastSeen`, and `offline` or `stale` (read more than 10 minutes ago) |
+| `get_device_info` | `deviceId`, `refresh` | what **Device → Information** shows (`model` is the hardware; `spoofed`, `romModel`, `vendorModel` and `modelCheck` say when a custom ROM names another phone; `hardware` is what the kernel and drivers show): identity, screen, battery and power, temperature, memory, storage, uptime, network, connection and Shizuku, `lastSeen`, and `offline` or `stale` (read more than 10 minutes ago) |
 | `pause_run`, `resume_run` | `deviceId` or `tabId` (one of them) | pauses or continues the run on a phone, or a macro on every phone it plays on |
 | `delete_macro` | `macroId`, `stopActive`, `ifUpdatedAt` | deletes a saved macro. The library's earlier version goes to `backups/history/` and the macro's file to `backups/deleted/`. A playing macro is refused (`deviceBusy`) unless `stopActive` is true |
 | `rollback_macro` | `macroId`, `revision` | puts one macro back as it was in a revision from `list_macro_revisions`, also a deleted one. The present version is kept, so it can be undone the same way |

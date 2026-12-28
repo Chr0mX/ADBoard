@@ -73,6 +73,7 @@ ADBoard\
 ├── cache\           app-icons\<package>.png and .json: the icon and name read from your phone the first time an app is shown in a scan or without an icon (the phone must be connected; safe to delete)
 ├── device\          device-models.json            phone model names (Phone Models), downloaded at most once a day; safe to delete (it downloads again)
 │                    device-info.json             last information snapshot of each phone (addresses, Wi-Fi name)
+│                    phone-specs.json             chip and RAM per model, downloaded weekly to spot a ROM naming another phone; safe to delete (it downloads again)
 ├── files\           Files area: Screenshots, Recordings, APKs, Downloads
 ├── tools\ios\       iPhone tools downloaded in Settings (unless a tools folder ships beside the app)
 └── temp\            staged uploads and installs (runtime only)

@@ -35,6 +35,8 @@ Each phone shows its marketing name (for example **Samsung Galaxy S24**), with t
 
 The names come from a public device list. ADBoard downloads it at most once a day and keeps it in the **Phone Models** folder of the data folder (`device\device-models.json`). If a download fails, the last good copy is kept, so names still show when the computer is offline.
 
+A custom ROM can name another phone. Such a phone is shown by its real model where ADBoard can tell it (Samsung), and its name ends in **(spoofed)**: see [Information](manage.md#information). The chip and RAM used for that check come from the [Open Phone Database](https://github.com/mahiepit/open-phone-database), which ADBoard downloads at first start and then weekly into the same folder (`device\phone-specs.json`).
+
 ## Adding a second computer
 
 **From the page.** On the controller set `ADBOARD_TOKEN` and let it listen on the network. On the second computer open ADBoard, add that controller under **Settings → Controllers** (address and token), press **Test connection**, then switch **Settings → Node mode** to **Agent** and enter the address the controller reaches this computer at. The second computer then shows a short agent page, from which you can switch back. While it is an agent, its macros, schedules, Quiet Mode Loop and text reading pause.

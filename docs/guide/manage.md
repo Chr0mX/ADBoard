@@ -55,10 +55,21 @@ Details for one phone: pick it in the list on the left (or across the top on a n
 | Identity | Name, brand and model, Android version with API level and security patch, serial, CPU ABI, and the phone's group, tags and notes. |
 | Display and state | Resolution, density, refresh rate, orientation, awake and locked state, locale and timezone. |
 | Health and hardware | Battery level, charging source, health and voltage, temperature, RAM, storage and uptime. |
+| Real hardware | What the phone's kernel and drivers show, whatever its ROM says: factory product code, chip, CPU clock speeds, panel size, camera sensors and battery capacity. A row is left out when the phone does not give it, and the whole card when it gives none. |
 | Network | IPv4 and global IPv6, network type, Wi-Fi name, signal, band and link speed, gateway, DNS, MAC, VPN and carrier. |
 | Connection and agent | USB or network, the wireless endpoint, host, ADB state, whether Shizuku runs, and when an offline phone was last seen. |
 
 **Copy** buttons sit beside IPv4, Serial and the wireless endpoint. The phone on screen is read again every 15 seconds while the page is in front; **Refresh** reads everything at once. A dash means the phone did not say. Only a Full Admin of the phone can edit group, tags and notes; tags give nobody any access.
+
+### A phone marked "(spoofed)"
+
+A custom ROM can call a phone by another model's name, such as a Note 8 that says it is a Galaxy S22. ADBoard then adds **(spoofed)** after the model, here and in lists that show the model name:
+
+- On Samsung phones the factory product code and boot details still name the real model. ADBoard shows that one, with **ROM reports** underneath.
+- On any phone, the chip and RAM are compared with what the claimed model was sold with (see [Phone names](hosts.md#phone-names)). A row starting **Not a** says what does not fit.
+- If only the phone's vendor software names another model, a **Vendor partition says** row shows it. That is a hint, not proof.
+
+The phone itself is not changed. A phone with no mark is one where nothing disagreed, which is not proof that it is genuine.
 
 ADBoard also reads each phone once when it connects and keeps the last snapshot (`device\device-info.json` in the data folder), so an unplugged phone still appears here, marked Offline with its last address and serial.
 
