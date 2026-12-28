@@ -38,6 +38,7 @@ mod ocr;
 mod imaging;
 mod instance;
 mod passkeys;
+mod phone_db;
 mod paths;
 mod principal;
 mod private_file;
@@ -164,6 +165,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     virtual_display_store::load();
     // Phone model names: cached in the data folder, refreshed in the background.
     device_models::start(data_dir::root().path.clone());
+    phone_db::start(data_dir::root().path.clone());
     let app = api::router(state);
     let addr = SocketAddr::from((bind_ip, port));
     let listener = tokio::net::TcpListener::bind(addr).await?;

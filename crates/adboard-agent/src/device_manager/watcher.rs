@@ -686,9 +686,11 @@ impl AppState {
             let mut line = line.clone();
             // Written as `adb devices` writes it: SM G935F.
             line.model = crate::hardware_model::of(&line.serial).map(|model| model.replace('-', " ")).or(line.model);
-            next.push(adb::adb_line_to_device(
-                &line, host_id, host_name, resolution, battery,
-            ));
+            let mut device = adb::adb_line_to_device(&line, host_id, host_name, resolution, battery);
+            if crate::hardware_model::spoofed(&line.serial) {
+                device.model_name = Some(format!("{} (spoofed)", device.model_name.unwrap_or_else(|| device.model.clone())));
+            }
+            next.push(device);
         }
 
         let auto = crate::env::truthy("AUTO_SESSION");

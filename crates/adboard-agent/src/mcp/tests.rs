@@ -275,7 +275,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 63, "{listed}");
+    assert_eq!(tools.len(), 64, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -1195,6 +1195,7 @@ fn any_args(tool: &str) -> Value {
         "set_app_controls" => json!({ "deviceId": "s24", "packageName": "org.telegram.messenger", "batteryExempt": true }),
         "open_app" => json!({ "deviceId": "s24", "packageName": "com.app" }),
         "run_shell" => json!({ "deviceId": "s24", "command": "id" }),
+        "find_model" => json!({ "query": "SM-N950F" }),
         "set_wallpaper" => json!({ "deviceId": "s24", "file": "a.png" }),
         "tap" | "long_press" => json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }),
         "swipe" => json!({ "deviceId": "s24", "fromX": 0.5, "fromY": 0.8, "toX": 0.5, "toY": 0.2 }),
@@ -1218,7 +1219,8 @@ fn any_args(tool: &str) -> Value {
 
 #[tokio::test]
 async fn view_only_reaches_the_looking_tools_and_nothing_else() {
-    const VIEW_ONLY_MAY: [&str; 19] = [
+    const VIEW_ONLY_MAY: [&str; 20] = [
+        "find_model",
         "list_devices", "get_device", "get_device_info", "read_screen", "list_macros", "get_macro", "get_runs", "get_events", "get_crashes",
         "locate_text", "match_template", "wait_for_text", "wait_until_gone", "dump_ui_hierarchy", "find_elements", "wait_for_element",
         "list_packages", "get_app_controls", "get_follow_sessions",
@@ -1229,7 +1231,7 @@ async fn view_only_reaches_the_looking_tools_and_nothing_else() {
     world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
     let listed = world.rpc("tools/list", json!({})).await;
     let names: Vec<String> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-    assert_eq!(names.len(), 63, "every tool is listed and tried: {names:?}");
+    assert_eq!(names.len(), 64, "every tool is listed and tried: {names:?}");
     assert!(VIEW_ONLY_MAY.iter().all(|tool| names.iter().any(|n| n == tool)), "{names:?}");
     // A real picture from the screen, since a made-up one is refused as such.
     let shot = crate::flow::snapshots::take(&world.cx.state, "s24").await.unwrap();
@@ -2282,7 +2284,7 @@ async fn every_tool_says_what_it_does_and_what_it_answers() {
     let world = mock_world(UserRole::GlobalAdmin, |_| {});
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 63);
+    assert_eq!(tools.len(), 64);
     let mut names = std::collections::HashSet::new();
     for tool in tools {
         let name = tool["name"].as_str().unwrap();

@@ -24,12 +24,32 @@ export interface DeviceNetwork {
   carrier?: string | null;
 }
 
+export interface HardwareInfo {
+  productCode?: string | null;
+  chip?: string | null;
+  cpu?: string | null;
+  panelWidth?: number | null;
+  panelHeight?: number | null;
+  panelDensity?: number | null;
+  rearCamera?: string | null;
+  frontCamera?: string | null;
+  batteryFullMah?: number | null;
+}
+
 export interface DeviceInfo {
   manufacturer?: string | null;
   /** What the hardware is. */
   model?: string | null;
   /** What the ROM calls the phone, only when that is another model. */
   romModel?: string | null;
+  /** The model the ROM names does not fit the phone. */
+  spoofed?: boolean;
+  /** What the vendor partitions call it, when only they disagree with the ROM. */
+  vendorModel?: string | null;
+  /** What the specification database says the ROM's model should be. */
+  modelCheck?: { model: string; name?: string | null; chip?: string | null; mismatches?: string[] } | null;
+  /** Read from the kernel and drivers. */
+  hardware?: HardwareInfo | null;
   androidRelease?: string | null;
   apiLevel?: number | null;
   securityPatch?: string | null;

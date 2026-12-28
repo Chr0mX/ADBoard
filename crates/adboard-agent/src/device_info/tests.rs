@@ -136,3 +136,17 @@ fn an_older_snapshot_still_reads() {
     let saved: DeviceInfoSnapshot = serde_json::from_str(r#"{"deviceId":"a","info":{"cpuAbi":"arm64-v8a","somethingNew":1}}"#).unwrap();
     assert_eq!((saved.info.cpu_abi.as_deref(), saved.info.network), (Some("arm64-v8a"), None));
 }
+
+#[test]
+fn hardware_facts_are_read_from_what_a_note_8_printed() {
+    let script = "soc=EXYNOS8895\nmachine=\nrear=SLSI_S5K2L2_FIMC_IS\nfront=SLSI_S5K3H1_FIMC_IS\ncharge=3300000\nkhz=1690000\nkhz=1690000\nkhz=2496000\nkhz=2496000\n";
+    let props = parse_getprop("[ril.product_code]: [SM-N950FZDDMM1]\n[ro.hardware]: [samsungexynos8895]");
+    let found = super::hardware(script, "Physical size: 1440x2960\nOverride size: 900x1600", "Physical density: 420\nOverride density: 320", &props).unwrap();
+    assert_eq!(found.chip.as_deref(), Some("EXYNOS8895"));
+    assert_eq!(found.cpu.as_deref(), Some("2 × 1.69 GHz + 2 × 2.50 GHz"));
+    assert_eq!((found.panel_width, found.panel_height, found.panel_density), (Some(1440), Some(2960), Some(420)));
+    assert_eq!((found.battery_full_mah, found.product_code.as_deref()), (Some(3300), Some("SM-N950FZDDMM1")));
+    // A number for a chip gives way to the property, and a phone that shows nothing has no card.
+    assert_eq!(super::hardware("soc=457\n", "", "", &parse_getprop("[ro.hardware]: [qcom]")).unwrap().chip.as_deref(), Some("qcom"));
+    assert_eq!(super::hardware("", "", "", &Default::default()), None);
+}

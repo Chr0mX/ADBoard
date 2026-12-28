@@ -6,7 +6,7 @@
 use crate::adb::output_with_limit;
 use crate::device_manager::AppState;
 use crate::virtual_display::parse_display_key;
-use adboard_protocol::{DeviceCommandRequest, DeviceInfo, DeviceInfoSnapshot, DeviceNetwork, DeviceStatus, InterfaceAddress, ServerEvent};
+use adboard_protocol::{DeviceCommandRequest, DeviceInfo, DeviceInfoSnapshot, DeviceNetwork, HardwareInfo, ModelCheck, DeviceStatus, InterfaceAddress, ServerEvent};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -39,9 +39,11 @@ pub fn parse_getprop(out: &str) -> HashMap<String, String> {
 fn apply_static(info: &mut DeviceInfo, props: &HashMap<String, String>) {
     let get = |name: &str| props.get(name).and_then(|v| text(v));
     info.manufacturer = get("ro.product.manufacturer");
-    let real = crate::hardware_model::real_model(props);
-    info.rom_model = real.as_ref().and_then(|_| get("ro.product.model"));
-    info.model = real.or_else(|| get("ro.product.model"));
+    let verdict = crate::hardware_model::verdict(props);
+    info.spoofed = verdict.spoofed();
+    info.rom_model = verdict.real.as_ref().and_then(|_| get("ro.product.model"));
+    info.model = verdict.real.or_else(|| get("ro.product.model"));
+    info.vendor_model = verdict.vendor;
     info.android_release = get("ro.build.version.release");
     info.api_level = get("ro.build.version.sdk").and_then(|v| v.parse().ok());
     info.security_patch = get("ro.build.version.security_patch");
@@ -474,6 +476,56 @@ async fn run(adb: &Path, serial: &str, rest: &[&str]) -> Option<String> {
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
+/// Holds the model the ROM names against the specification database, when it has that model.
+fn check_model(info: &mut DeviceInfo) {
+    info.model_check = None;
+    let Some(claimed) = info.rom_model.clone().or_else(|| info.model.clone()) else { return };
+    let phones = crate::phone_db::by_model(&claimed);
+    let Some(first) = phones.first() else { return };
+    let chip = info.hardware.as_ref().and_then(|h| h.chip.as_deref());
+    let mismatches = crate::phone_db::mismatches(&phones, chip, info.ram_total_bytes);
+    info.spoofed |= !mismatches.is_empty();
+    info.model_check = Some(ModelCheck { name: first.names.first().cloned(), chip: first.chip.last().cloned().or_else(|| first.soc.clone()), model: claimed, mismatches });
+}
+
+/// Prints `name=value` for each hardware fact the kernel and drivers show.
+const HARDWARE_SCRIPT: &str = "for f in soc=/sys/devices/soc0/soc_id machine=/sys/devices/soc0/machine \
+rear=/sys/class/camera/rear/rear_camtype front=/sys/class/camera/front/front_camtype \
+charge=/sys/class/power_supply/battery/charge_full; do echo \"${f%%=*}=$(cat ${f#*=} 2>/dev/null)\"; done; \
+for f in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/cpuinfo_max_freq; do echo \"khz=$(cat $f 2>/dev/null)\"; done";
+
+/// `4 × 1.69 GHz + 4 × 2.50 GHz` from each core's highest clock in kHz.
+fn cpu_clusters(khz: &[u64]) -> Option<String> {
+    let mut clusters = std::collections::BTreeMap::new();
+    for clock in khz {
+        *clusters.entry(*clock).or_insert(0) += 1;
+    }
+    let shown: Vec<String> = clusters.iter().map(|(clock, cores)| format!("{cores} × {:.2} GHz", *clock as f64 / 1e6)).collect();
+    (!shown.is_empty()).then(|| shown.join(" + "))
+}
+
+/// The answers of [`HARDWARE_SCRIPT`], `wm size`, `wm density` and the properties.
+fn hardware(script: &str, size: &str, density: &str, props: &HashMap<String, String>) -> Option<HardwareInfo> {
+    let value = |name: &str| script.lines().find_map(|l| l.trim().strip_prefix(name)?.strip_prefix('=')).and_then(text);
+    let prop = |name: &str| props.get(name).and_then(|v| text(v));
+    let clocks: Vec<u64> = script.lines().filter_map(|l| l.trim().strip_prefix("khz=")?.parse().ok()).collect();
+    let panel = size.lines().find_map(|l| l.trim().strip_prefix("Physical size:")?.trim().split_once('x'));
+    let found = HardwareInfo {
+        product_code: prop("ril.product_code"),
+        // Some makers put only a number in soc_id and the chip's name in machine.
+        chip: value("soc").filter(|v| v.parse::<u64>().is_err()).or_else(|| value("machine")).or_else(|| prop("ro.hardware")),
+        cpu: cpu_clusters(&clocks),
+        panel_width: panel.and_then(|(w, _)| w.parse().ok()),
+        panel_height: panel.and_then(|(_, h)| h.parse().ok()),
+        panel_density: density.lines().find_map(|l| l.trim().strip_prefix("Physical density:")?.trim().parse().ok()),
+        rear_camera: value("rear"),
+        front_camera: value("front"),
+        // Micro-amp-hours on most phones, milliamp-hours on some.
+        battery_full_mah: value("charge").and_then(|v| v.parse::<u64>().ok()).map(|v| if v > 100_000 { v / 1000 } else { v }).filter(|v| (500..=100_000).contains(v)).map(|v| v as u32),
+    };
+    (found != HardwareInfo::default()).then_some(found)
+}
+
 fn static_cache() -> &'static Mutex<HashMap<String, DeviceInfo>> {
     static CACHE: OnceLock<Mutex<HashMap<String, DeviceInfo>>> = OnceLock::new();
     CACHE.get_or_init(Default::default)
@@ -491,10 +543,15 @@ pub fn forget(serial: &str) {
 async fn collect_static(adb: &Path, serial: &str) -> DeviceInfo {
     let mut info = DeviceInfo::default();
     let props = run(adb, serial, &["shell", "getprop"]).await;
-    if let Some(props) = &props {
-        apply_static(&mut info, &parse_getprop(props));
+    let parsed = props.as_deref().map(parse_getprop).unwrap_or_default();
+    if props.is_some() {
+        apply_static(&mut info, &parsed);
     }
-    info.density_dpi = run(adb, serial, &["shell", "wm", "density"]).await.as_deref().and_then(parse_density);
+    let density = run(adb, serial, &["shell", "wm", "density"]).await;
+    info.density_dpi = density.as_deref().and_then(parse_density);
+    let size = run(adb, serial, &["shell", "wm", "size"]).await;
+    let script = run(adb, serial, &["shell", HARDWARE_SCRIPT]).await;
+    info.hardware = hardware(script.as_deref().unwrap_or(""), size.as_deref().unwrap_or(""), density.as_deref().unwrap_or(""), &parsed);
     // Kept only when the phone answered, so a failed first read is tried again.
     if props.is_some() {
         lock(static_cache()).insert(serial.to_string(), info.clone());
@@ -573,6 +630,7 @@ pub async fn collect(adb: &Path, serial: &str, full: bool) -> DeviceInfo {
     info.uptime_secs = uptime;
     info.shizuku = shizuku;
     info.network = network;
+    check_model(&mut info);
     info.wireless_endpoint = endpoint_of(serial);
     info
 }

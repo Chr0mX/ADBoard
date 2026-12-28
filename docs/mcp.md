@@ -53,7 +53,7 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 
 | Needs | Tools |
 |---|---|
-| View on the phone | `list_devices`, `get_device`, `get_device_info`, `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls` |
+| View on the phone | `list_devices`, `get_device`, `get_device_info`, `find_model` (no phone needed), `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls` |
 | Control on the phone | `screenshot`, `start_macro` (dry run), `stop_run` |
 | Control on the phone **and** Allow control | `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `tap_text`, `tap_element`, `gesture`, `start_macro` with `dryRun: false`, `pause_run` and `resume_run` with `deviceId`, `start_recording`, `stop_recording` |
 | Control on **every** phone named **and** Allow control | `start_follow` |
@@ -180,6 +180,14 @@ No app is opened and nothing is tapped. ADBoard copies the picture and a helper 
 - **A picture of another shape than the screen is cropped to its middle.** A landscape picture loses its sides on a phone held upright: give it the screen's shape first, for example by adding bars above and below.
 - The helper has run on Samsung phones with Android 15 and 16. It reaches into parts of Android that are not public, so another version or maker can break it; the answer then is `unavailable` with what the helper printed in `error.output`.
 - Android only, and only phones plugged into this computer.
+
+## Model specifications
+
+| Tool | Arguments | Answers with |
+|---|---|---|
+| `find_model` | `query` (a model code, codename or words of the name), `limit` (10, at most 50) | `phones`: `brand`, `names`, `models`, `codename`, `soc`, `chip`, `ram` (MiB, smallest and largest), `screens` |
+
+The data is the [Open Phone Database](https://github.com/mahiepit/open-phone-database), described in [reference.md](reference.md). Any account may look a model up.
 
 ## Finding out what happened
 

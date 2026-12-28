@@ -439,8 +439,33 @@ async fn device_of(cx: &Context, caller: &Caller, args: DeviceArgs) -> ToolResul
     done(value)
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindModelArgs {
+    /// A model code (SM-N950F), a codename (greatlte) or words of the name (galaxy note8).
+    pub query: String,
+    /// 1 to 50; 10 when left out.
+    pub limit: Option<usize>,
+}
+
+fn find_model_of(args: FindModelArgs) -> ToolResult {
+    let limit = args.limit.unwrap_or(10);
+    if !(1..=50).contains(&limit) || args.query.trim().is_empty() || args.query.len() > 100 {
+        return Err(ToolError::invalid("query is 1 to 100 characters and limit 1 to 50"));
+    }
+    let phones = crate::phone_db::search(&args.query, limit)
+        .ok_or_else(|| ToolError::new(Code::Unavailable, "The specification database has not been downloaded yet. This computer needs to reach cdn.jsdelivr.net."))?;
+    Ok(CallToolResult::structured(serde_json::json!({ "phones": phones })))
+}
+
 #[tool_router(router = read_tools, vis = "pub(super)")]
 impl Server {
+    #[tool(description = "Look a phone model up in the specification database: names, model codes, codename, chip, RAM in MiB (smallest and largest) and screen sizes. Screen sizes are those the Play catalog lists, which can be below the panel's.")]
+    async fn find_model(&self, Parameters(args): Parameters<FindModelArgs>) -> CallToolResult {
+        reply(find_model_of(args))
+    }
+
     #[tool(
         description = "The phones you may see, with their state."
     )]

@@ -237,6 +237,17 @@ function Details({
     ...(net.carrier ? [{ label: "Carrier", value: net.carrier }] : []),
   ];
   const shizuku = info.shizuku ? (SHIZUKU_TEXT[info.shizuku] ?? info.shizuku) : DASH;
+  const chip = info.hardware ?? {};
+  const panel = chip.panelWidth && chip.panelHeight ? `${chip.panelWidth} × ${chip.panelHeight}${chip.panelDensity ? ` at ${chip.panelDensity} dpi` : ""}` : null;
+  const hardware: Row[] = [
+    ["Product code", chip.productCode],
+    ["Chip", chip.chip],
+    ["CPU", chip.cpu],
+    ["Panel", panel],
+    ["Rear camera", chip.rearCamera],
+    ["Front camera", chip.frontCamera],
+    ["Full charge", chip.batteryFullMah ? `${chip.batteryFullMah} mAh` : null],
+  ].flatMap(([label, value]) => (value ? [{ label: label as string, value }] : []));
 
   return (
     <div className="grid min-w-0 items-start gap-3 md:grid-cols-2" data-device-info>
@@ -245,8 +256,10 @@ function Details({
         muted={offline}
         rows={[
           { label: "Name", value: name },
-          { label: "Model", value: brand ? `${brand} ${model}` : model },
+          { label: "Model", value: `${brand ? `${brand} ` : ""}${model}${info.spoofed ? " (spoofed)" : ""}` },
           ...(info.romModel ? [{ label: "ROM reports", value: info.romModel }] : []),
+          ...(info.vendorModel ? [{ label: "Vendor partition says", value: info.vendorModel }] : []),
+          ...(info.modelCheck?.mismatches?.length ? [{ label: `Not a ${info.modelCheck.name ?? info.modelCheck.model}`, value: info.modelCheck.mismatches.join("; ") }] : []),
           { label: ios ? "iOS" : "Android", value: androidText(info.androidRelease || device?.androidVersion, info.apiLevel, info.securityPatch) },
           { label: "Serial", value: serial, copy: serial },
           { label: "CPU ABI", value: info.cpuAbi || DASH },
@@ -278,6 +291,7 @@ function Details({
           { label: "Uptime", value: uptimeText(info.uptimeSecs) },
         ]}
       />
+      {hardware.length > 0 && <Card title="Real hardware" muted={offline} rows={hardware} />}
       <Card title="Network" muted={offline} rows={network} />
       <Card
         title="Connection and agent"

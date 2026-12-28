@@ -1237,6 +1237,36 @@ pub struct DeviceNetwork {
     pub carrier: Option<String>,
 }
 
+/// The model a ROM names, as the specification database has it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ModelCheck {
+    pub model: String,
+    pub name: Option<String>,
+    pub chip: Option<String>,
+    /// Why this phone does not fit it; empty when it does.
+    pub mismatches: Vec<String>,
+}
+
+/// What the hardware itself says. A phone or maker that does not expose one leaves it out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HardwareInfo {
+    /// The factory product code, such as `SM-G935FEDUXXV`.
+    pub product_code: Option<String>,
+    pub chip: Option<String>,
+    /// Core clusters, such as `4 × 1.69 GHz + 4 × 2.50 GHz`.
+    pub cpu: Option<String>,
+    /// The panel's own pixels, not a size set over it.
+    pub panel_width: Option<u32>,
+    pub panel_height: Option<u32>,
+    pub panel_density: Option<u32>,
+    pub rear_camera: Option<String>,
+    pub front_camera: Option<String>,
+    /// What the battery holds when full, as the phone estimates it now.
+    pub battery_full_mah: Option<u32>,
+}
+
 /// Details for Device Management → Information. All optional, so older agents and saved snapshots still read.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -1247,6 +1277,18 @@ pub struct DeviceInfo {
     /// What the ROM calls the phone, only when that is another model (a custom ROM from a newer phone).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rom_model: Option<String>,
+    /// The model the ROM names does not fit the phone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub spoofed: bool,
+    /// What the vendor partitions call the phone, when only they disagree with the ROM.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vendor_model: Option<String>,
+    /// What the specification database says the model the ROM names should be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_check: Option<ModelCheck>,
+    /// Read from the kernel and drivers, which a ROM's properties do not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<HardwareInfo>,
     pub android_release: Option<String>,
     pub api_level: Option<u32>,
     pub security_patch: Option<String>,
