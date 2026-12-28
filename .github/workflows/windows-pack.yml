@@ -1,18 +1,28 @@
 name: windows-pack
 
-# Builds the portable Windows folder (ADBoard.exe + UI + docs) from this
-# commit and attaches it as a downloadable artifact. Run it by hand from the
-# Actions tab, or push a tag like v1.2.0. The folder committed under
-# dist/windows keeps working as before; this gives a clean, reproducible build
-# that does not add another 34 MB binary to git history.
+# Builds the portable Windows folder (ADBoard.exe + UI + docs) from the branch
+# or tag it runs on, and attaches it as a downloadable artifact.
+#
+# Run it by hand from the Actions tab. With "commit" ticked it also puts the new
+# pack in dist/windows on that branch. A tag like v1.2.0 only makes the artifact.
+# Every committed pack adds about 19 MB to the git history.
 on:
   workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit the new pack to dist/windows on this branch"
+        type: boolean
+        default: true
   push:
     tags: ["v*"]
 
-# Builds and uploads an artifact; it never writes to the repository.
+# Only the commit job may write, and it runs no build tools or packages.
 permissions:
   contents: read
+
+concurrency:
+  group: windows-pack-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   pack:
@@ -30,9 +40,47 @@ jobs:
       - name: Build the pack
         # Builds the static UI and the exe, writes BUILD.txt, and runs
         # scripts/verify-pack.sh (which fails the job if the pack is incomplete).
-        run: bash scripts/package-windows.sh
+        # Three tries, for the Google Fonts answer described in test.yml.
+        run: |
+          for attempt in 1 2 3; do
+            bash scripts/package-windows.sh && exit 0
+            echo "pack attempt $attempt failed"
+            sleep 15
+          done
+          exit 1
       - uses: actions/upload-artifact@v4
         with:
           name: adboard-windows-pack
           path: dist/windows
+          # .env.example and the vendor .gitkeep files are part of the pack.
+          include-hidden-files: true
           if-no-files-found: error
+
+  commit:
+    needs: pack
+    if: github.event_name == 'workflow_dispatch' && inputs.commit && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      # Old page files have new names in every build: none may stay behind.
+      - run: rm -rf dist/windows/ui
+      - uses: actions/download-artifact@v4
+        with:
+          name: adboard-windows-pack
+          path: dist/windows
+      # A push made with the workflow's own token starts no other workflow.
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A dist/windows
+          if git diff --cached --quiet; then
+            echo "The pack did not change."
+            exit 0
+          fi
+          git commit -m "Rebuild the Windows pack from ${GITHUB_SHA::7}"
+          # The branch may have moved while the pack was built.
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

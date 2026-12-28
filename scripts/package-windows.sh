@@ -63,7 +63,7 @@ done
 {
   echo "ADBoard Windows pack"
   echo "built:      $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "commit:     $(git rev-parse --short HEAD 2>/dev/null || echo unknown)$(git diff --quiet 2>/dev/null || echo ' (with uncommitted changes)')"
+  echo "commit:     $(git rev-parse --short HEAD 2>/dev/null || echo unknown)$(git diff --quiet -- . ':(exclude)dist' 2>/dev/null || echo ' (with uncommitted changes)')"
   echo "rustc:      $(rustc --version 2>/dev/null || echo unknown)"
   echo "node:       $(node --version 2>/dev/null || echo unknown)"
   echo "ui cache:   $(sed -n 's/^const CACHE_VERSION = "\(.*\)";.*/\1/p' "$DIST/ui/sw.js" 2>/dev/null | head -1)"
