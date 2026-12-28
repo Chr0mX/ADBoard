@@ -151,6 +151,7 @@ Operations of `/api/device/command`:
 | Control | `launch`, `assistLaunch`, `forceStop`, `text`, `mute` (`on`, `off`, `status`), `rotate`, `screenshot`, `recordStart`, `recordStop`, `tap`, `swipe`, `longPress` |
 | Full Admin | `reconnect`, `restartAdb`, `reboot`, `shutdown`, `stayAwake`, `displaySize`, `shell`, `intent`, `diag`, `files`, `filesDetail`, `mkdir`, `rename`, `copy`, `delete`, `uninstall`, `clearData`, `appState`, `appop`, `permission`, `standby`, `batteryExempt`, `netBlock`, `shizuku`, `tweak`, and anything unknown |
 
+- **A custom ROM that names another phone.** For Samsung phones the model shown is the hardware's, read from `ro.boot.em.model` or the start of the bootloader version, not `ro.product.model`. Device → Information then also shows what the ROM reports. A bootloader cannot tell a dual-SIM variant apart (`SM-G935F` for an `SM-G935FD`).
 - `packageList` answers with JSON: each app's `package`, `versionName`, `versionCode`, `enabled` and `system`. The MCP tool `list_packages` uses it.
 - `appDetail` to `tweak` (**Apps → Controls**, **Manage → Tweaks**) are described in [phone-controls.md](phone-controls.md). The phone app `/m/` has no Controls tab, so there they are reachable only through this route.
 - `text`, `screenshot`, `recordStart` and `recordStop` have no button on Control; Shell Automation steps use them.

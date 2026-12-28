@@ -1242,7 +1242,11 @@ pub struct DeviceNetwork {
 #[serde(rename_all = "camelCase", default)]
 pub struct DeviceInfo {
     pub manufacturer: Option<String>,
+    /// What the hardware is.
     pub model: Option<String>,
+    /// What the ROM calls the phone, only when that is another model (a custom ROM from a newer phone).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rom_model: Option<String>,
     pub android_release: Option<String>,
     pub api_level: Option<u32>,
     pub security_patch: Option<String>,

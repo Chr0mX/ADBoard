@@ -246,6 +246,7 @@ function Details({
         rows={[
           { label: "Name", value: name },
           { label: "Model", value: brand ? `${brand} ${model}` : model },
+          ...(info.romModel ? [{ label: "ROM reports", value: info.romModel }] : []),
           { label: ios ? "iOS" : "Android", value: androidText(info.androidRelease || device?.androidVersion, info.apiLevel, info.securityPatch) },
           { label: "Serial", value: serial, copy: serial },
           { label: "CPU ABI", value: info.cpuAbi || DASH },

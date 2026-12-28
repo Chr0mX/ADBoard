@@ -796,9 +796,12 @@ fn safe_am_extra(extra: &str) -> bool {
 }
 
 async fn device_info(adb: &Path, serial: &str) -> Result<String, String> {
-    let model = adb_text(adb, &adb_args(serial, &["shell", "getprop ro.product.model"]))
-        .await
-        .unwrap_or_default();
+    let model = match crate::hardware_model::of(serial) {
+        Some(model) => model,
+        None => adb_text(adb, &adb_args(serial, &["shell", "getprop ro.product.model"]))
+            .await
+            .unwrap_or_default(),
+    };
     let release = adb_text(
         adb,
         &adb_args(serial, &["shell", "getprop ro.build.version.release"]),

@@ -23,6 +23,7 @@ mod flow;
 mod follow;
 mod logcat;
 mod gesture;
+mod hardware_model;
 mod health;
 mod hevc;
 mod auth_log;

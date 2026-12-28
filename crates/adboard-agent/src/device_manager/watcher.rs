@@ -613,6 +613,7 @@ impl AppState {
                 known_resolutions.remove(&line.serial);
             }
         }
+        crate::hardware_model::keep_only(&lines.iter().map(|l| l.serial.as_str()).collect());
         // Ask every phone that needs it at the same time. Each query has its
         // own time limit, so a phone that does not answer costs only itself,
         // not the whole fleet's status updates.
@@ -626,7 +627,13 @@ impl AppState {
             .filter(|l| l.status == DeviceStatus::Online && !battery_is_fresh(batteries, &l.serial))
             .map(|l| l.serial.clone())
             .collect();
-        let (resolutions, vitals) = tokio::join!(
+        // Once per phone: what its hardware is, for a ROM that names another phone.
+        let need_model: Vec<String> = lines
+            .iter()
+            .filter(|l| l.status == DeviceStatus::Online && crate::hardware_model::unasked(&l.serial))
+            .map(|l| l.serial.clone())
+            .collect();
+        let (resolutions, vitals, _) = tokio::join!(
             fanout::fan_out(need_resolution, fanout::DEFAULT_LIMIT, |serial| async move {
                 let resolution = adb::query_resolution(adb, &serial).await;
                 (serial, resolution)
@@ -634,6 +641,9 @@ impl AppState {
             fanout::fan_out(need_vitals, fanout::DEFAULT_LIMIT, |serial| async move {
                 let sample = adb::query_battery(adb, &serial).await;
                 (serial, sample)
+            }),
+            fanout::fan_out(need_model, fanout::DEFAULT_LIMIT, |serial| async move {
+                crate::hardware_model::ask(adb, &serial).await
             }),
         );
         for (serial, resolution) in resolutions {
@@ -673,8 +683,11 @@ impl AppState {
             } else {
                 adb::BatterySample::default()
             };
+            let mut line = line.clone();
+            // Written as `adb devices` writes it: SM G935F.
+            line.model = crate::hardware_model::of(&line.serial).map(|model| model.replace('-', " ")).or(line.model);
             next.push(adb::adb_line_to_device(
-                line, host_id, host_name, resolution, battery,
+                &line, host_id, host_name, resolution, battery,
             ));
         }
 

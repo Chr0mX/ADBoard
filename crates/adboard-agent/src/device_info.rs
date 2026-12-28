@@ -39,7 +39,9 @@ pub fn parse_getprop(out: &str) -> HashMap<String, String> {
 fn apply_static(info: &mut DeviceInfo, props: &HashMap<String, String>) {
     let get = |name: &str| props.get(name).and_then(|v| text(v));
     info.manufacturer = get("ro.product.manufacturer");
-    info.model = get("ro.product.model");
+    let real = crate::hardware_model::real_model(props);
+    info.rom_model = real.as_ref().and_then(|_| get("ro.product.model"));
+    info.model = real.or_else(|| get("ro.product.model"));
     info.android_release = get("ro.build.version.release");
     info.api_level = get("ro.build.version.sdk").and_then(|v| v.parse().ok());
     info.security_patch = get("ro.build.version.security_patch");

@@ -26,7 +26,10 @@ export interface DeviceNetwork {
 
 export interface DeviceInfo {
   manufacturer?: string | null;
+  /** What the hardware is. */
   model?: string | null;
+  /** What the ROM calls the phone, only when that is another model. */
+  romModel?: string | null;
   androidRelease?: string | null;
   apiLevel?: number | null;
   securityPatch?: string | null;
