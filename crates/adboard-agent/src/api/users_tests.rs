@@ -1373,3 +1373,38 @@ async fn following_needs_control_of_every_phone_and_a_session_is_its_owners_alon
     assert_eq!(w.send("POST", &steps, &alice, &[], Some(home)).await.status(), StatusCode::FORBIDDEN);
     assert_eq!(w.send("DELETE", &format!("/api/follow/{id}"), &alice, &[], None).await.status(), StatusCode::OK);
 }
+
+/// Keys and Back are checked against the whole screen. A follower whose screen is shorter than the leader's never had
+/// room for that picture.
+#[tokio::test]
+async fn a_follower_with_a_shorter_screen_than_the_leader_is_still_matched() {
+    use base64::Engine as _;
+    let w = world();
+    let server = w.server.clone();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let shot = json(w.send("POST", "/api/macro/snapshot", &server, &[], Some(serde_json::json!({ "deviceId": "s23" }))).await).await;
+    let theirs = crate::ocr::decode_png(&b64.decode(shot["image"].as_str().unwrap().split(',').nth(1).unwrap()).unwrap()).unwrap();
+    // The leader shows the same things from the start, on a screen a quarter longer (this mock phone lies on its side).
+    assert!(theirs.width > theirs.height);
+    let width = theirs.width * 5 / 4;
+    let pixels = theirs.pixels.chunks(theirs.width as usize * 3).flat_map(|row| row.iter().copied().chain(std::iter::repeat_n(24, (width - theirs.width) as usize * 3))).collect();
+    let leader = crate::ocr::RgbImage { width, height: theirs.height, pixels };
+    // As the page cuts it: the screen without its outermost edge.
+    let (image, _, _) = crate::flow::template::cut(&crate::imaging::resize(&leader, leader.width / 2, leader.height / 2), crate::ocr::Area { x: 0.05, y: 0.05, width: 0.9, height: 0.9 }).unwrap();
+
+    let start = serde_json::json!({ "leader": "s24", "targetIds": ["s24", "s23"], "timeoutSecs": 5 });
+    let id = json(w.send("POST", "/api/follow", &server, &[], Some(start)).await).await["id"].as_str().unwrap().to_string();
+    let step = serde_json::json!({ "kind": "nav", "action": "home", "references": [{
+        "image": image, "screenWidth": leader.width / 2, "screenHeight": leader.height / 2, "roi": { "x": 0, "y": 0, "width": 1, "height": 1 },
+    }] });
+    assert_eq!(w.send("POST", &format!("/api/follow/{id}/steps"), &server, &[], Some(step)).await.status(), StatusCode::OK);
+    let mut follower = serde_json::Value::Null;
+    for _ in 0..80 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        follower = json(w.send("GET", "/api/follow", &server, &[], None).await).await["session"]["followers"][0].clone();
+        if follower["state"] == "behind" || follower["done"] == 1 {
+            break;
+        }
+    }
+    assert_eq!((follower["done"].as_u64(), follower["unchecked"].as_u64()), (Some(1), Some(0)), "{follower}");
+}

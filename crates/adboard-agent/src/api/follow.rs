@@ -9,6 +9,7 @@ use crate::flow::adapters::{phone_ports, press_key};
 use crate::flow::matching::Found;
 use crate::flow::ports::{DeviceAction, FrameError, OcrError};
 use crate::flow::schema::TemplateSpec;
+use crate::flow::template;
 use crate::follow::{Action, Command, Failed, Phones, SessionView, Start, StepRequest};
 use crate::auth_log;
 use crate::macro_runner::{RunControl, RunDevice, Size};
@@ -63,7 +64,15 @@ impl Phones for FollowPhones {
                 FrameError::Offline => "the phone is not connected".to_string(),
                 FrameError::Failed(m) => m,
             })?;
-            ports.ocr.find_picture(&frame, area, picture).await.map_err(|e| match e {
+            // A screen read by its own computer has no picture here, and its size does not say which way it is turned.
+            let mut shape = (frame.width, frame.height);
+            if frame.pixels.is_none() && (shape.0 > shape.1) != (picture.screen_width > picture.screen_height) {
+                shape = (shape.1, shape.0);
+            }
+            // Keys and Back are checked with the whole screen, which may be longer than this phone's. A middle part that
+            // is one flat colour cannot be used: the whole picture stays, and is not found.
+            let picture = template::for_shape(picture, shape).unwrap_or_else(|_| picture.clone());
+            ports.ocr.find_picture(&frame, area, &picture).await.map_err(|e| match e {
                 OcrError::Unavailable(m) | OcrError::Failed(m) => m,
             })
         })

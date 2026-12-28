@@ -168,7 +168,14 @@ impl Context {
         action: &str,
     ) -> Result<Device, ToolError> {
         let ctx = caller.ctx(&self.auth);
-        if let Err(response) = ctx.phone(&self.state, key, need, action).await {
+        // As the web routes: what takes Full Admin (the log, files, installs) reaches the whole phone, so naming one of
+        // its virtual displays needs that level on the phone too.
+        let checked = if need == Level::Admin {
+            ctx.whole_phones(&self.state, &[key.to_string()], need, action).await
+        } else {
+            ctx.phone(&self.state, key, need, action).await
+        };
+        if let Err(response) = checked {
             return Err(if response.status() == axum::http::StatusCode::NOT_FOUND {
                 ToolError::not_found("No such phone.")
             } else {

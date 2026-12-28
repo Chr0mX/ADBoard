@@ -60,7 +60,7 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 | Global Admin | `validate_flow`, `list_macro_revisions`, `list_files` |
 | Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro` |
 
-`screenshot` needs Control because ADBoard's own screenshot does, and `get_logcat` needs Full Admin because the Logcat tab does.
+`screenshot` needs Control because ADBoard's own screenshot does, and `get_logcat` needs Full Admin because the Logcat tab does. The log is the whole phone's, so naming a virtual display needs Full Admin on its phone as well; so do the command output and crash traces filed under a display.
 
 Resources, filtered the same way: `adboard://devices`, `adboard://macros`, `adboard://runs`, `adboard://health`.
 

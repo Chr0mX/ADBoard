@@ -87,7 +87,10 @@ fn own_words(event: &Event) -> bool {
 /// One event as `caller` may read it.
 fn shown(snap: &Snapshot, caller: &Caller, event: &Event) -> Value {
     let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
-    let full = caller.principal.is_global_admin() || event.device_id.as_deref().is_some_and(|id| snap.level(&caller.principal, id) >= Level::Admin);
+    let admin_of = |id: &str| snap.level(&caller.principal, id) >= Level::Admin;
+    // What is filed under a virtual display can be what the whole phone said.
+    let full = caller.principal.is_global_admin()
+        || event.device_id.as_deref().is_some_and(|id| admin_of(id) && crate::virtual_display::parse_display_key(id).is_none_or(|(phone, _)| admin_of(phone)));
     if !full && !own_words(event) {
         let map = value.as_object_mut().expect("an event is an object");
         let hidden = map.remove("detail").is_some();

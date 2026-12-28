@@ -134,6 +134,37 @@ fn expected_scale(spec: &TemplateSpec, screen: (u32, u32)) -> f64 {
     f64::from(screen.0.min(screen.1)) / f64::from(from)
 }
 
+/// A picture of (nearly) a whole screen, made to fit a screen of another shape: only the middle that a shorter screen
+/// shows too, whether it lays things out from the top, from the middle or from the bottom. Without this the picture is
+/// longer than the screen and is never found. A picture that already fits is returned as it is.
+pub fn for_shape(spec: &TemplateSpec, screen: (u32, u32)) -> Result<TemplateSpec, String> {
+    let (from_width, from_height) = (spec.screen_width, spec.screen_height);
+    let landscape = from_width > from_height;
+    let (short_from, long_from) = (from_width.min(from_height), from_width.max(from_height));
+    let (short, long) = (screen.0.min(screen.1), screen.0.max(screen.1));
+    // A turned screen shows something else.
+    if short_from == 0 || short == 0 || landscape != (screen.0 > screen.1) {
+        return Ok(spec.clone());
+    }
+    // The other screen's length, at the size the picture was taken.
+    let other = f64::from(long) * f64::from(short_from) / f64::from(short);
+    // Sizes are rounded: within a percent it is the same shape.
+    if other >= f64::from(long_from) * 0.99 {
+        return Ok(spec.clone());
+    }
+    let shared = (2.0 * other - f64::from(long_from)) * 0.9;
+    let picture = decode(spec)?;
+    let length = f64::from(if landscape { picture.width } else { picture.height });
+    if length <= shared || shared < f64::from(MIN_SIDE) {
+        return Ok(spec.clone());
+    }
+    let keep = shared / length;
+    let from = (1.0 - keep) / 2.0;
+    let area = if landscape { Area { x: from, y: 0.0, width: keep, height: 1.0 } } else { Area { x: 0.0, y: from, width: 1.0, height: keep } };
+    let (image, _, _) = cut(&picture, area)?;
+    Ok(TemplateSpec { image, ..spec.clone() })
+}
+
 /// Places this much alike are the same picture shown twice (or a pattern that goes on): the one nearest to where the
 /// step looks is meant, not the one a rounding error prefers.
 const TIE: f64 = 0.002;
@@ -350,5 +381,66 @@ mod tests {
         assert!(find(&image, Area::FULL, &spec).unwrap().is_some());
         eprintln!("full screen search: {:?}", started.elapsed());
         assert!(started.elapsed() < TIME_LIMIT);
+    }
+
+    /// Coloured blocks, so that a shrunk picture still has something to recognise.
+    fn blocks(width: u32, height: u32) -> RgbImage {
+        let pixels = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x / 40, y / 40)))
+            .flat_map(|(i, j)| {
+                let h = (i + 1).wrapping_mul(0x9E37_79B1) ^ (j + 1).wrapping_mul(0x85EB_CA6B);
+                let h = h.wrapping_mul(0xC2B2_AE35);
+                [(h >> 24) as u8, (h >> 16) as u8, (h >> 8) as u8]
+            })
+            .collect();
+        RgbImage { width, height, pixels }
+    }
+
+    fn rows(image: &RgbImage, from: u32, height: u32) -> RgbImage {
+        let stride = image.width as usize * 3;
+        RgbImage { width: image.width, height, pixels: image.pixels[from as usize * stride..(from + height) as usize * stride].to_vec() }
+    }
+
+    fn turned(image: &RgbImage) -> RgbImage {
+        let (w, h) = (image.width, image.height);
+        let pixels = (0..w).flat_map(|x| (0..h).flat_map(move |y| pixel(image, x, y))).collect();
+        RgbImage { width: h, height: w, pixels }
+    }
+
+    /// The whole-screen picture of a leader, as the page sends it: the middle 90 %, shrunk.
+    fn whole(leader: &RgbImage) -> TemplateSpec {
+        let small = resize(leader, leader.width / 2, leader.height / 2);
+        let (image, _, _) = cut(&small, Area { x: 0.05, y: 0.05, width: 0.9, height: 0.9 }).unwrap();
+        TemplateSpec { image, screen_width: small.width, screen_height: small.height, min_similarity: 0.8, ..TemplateSpec::blank() }
+    }
+
+    #[test]
+    fn a_whole_screen_picture_is_found_on_a_shorter_screen_however_it_is_laid_out() {
+        // 20:9, and a 16:9 screen showing the same things from its top, its middle or its bottom.
+        let leader = blocks(360, 800);
+        let spec = whole(&leader);
+        for from in [0, 80, 160] {
+            let shorter = rows(&leader, from, 640);
+            assert!(find(&shorter, Area::FULL, &spec).unwrap().is_none(), "the whole picture has no room there");
+            let fitted = for_shape(&spec, (shorter.width, shorter.height)).unwrap();
+            assert!(find(&shorter, Area::FULL, &fitted).unwrap().is_some(), "from {from}");
+            // The same turned on its side.
+            let (leader, shorter) = (turned(&leader), turned(&shorter));
+            let fitted = for_shape(&whole(&leader), (shorter.width, shorter.height)).unwrap();
+            assert!(find(&shorter, Area::FULL, &fitted).unwrap().is_some(), "turned, from {from}");
+        }
+        // Another screen altogether is still not taken for it.
+        let other = rows(&blocks(360, 1600), 800, 640);
+        let fitted = for_shape(&spec, (360, 640)).unwrap();
+        assert!(find(&other, Area::FULL, &fitted).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_picture_that_fits_is_left_alone() {
+        let spec = whole(&blocks(360, 800));
+        for same in [(360, 800), (1080, 2400), (1081, 2400), (360, 900), (800, 360)] {
+            assert_eq!(for_shape(&spec, same).unwrap(), spec, "{same:?}");
+        }
+        assert_ne!(for_shape(&spec, (1080, 1920)).unwrap().image, spec.image);
     }
 }

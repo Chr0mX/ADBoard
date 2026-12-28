@@ -1136,3 +1136,26 @@ async fn only_an_apk_from_the_apks_folder_is_installed() {
     let sent = calls();
     assert!(sent.lines().filter(|l| l.contains("install")).count() == 1 && sent.lines().all(|l| l.starts_with("-s FAKE1 ")), "{sent}");
 }
+
+#[tokio::test]
+async fn what_a_whole_phone_says_is_not_read_through_its_virtual_display() {
+    let world = mock_world(UserRole::Standard, |_| {});
+    let (display, _) = world.cx.state.create_virtual_display("s24", Default::default(), false).await.unwrap();
+    // Full Admin on the display alone.
+    world.grant(&display.id, Level::Admin);
+    let on = || json!({ "deviceId": display.id });
+    world.cx.event_log().record(seen("device", "device.tweak", crate::events::Severity::Info, Some(&display.id), "output of a shell command").source("commands"));
+    world.cx.event_log().record(seen("app", "app.crashed", crate::events::Severity::Error, Some(&display.id), "trace of the phone").source("crash-watch"));
+
+    assert_eq!(world.error_of("get_logcat", on()).await, "forbidden", "the log is the whole phone's");
+    let events = world.ok("get_events", on()).await.to_string();
+    assert!(!events.contains("output of a shell") && !events.contains("trace of the phone"), "{events}");
+    let crashes = world.ok("get_crashes", on()).await;
+    assert_eq!((crashes["crashes"][0]["traceHidden"].as_bool(), crashes["crashes"][0]["trace"].is_null()), (Some(true), true), "{crashes}");
+
+    // With Full Admin on the phone too, all of it is theirs to read.
+    world.grant("s24", Level::Admin);
+    world.ok("get_logcat", on()).await;
+    assert!(world.ok("get_events", on()).await.to_string().contains("output of a shell"));
+    assert_eq!(world.ok("get_crashes", on()).await["crashes"][0]["trace"], "trace of the phone");
+}

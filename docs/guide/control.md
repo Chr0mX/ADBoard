@@ -167,6 +167,7 @@ You can also touch a follower's picture yourself (in the Grid view, or by focusi
 - Followers must be online Android phones that you may control. An iPhone or a virtual display can lead, but cannot follow, because their screens cannot be read.
 - A follower's screen is read with a screenshot over ADB, so a follower is at least that far behind you.
 - Screens that keep moving around the button (a video, a 3D scene, a timer) may never match. Lower **Match**, or use **Send anyway**.
+- Phones with differently shaped screens: for keys, Back and typing, a follower whose screen is shorter than yours is compared with the middle part of your screen. For a touch, the thing you touched has to be within 8% of the same place, so a button that sits much higher or lower on a follower is not found.
 - Only what you do on this page is followed: touches, keys, typing, Back, Home, volume, power, and replayed gestures. Macros the agent runs, MCP, APK installs and the clipboard are not.
 - What you do while the control mode is not **Selected**, or while another phone is focused, is not passed on. The panel says **Not leading**.
 - A phone that refuses your touch passes nothing on.
