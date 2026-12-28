@@ -44,3 +44,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.png]
 opt-level = 3
+
+# Password hashing (Argon2id) is just as slow unoptimized, and most sign-in and permission tests hash a password.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
