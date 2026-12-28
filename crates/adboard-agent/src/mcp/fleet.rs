@@ -106,7 +106,7 @@ async fn health(cx: &Context, caller: &Caller) -> ToolResult {
     let sessions = cx.state.inner.sessions.list_sessions().await;
     let mut streams: BTreeMap<String, usize> = BTreeMap::new();
     for session in &sessions {
-        let state = serde_json::to_value(&session.stream).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let state = serde_json::to_value(session.stream).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
         *streams.entry(state).or_default() += 1;
     }
     let live = |ios: bool| sessions.iter().filter(|s| s.stream == StreamState::Streaming && crate::ios::is_ios_serial(&s.serial) == ios).count();

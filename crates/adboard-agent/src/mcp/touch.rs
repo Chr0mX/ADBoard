@@ -402,24 +402,21 @@ async fn gesture_of(cx: &Context, caller: &Caller, args: GestureArgs) -> ToolRes
 #[tool_router(router = touch_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "Find a text on the screen (OCR) and tap it, or press and hold it, in one step. A picture older than maxFrameAgeMs is taken and read again first; when the text is not there nothing is touched.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Find a text on the screen (OCR) and tap it, or press and hold it, in one step. A picture older than maxFrameAgeMs is taken and read again first; when the text is not there nothing is touched."
     )]
     async fn tap_text(&self, Parameters(args): Parameters<TapTextArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { tap_text_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Find an Android element (as find_elements does) and tap its centre in one step. With requireUnique, several matches touch nothing.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Find an Android element (as find_elements does) and tap its centre in one step. With requireUnique, several matches touch nothing."
     )]
     async fn tap_element(&self, Parameters(args): Parameters<TapElementArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { tap_element_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Play 1 to 10 fingers along paths: pinch, zoom, drag, draw. Positions are 0 to 1 across the screen. More than one finger needs the phone's live screen; an iPhone over WebDriverAgent takes one finger.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Play 1 to 10 fingers along paths: pinch, zoom, drag, draw. Positions are 0 to 1 across the screen. More than one finger needs the phone's live screen; an iPhone over WebDriverAgent takes one finger."
     )]
     async fn gesture(&self, Parameters(args): Parameters<GestureArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { gesture_of(&self.cx, &caller(&context)?, args).await }.await)

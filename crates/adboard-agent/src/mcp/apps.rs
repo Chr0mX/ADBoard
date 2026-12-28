@@ -263,24 +263,21 @@ fn operation(args: &SetControlsArgs) -> Result<(&'static str, String), ToolError
 #[tool_router(router = app_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "The apps installed on an Android phone for its main user: package, version name and code, whether enabled, whether a system app. Page with limit and offset.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "The apps installed on an Android phone for its main user: package, version name and code, whether enabled, whether a system app. Page with limit and offset."
     )]
     async fn list_packages(&self, Parameters(args): Parameters<ListPackagesArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { list_packages_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "How one app is set up: version, permissions, app ops (RUN_ANY_IN_BACKGROUND and the like), standby bucket, battery optimisation and network access.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "How one app is set up: version, permissions, app ops (RUN_ANY_IN_BACKGROUND and the like), standby bucket, battery optimisation and network access."
     )]
     async fn get_app_controls(&self, Parameters(args): Parameters<PackageArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { controls_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Stop an app now.",
-        annotations(destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+        description = "Stop an app now."
     )]
     async fn force_stop_app(&self, Parameters(args): Parameters<PackageArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(
@@ -293,8 +290,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Delete all of an app's data on the phone (accounts, settings, files of its own). This cannot be undone.",
-        annotations(destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+        description = "Delete all of an app's data on the phone (accounts, settings, files of its own). This cannot be undone."
     )]
     async fn clear_app_data(&self, Parameters(args): Parameters<PackageArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(
@@ -307,8 +303,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Uninstall an app for the phone's main user. Its data goes too unless keepData is true.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Uninstall an app for the phone's main user. Its data goes too unless keepData is true."
     )]
     async fn uninstall_apk(&self, Parameters(args): Parameters<UninstallArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(
@@ -325,8 +320,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Change one thing about an app: a permission, an app op, its standby bucket, battery optimisation, network access, or its state (suspend, disable, enable, ...).",
-        annotations(destructive_hint = true, idempotent_hint = true, open_world_hint = false)
+        description = "Change one thing about an app: a permission, an app op, its standby bucket, battery optimisation, network access, or its state (suspend, disable, enable, ...)."
     )]
     async fn set_app_controls(&self, Parameters(args): Parameters<SetControlsArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(

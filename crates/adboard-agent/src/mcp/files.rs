@@ -484,8 +484,7 @@ async fn device_files(cx: &Context, caller: &Caller, args: DeviceFilesArgs) -> T
 #[tool_router(router = file_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "Files in ADBoard's Files folder on this computer. Needs a Global Admin.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Files in ADBoard's Files folder on this computer. Needs a Global Admin."
     )]
     async fn list_files(
         &self,
@@ -503,8 +502,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Copy a file from the Files folder to a phone. Needs a Global Admin.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Copy a file from the Files folder to a phone. Needs a Global Admin."
     )]
     async fn push_file(
         &self,
@@ -515,8 +513,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Copy a file from a phone into the Files folder's Downloads. Needs a Global Admin.",
-        annotations(destructive_hint = false, open_world_hint = false)
+        description = "Copy a file from a phone into the Files folder's Downloads. Needs a Global Admin."
     )]
     async fn pull_file(
         &self,

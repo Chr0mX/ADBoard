@@ -274,16 +274,14 @@ async fn install(cx: &Context, caller: &Caller, args: InstallArgs) -> ToolResult
 #[tool_router(router = authoring_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "Install an APK that is in ADBoard's Files folder, under APKs, on one phone. An installed version is updated. Needs a Global Admin.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Install an APK that is in ADBoard's Files folder, under APKs, on one phone. An installed version is updated. Needs a Global Admin."
     )]
     async fn install_apk(&self, Parameters(args): Parameters<InstallArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { install(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Save a flow as a new macro, or change an existing flow macro. The flow is checked first and refused with its errors; the library's earlier version is kept. Read the macro with get_macro before changing it and send the whole flow back: pictures stay as their kept:… name. Nothing is started. Needs a Global Admin.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Save a flow as a new macro, or change an existing flow macro. The flow is checked first and refused with its errors; the library's earlier version is kept. Read the macro with get_macro before changing it and send the whole flow back: pictures stay as their kept:… name. Nothing is started. Needs a Global Admin."
     )]
     async fn save_macro(&self, Parameters(args): Parameters<SaveMacroArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { save(&self.cx, &caller(&context)?, args).await }.await)

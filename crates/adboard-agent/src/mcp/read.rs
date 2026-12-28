@@ -442,16 +442,14 @@ async fn device_of(cx: &Context, caller: &Caller, args: DeviceArgs) -> ToolResul
 #[tool_router(router = read_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "The phones you may see, with their state.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "The phones you may see, with their state."
     )]
     async fn list_devices(&self, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { done(devices_value(&self.cx, &caller(&context)?).await) }.await)
     }
 
     #[tool(
-        description = "One phone: details, screen size and orientation, and how fresh its video stream is.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "One phone: details, screen size and orientation, and how fresh its video stream is."
     )]
     async fn get_device(
         &self,
@@ -462,8 +460,7 @@ impl Server {
     }
 
     #[tool(
-        description = "A PNG of the phone's screen now.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "A PNG of the phone's screen now."
     )]
     async fn screenshot(
         &self,
@@ -474,8 +471,7 @@ impl Server {
     }
 
     #[tool(
-        description = "The text on the phone's screen (OCR), with each line's box as 0-1 of the screen; optionally where given texts are. `confidence` (0-1) is null when the text engine in use reports none.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "The text on the phone's screen (OCR), with each line's box as 0-1 of the screen; optionally where given texts are. `confidence` (0-1) is null when the text engine in use reports none."
     )]
     async fn read_screen(
         &self,
@@ -486,16 +482,14 @@ impl Server {
     }
 
     #[tool(
-        description = "The saved macros.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "The saved macros."
     )]
     async fn list_macros(&self, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { done(macros_value(&self.cx, &caller(&context)?).await) }.await)
     }
 
     #[tool(
-        description = "One saved macro with all its steps. Pictures a flow looks for are shown as kept:… names.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "One saved macro with all its steps. Pictures a flow looks for are shown as kept:… names."
     )]
     async fn get_macro(
         &self,
@@ -512,8 +506,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Running and last macro runs, with a flow run's recent events.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Running and last macro runs, with a flow run's recent events."
     )]
     async fn get_runs(
         &self,
@@ -535,8 +528,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Check a flow without saving or running it. Needs a Global Admin.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Check a flow without saving or running it. Needs a Global Admin."
     )]
     async fn validate_flow(
         &self,
@@ -561,8 +553,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Earlier saved versions of the macro library. Needs a Global Admin.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Earlier saved versions of the macro library. Needs a Global Admin."
     )]
     async fn list_macro_revisions(&self, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(

@@ -8,6 +8,7 @@
 mod apps;
 mod auth;
 mod authoring;
+mod catalog;
 mod control;
 mod diagnostics;
 mod errors;
@@ -15,11 +16,14 @@ mod files;
 mod fleet;
 mod follow;
 mod library;
+mod prompts;
 mod read;
 mod recording;
 mod resources;
 mod screen;
 mod settings;
+mod subscribe;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod touch;
@@ -42,11 +46,13 @@ use futures_util::FutureExt;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::model::{
+    CancelTaskParams, CreateTaskResult, GetPromptRequestParams, GetPromptResponse, GetTaskParams, GetTaskResult, ListPromptsResult, ListResourceTemplatesResult, SubscriptionFilter, Task,
     CallToolRequestParams, CallToolResponse, CallToolResult, Implementation, ListResourcesResult,
     ListToolsResult, PaginatedRequestParams, ReadResourceRequestParams, ReadResourceResponse,
     ServerCapabilities, ServerConfig, Tool,
 };
-use rmcp::service::{RequestContext, RoleServer};
+use rmcp::service::{RequestContext, RoleServer, SubscriptionContext};
+use rmcp::task_manager::{TaskContext, TaskExit, TaskOptions};
 use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ErrorData, ServerHandler};
@@ -91,6 +97,10 @@ pub struct Context {
     waits: Arc<tokio::sync::Semaphore>,
     /// Screen recordings started through this server.
     recordings: Arc<recording::Handles>,
+    /// Open `subscriptions/listen` streams.
+    streams: Arc<subscribe::Streams>,
+    /// Tasks made for calls that take long.
+    tasks: Arc<tasks::Tasks>,
 }
 
 impl Context {
@@ -106,6 +116,8 @@ impl Context {
             inflight: Arc::default(),
             waits: Arc::new(tokio::sync::Semaphore::new(screen::MAX_WAITS)),
             recordings: Arc::default(),
+            streams: Arc::default(),
+            tasks: Arc::default(),
         }
     }
 
@@ -389,7 +401,7 @@ pub struct Server {
 
 impl Server {
     pub fn new(cx: Context) -> Self {
-        let tools = Self::read_tools()
+        let mut tools = Self::read_tools()
             + Self::screen_tools()
             + Self::diagnostic_tools()
             + Self::control_tools()
@@ -401,6 +413,7 @@ impl Server {
             + Self::follow_tools()
             + Self::recording_tools()
             + Self::fleet_tools();
+        catalog::apply(&mut tools);
         Self {
             cx,
             tools: Arc::new(tools),
@@ -440,6 +453,42 @@ impl Server {
             _ = cancelled.cancelled() => ToolError::new(Code::Cancelled, "The call was cancelled.").into_result(),
             _ = stopping().cancelled() => ToolError::new(Code::Cancelled, "ADBoard is stopping.").into_result(),
         };
+        Ok(result)
+    }
+
+    /// Answer a long call with a task: it runs on after the request has ended, until it is done or cancelled.
+    async fn start_task(&self, caller: &Caller, call: &Call, request: CallToolRequestParams, mut context: RequestContext<RoleServer>) -> Result<Task, ToolError> {
+        let owner = caller.ctx(&self.cx.auth).owner_key();
+        self.cx.tasks.room(&owner)?;
+        // Who may look at the task later: the phone the call names, checked now as the tool itself will.
+        let need = tasks::needs(&call.name);
+        let device = self.cx.phone(caller, &call.subject, need, &format!("mcp {}", call.name)).await?.id;
+        // The request is over once the task is answered; its token must not end the work.
+        context.ct = CancellationToken::new();
+        let (server, caller, call) = (self.clone(), caller.clone(), call.clone());
+        let options = TaskOptions::new().with_ttl_ms(tasks::TTL_MS).with_poll_interval_ms(1000);
+        let task = self.cx.tasks.manager.spawn(options, move |task| Box::pin(server.work(task, caller, call, request, context)));
+        self.cx.tasks.record(&task.task_id, owner, device, need);
+        Ok(task)
+    }
+
+    /// The work of one task.
+    async fn work(self, task: TaskContext, caller: Caller, call: Call, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResult, TaskExit> {
+        let started = Instant::now();
+        let finished = if call.name == "start_recording" {
+            recording::as_task(&self.cx, &caller, &request, &task).await
+        } else {
+            tokio::select! {
+                done = self.run(&call.name, request, context) => Some(done.map_err(TaskExit::Error)?),
+                _ = task.cancelled() => None,
+            }
+        };
+        let cancelled = finished.is_none();
+        let result = finished.unwrap_or_else(|| ToolError::new(Code::Cancelled, "The task was cancelled.").into_result());
+        self.audit(&caller, &call, &result, started.elapsed());
+        if cancelled {
+            return Err(TaskExit::Cancelled);
+        }
         Ok(result)
     }
 
@@ -492,6 +541,7 @@ impl Server {
 }
 
 /// What of a call's arguments is logged.
+#[derive(Clone)]
 struct Call {
     name: String,
     /// The phone, or the macro it is about.
@@ -534,7 +584,8 @@ fn caller_of(context: &RequestContext<RoleServer>) -> Result<Caller, ErrorData> 
 
 impl ServerHandler for Server {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_resources().build())
+        let capabilities = ServerCapabilities::builder().enable_tools().enable_resources().enable_resources_subscribe().enable_prompts().enable_tasks().build();
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new("adboard", env!("CARGO_PKG_VERSION")))
             .with_instructions(
                 "Android (and iPhone) phones connected to ADBoard. Call list_devices first and use a phone's id. \
@@ -544,7 +595,9 @@ impl ServerHandler for Server {
                  For apps use list_packages and get_app_controls; force_stop_app, clear_app_data, uninstall_apk and \
                  set_app_controls change them. \
                  start_macro is a dry run unless dryRun is false. stop_run stops at once. \
-                 When something went wrong, get_events, get_crashes and get_logcat say what.",
+                 get_device_info, list_hosts and get_host_health describe phones and computers. \
+                 When something went wrong, get_events, get_crashes and get_logcat say what; the prompts give ways \
+                 to go about common jobs.",
             )
     }
 
@@ -581,11 +634,57 @@ impl ServerHandler for Server {
                 "Control over MCP is off. Allow it in ADBoard's settings (MCP server).",
             )
             .into_result()
+        } else if tasks::TASKABLE.contains(&call.name.as_str()) && context.client_capabilities().is_some_and(|c| c.supports_tasks()) {
+            // The declaration only changes the form of the answer: every check is the tool's own.
+            match self.start_task(&caller, &call, request, context).await {
+                Ok(task) => return Ok(CallToolResponse::Task(CreateTaskResult::new(task))),
+                Err(error) => error.into_result(),
+            }
         } else {
             self.run(&call.name, request, context).await?
         };
         self.audit(&caller, &call, &result, started.elapsed());
         Ok(result.into())
+    }
+
+    async fn get_task(&self, request: GetTaskParams, context: RequestContext<RoleServer>) -> Result<GetTaskResult, ErrorData> {
+        let caller = caller_of(&context)?;
+        self.cx.tasks.check(&self.cx, &caller, &request.task_id).await?;
+        self.cx.tasks.manager.get_task(&request.task_id).map(GetTaskResult::new)
+    }
+
+    async fn cancel_task(&self, request: CancelTaskParams, context: RequestContext<RoleServer>) -> Result<(), ErrorData> {
+        let caller = caller_of(&context)?;
+        self.cx.tasks.check(&self.cx, &caller, &request.task_id).await?;
+        tracing::info!(target: "mcp", principal = %caller.principal.name(), ip = %caller.client.ip_text(), "MCP task cancel");
+        self.cx.tasks.manager.cancel_task(&request.task_id)
+    }
+
+    async fn list_prompts(&self, _request: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListPromptsResult, ErrorData> {
+        caller_of(&context)?;
+        Ok(ListPromptsResult::with_all_items(prompts::list()))
+    }
+
+    async fn get_prompt(&self, request: GetPromptRequestParams, context: RequestContext<RoleServer>) -> Result<GetPromptResponse, ErrorData> {
+        let caller = caller_of(&context)?;
+        let result = prompts::get(&self.cx, &caller, &request.name, request.arguments.as_ref()).await;
+        tracing::info!(target: "mcp", principal = %caller.principal.name(), ip = %caller.client.ip_text(), prompt = %errors::short(&request.name), ok = result.is_ok(), "MCP prompt");
+        result.map(Into::into).map_err(ToolError::into_protocol)
+    }
+
+    async fn list_resource_templates(&self, _request: Option<PaginatedRequestParams>, context: RequestContext<RoleServer>) -> Result<ListResourceTemplatesResult, ErrorData> {
+        caller_of(&context)?;
+        Ok(ListResourceTemplatesResult::with_all_items(resources::templates()))
+    }
+
+    fn accepted_subscription_filter(&self, requested: &SubscriptionFilter) -> Option<SubscriptionFilter> {
+        Some(subscribe::accepted(requested))
+    }
+
+    async fn listen(&self, context: SubscriptionContext) -> Result<(), ErrorData> {
+        let caller = caller_of(context.request_context())?;
+        tracing::info!(target: "mcp", principal = %caller.principal.name(), ip = %caller.client.ip_text(), resources = context.accepted().resource_subscriptions.as_ref().map_or(0, Vec::len), "MCP subscription opened");
+        subscribe::listen(&self.cx, &caller, context).await
     }
 
     async fn list_resources(

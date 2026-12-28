@@ -14,9 +14,10 @@ use crate::device_ops::sh_quote;
 use crate::screen_recording::ANDROID_LIMIT_SECS;
 use adboard_protocol::{Device, Platform};
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::schemars::JsonSchema;
 use rmcp::service::{RequestContext, RoleServer};
+use rmcp::task_manager::TaskContext;
 use rmcp::{tool, tool_router};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -235,6 +236,37 @@ impl Started {
     /// Stop it now (a cancelled task).
     pub(super) async fn stop(&self, cx: &Context) {
         let _ = finish(cx, &self.handle).await;
+    }
+}
+
+/// `start_recording` as a task: it lasts until the recording has ended and been saved, and cancelling it stops the
+/// recording. The answer has what `start_recording` says and what `stop_recording` would. `None`: cancelled.
+pub(super) async fn as_task(cx: &Context, caller: &Caller, request: &CallToolRequestParams, task: &TaskContext) -> Option<CallToolResult> {
+    let args = Value::Object(request.arguments.clone().unwrap_or_default());
+    let args = match serde_json::from_value::<StartRecordingArgs>(args) {
+        Ok(args) => args,
+        Err(error) => return Some(ToolError::invalid(short(&error.to_string())).into_result()),
+    };
+    let started = match begin(cx, caller, args).await {
+        Ok(started) => started,
+        Err(error) => return Some(error.into_result()),
+    };
+    let mut value = started.value();
+    task.set_status_message(format!("recording {}", started.handle.id));
+    tokio::select! {
+        ended = started.ended() => Some(match ended {
+            Ok(saved) => {
+                if let (Some(all), Value::Object(saved)) = (value.as_object_mut(), saved) {
+                    all.extend(saved);
+                }
+                CallToolResult::structured(value)
+            }
+            Err(error) => error.into_result(),
+        }),
+        _ = task.cancelled() => {
+            started.stop(cx).await;
+            None
+        }
     }
 }
 

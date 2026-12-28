@@ -85,7 +85,7 @@ fn own_words(event: &Event) -> bool {
 }
 
 /// One event as `caller` may read it.
-fn shown(snap: &Snapshot, caller: &Caller, event: &Event) -> Value {
+pub(super) fn shown(snap: &Snapshot, caller: &Caller, event: &Event) -> Value {
     let mut value = serde_json::to_value(event).unwrap_or(Value::Null);
     let admin_of = |id: &str| snap.level(&caller.principal, id) >= Level::Admin;
     // What is filed under a virtual display can be what the whole phone said.
@@ -105,7 +105,7 @@ fn shown(snap: &Snapshot, caller: &Caller, event: &Event) -> Value {
 }
 
 /// The events `query` asks for, of the phones this caller may see (and, for a Global Admin, ADBoard's own).
-async fn events_for(cx: &Context, caller: &Caller, query: Query) -> (Vec<Event>, usize) {
+pub(super) async fn events_for(cx: &Context, caller: &Caller, query: Query) -> (Vec<Event>, usize) {
     let page = if caller.principal.is_global_admin() {
         cx.event_log().query(&query)
     } else {
@@ -204,24 +204,21 @@ async fn log_of(cx: &Context, caller: &Caller, args: LogcatArgs) -> ToolResult {
 #[tool_router(router = diagnostic_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "What happened on the phones you may see, newest first: connections, macro runs, installs, crashes, health. A Global Admin also gets ADBoard's own events. Details of commands and crashes need Full Admin on the phone.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "What happened on the phones you may see, newest first: connections, macro runs, installs, crashes, health. A Global Admin also gets ADBoard's own events. Details of commands and crashes need Full Admin on the phone."
     )]
     async fn get_events(&self, Parameters(args): Parameters<EventsArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { events(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "App crashes ADBoard saw on the phones you may see, newest first, with the start of the stack trace where you have Full Admin on the phone.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "App crashes ADBoard saw on the phones you may see, newest first, with the start of the stack trace where you have Full Admin on the phone."
     )]
     async fn get_crashes(&self, Parameters(args): Parameters<CrashesArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { crashes(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "The newest lines of a phone's Android log (logcat), oldest first. A short look, not a stream. Needs Full Admin on the phone.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "The newest lines of a phone's Android log (logcat), oldest first. A short look, not a stream. Needs Full Admin on the phone."
     )]
     async fn get_logcat(&self, Parameters(args): Parameters<LogcatArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { log_of(&self.cx, &caller(&context)?, args).await }.await)

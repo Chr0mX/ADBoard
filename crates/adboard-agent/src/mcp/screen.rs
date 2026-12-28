@@ -726,56 +726,49 @@ async fn match_template_of(cx: &Context, caller: &Caller, args: TemplateArgs) ->
 #[tool_router(router = screen_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "The accessibility tree of an Android screen (UI Automator): each element's text, contentDesc, resourceId, class, clickable, enabled, depth and bounds (0-1 of the screen). Games drawn on one surface list nothing useful: use locate_text or match_template there.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "The accessibility tree of an Android screen (UI Automator): each element's text, contentDesc, resourceId, class, clickable, enabled, depth and bounds (0-1 of the screen). Games drawn on one surface list nothing useful: use locate_text or match_template there."
     )]
     async fn dump_ui_hierarchy(&self, Parameters(args): Parameters<DumpArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { dump_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Android elements that fit a text, description or id, with their centres. Usable ones come first.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Android elements that fit a text, description or id, with their centres. Usable ones come first."
     )]
     async fn find_elements(&self, Parameters(args): Parameters<FindElementsArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { find_elements_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Where given texts are on the screen now (OCR), best first, with boxes and centres as 0-1.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Where given texts are on the screen now (OCR), best first, with boxes and centres as 0-1."
     )]
     async fn locate_text(&self, Parameters(args): Parameters<LocateTextArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { locate_text_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Where a small picture (PNG) is on the screen now, with its likeness (score) and centre. No match is an empty list.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Where a small picture (PNG) is on the screen now, with its likeness (score) and centre. No match is an empty list."
     )]
     async fn match_template(&self, Parameters(args): Parameters<TemplateArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { match_template_of(&self.cx, &caller(&context)?, args).await }.await)
     }
 
     #[tool(
-        description = "Wait until one of the texts is on the screen (OCR). Fails with `timeout` after timeoutSecs.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Wait until one of the texts is on the screen (OCR). Fails with `timeout` after timeoutSecs."
     )]
     async fn wait_for_text(&self, Parameters(args): Parameters<WaitTextArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { wait_text(&self.cx, &caller(&context)?, args, false).await }.await)
     }
 
     #[tool(
-        description = "Wait until none of the texts is on the screen (OCR). Fails with `timeout` after timeoutSecs.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Wait until none of the texts is on the screen (OCR). Fails with `timeout` after timeoutSecs."
     )]
     async fn wait_until_gone(&self, Parameters(args): Parameters<WaitTextArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { wait_text(&self.cx, &caller(&context)?, args, true).await }.await)
     }
 
     #[tool(
-        description = "Wait until an Android element that fits is on the screen. Fails with `timeout` after timeoutSecs.",
-        annotations(read_only_hint = true, open_world_hint = false)
+        description = "Wait until an Android element that fits is on the screen. Fails with `timeout` after timeoutSecs."
     )]
     async fn wait_for_element(&self, Parameters(args): Parameters<WaitElementArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
         reply(async { wait_element(&self.cx, &caller(&context)?, args).await }.await)

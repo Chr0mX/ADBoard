@@ -303,8 +303,7 @@ async fn hold(cx: &Context, caller: &Caller, args: PauseArgs, pause: bool) -> To
 #[tool_router(router = control_tools, vis = "pub(super)")]
 impl Server {
     #[tool(
-        description = "Tap a point on the screen.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Tap a point on the screen."
     )]
     async fn tap(
         &self,
@@ -332,8 +331,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Press and hold a point.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Press and hold a point."
     )]
     async fn long_press(
         &self,
@@ -365,8 +363,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Swipe from one point to another.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Swipe from one point to another."
     )]
     async fn swipe(
         &self,
@@ -396,8 +393,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Type text into the focused field.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Type text into the focused field."
     )]
     async fn type_text(
         &self,
@@ -424,8 +420,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Press a key, such as HOME, BACK or ENTER.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Press a key, such as HOME, BACK or ENTER."
     )]
     async fn press_key(
         &self,
@@ -454,8 +449,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Open an app by its package name.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Open an app by its package name."
     )]
     async fn open_app(
         &self,
@@ -487,8 +481,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Run a saved macro on a phone. A dry run unless dryRun is false. Follow it with get_runs.",
-        annotations(destructive_hint = true, open_world_hint = false)
+        description = "Run a saved macro on a phone. A dry run unless dryRun is false. Follow it with get_runs."
     )]
     async fn start_macro(
         &self,
@@ -499,12 +492,7 @@ impl Server {
     }
 
     #[tool(
-        description = "Emergency stop: end the macro run on a phone and lift any touch this server is sending.",
-        annotations(
-            destructive_hint = false,
-            idempotent_hint = true,
-            open_world_hint = false
-        )
+        description = "Emergency stop: end the macro run on a phone and lift any touch this server is sending."
     )]
     async fn stop_run(
         &self,
