@@ -8,6 +8,7 @@
 //! `HevcFeed -> ffmpeg stdin -> ffmpeg stdout (H.264) -> start_annexb_reader_pump -> VideoHub`
 
 use super::feed::HevcFeed;
+use super::passthrough::Origin;
 use crate::video::{start_annexb_reader_pump, AnnexBPumpMeta, VideoHub, VideoPump};
 use std::path::Path;
 use std::process::Stdio;
@@ -76,6 +77,7 @@ pub fn ffmpeg_args(fps: u32) -> Vec<String> {
 pub async fn start_hevc_pump(
     hub: Arc<VideoHub>,
     serial: String,
+    origin: Origin,
     ffmpeg: &Path,
     feed: Arc<HevcFeed>,
     fps: u32,
@@ -91,7 +93,7 @@ pub async fn start_hevc_pump(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("cannot start ffmpeg: {e}"))?;
-    super::super::tie::to_agent(&child);
+    crate::ios::tie::to_agent(&child);
     let mut stdin = child
         .stdin
         .take()
@@ -134,8 +136,8 @@ pub async fn start_hevc_pump(
     });
 
     let meta = AnnexBPumpMeta {
-        backend: "ios-native".into(),
-        note: "iPhone HEVC → ffmpeg H264 → WS annex-B".into(),
+        backend: origin.backend().into(),
+        note: origin.converted_note(),
         width: 0,
         height: 0,
         codec_string: "avc1.42C01F".into(),
@@ -254,7 +256,7 @@ mod tests {
         let feeder = feed.clone();
         let tail = tail.to_vec();
         let pump =
-            start_hevc_pump(hub.clone(), "native-test".into(), &ffmpeg, feed.clone(), 30).await;
+            start_hevc_pump(hub.clone(), "native-test".into(), Origin::Iphone, &ffmpeg, feed.clone(), 30).await;
         let feed_task = tokio::spawn(async move {
             for part in tail.chunks(4096) {
                 feeder.publish(part);
@@ -306,7 +308,7 @@ mod tests {
             .unwrap();
         feed.publish(&portrait[..cut]);
         let hub = VideoHub::new();
-        let pump = start_hevc_pump(hub.clone(), "native-turn".into(), &ffmpeg, feed.clone(), 30)
+        let pump = start_hevc_pump(hub.clone(), "native-turn".into(), Origin::Iphone, &ffmpeg, feed.clone(), 30)
             .await
             .expect("starts");
         assert!(!pump.is_finished());
@@ -335,7 +337,7 @@ mod tests {
         let feed = HevcFeed::new();
         feed.publish(&clip);
         let hub = VideoHub::new();
-        let pump = start_hevc_pump(hub.clone(), "native-gone".into(), &ffmpeg, feed.clone(), 30)
+        let pump = start_hevc_pump(hub.clone(), "native-gone".into(), Origin::Iphone, &ffmpeg, feed.clone(), 30)
             .await
             .expect("starts");
         assert!(!pump.is_finished());
@@ -358,7 +360,7 @@ mod tests {
         let hub = VideoHub::new();
         let r = tokio::time::timeout(
             Duration::from_secs(8),
-            start_hevc_pump(hub, "native-bad".into(), &ffmpeg, feed.clone(), 30),
+            start_hevc_pump(hub, "native-bad".into(), Origin::Iphone, &ffmpeg, feed.clone(), 30),
         );
         // No data and no end of input yet: the start waits up to its limit and still hands back a pump.
         drop(feed);

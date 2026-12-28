@@ -550,6 +550,7 @@ async fn changing_quiet_mode_by_hand_stops_the_cycle() {
     let prefs = state.inner.sessions.prefs().await;
     state
         .handle_scrcpy_options(ScrcpyOptionsRequest {
+            codec: None,
             mode: ControlMode::Selected,
             target_ids: ids.clone(),
             quality: prefs.quality.clone(),
@@ -565,6 +566,7 @@ async fn changing_quiet_mode_by_hand_stops_the_cycle() {
 
     state
         .handle_scrcpy_options(ScrcpyOptionsRequest {
+            codec: None,
             mode: ControlMode::Selected,
             target_ids: ids,
             quality: prefs.quality,
@@ -1278,6 +1280,7 @@ async fn an_iphone_among_the_targets_does_not_stop_the_android_phones() {
 async fn stream_options_leave_an_iphone_alone() {
     let (state, ids) = an_android_phone_and_an_iphone().await;
     let options = |targets: &[String]| ScrcpyOptionsRequest {
+            codec: None,
         mode: ControlMode::Multi,
         target_ids: targets.to_vec(),
         quality: "high".into(),

@@ -684,7 +684,8 @@ mod tests {
     /// The phone's screen as a PNG in the Files folder, from the native stream (needs ffmpeg and libx265 here).
     #[tokio::test]
     async fn a_native_phone_can_be_screenshotted_and_says_why_when_it_cannot_rotate_or_record() {
-        use super::super::native::{feed::HevcFeed, session::Control};
+        use super::super::native::session::Control;
+        use crate::hevc::feed::HevcFeed;
         let mgr = IosManager::new();
         let handle = PhoneHandle::new();
         handle.state.lock().unwrap().step = Step::Ready;

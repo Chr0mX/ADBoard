@@ -404,7 +404,7 @@ mod tests {
         assert!(err.contains("not streaming yet") && err.contains("tunnel"), "{err}");
         // The session streams.
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        *handle.native.lock().unwrap() = Some(crate::ios::runner::NativeLink { control: Control::new(tx), feed: crate::ios::native::feed::HevcFeed::new() });
+        *handle.native.lock().unwrap() = Some(crate::ios::runner::NativeLink { control: Control::new(tx), feed: crate::hevc::feed::HevcFeed::new() });
         mgr.pointer("IOS-NATIVE-IN", PointerPhase::Down, 0.5, 0.5).await.unwrap();
         mgr.pointer("IOS-NATIVE-IN", PointerPhase::Move, 0.5, 0.4).await.unwrap();
         mgr.pointer("IOS-NATIVE-IN", PointerPhase::Up, 0.5, 0.4).await.unwrap();

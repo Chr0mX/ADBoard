@@ -613,7 +613,8 @@ pub(super) async fn handle_agent_frame(
 
 /// Video WS: text = VideoStatusFrame JSON; binary = Annex-B access units, H264 unless the status says `hevc`.
 /// Local serials pump from the video hub; remote serials are proxied via the agent's http_base.
-/// `hevc`: the page can decode HEVC, which only an iPhone's own stream is (see `ios::native::passthrough`).
+/// `hevc`: the page can decode HEVC, which an iPhone's stream and an Android phone asked for H.265 send (see
+/// `hevc::passthrough`).
 pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_or_serial: String, hevc: bool) {
     let (mut sender, mut receiver) = socket.split();
 
@@ -695,9 +696,10 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
         return;
     }
 
-    // Only an iPhone can change lanes: when its native stream is ready, or when WebDriverAgent takes over.
-    let hevc = hevc && crate::ios::is_ios_serial(&serial);
-    let mut lane = if hevc { state.inner.sessions.video_lane(&serial).await.unwrap_or(Lane::Hevc) } else { Lane::H264 };
+    // A page that can decode HEVC follows the stream to whichever lane it is on: an iPhone's becomes ready, or the codec
+    // setting changes. Before an iPhone's stream exists it is expected to be HEVC.
+    let early = if crate::ios::is_ios_serial(&serial) { Lane::Hevc } else { Lane::H264 };
+    let mut lane = if hevc { state.inner.sessions.video_lane(&serial).await.unwrap_or(early) } else { Lane::H264 };
     let frame = state.inner.sessions.video_status_frame_on(&serial, lane).await;
     if sender
         .send(Message::Text(status_with_heartbeat(&frame).into()))
@@ -712,7 +714,10 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
     // A cached IDR is from earlier in the GOP. Predicted frames after it were
     // not encoded from that IDR, and the browser paints them solid green until
     // Refresh (`RESET_VIDEO`). Hold this socket on the next IDR and ask for one.
-    let scrcpy_live = frame.backend == "scrcpy";
+    // A passed-through stream (HEVC, or H.264 converted from it) keeps its own recent pictures: there is no need to ask
+    // the phone for a keyframe for a new viewer.
+    let passed = hub.passed_through(&serial).await;
+    let scrcpy_live = frame.backend == "scrcpy" && !passed;
     if scrcpy_live {
         let sessions = state.inner.sessions.clone();
         let serial_reset = serial.clone();
@@ -780,9 +785,11 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
             };
         }
         let outcome: Option<CloseReason> = 'session: {
-            // HEVC: with nothing to start from, the first picture has to be a keyframe, and the phone is asked for one.
-            let mut wait_for_key = scrcpy_live || (lane == Lane::Hevc && replay.is_empty());
-            if lane == Lane::Hevc {
+            let mut passed = passed;
+            let mut scrcpy_live = scrcpy_live;
+            // Nothing to start from: the first picture has to be a keyframe, and the phone is asked for one.
+            let mut wait_for_key = scrcpy_live || (passed && replay.is_empty());
+            if passed || lane == Lane::Hevc {
                 if replay.is_empty() {
                     ask_keyframe(&sessions_lag, &serial_lag, "connect");
                 } else {
@@ -814,8 +821,11 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                     let frame = sessions_lag.video_status_frame_on(&serial_lag, lane).await;
                     let (replay, rx) = hub_lag.join(&serial_lag, lane).await;
                     video_rx = rx;
-                    put!('session, Message::Text(super::status_with_catch_up(&frame, if lane == Lane::Hevc { replay.len() } else { 0 }).into()));
-                    wait_for_key = lane == Lane::Hevc && replay.is_empty();
+                    passed = hub_lag.passed_through(&serial_lag).await;
+                    scrcpy_live = frame.backend == "scrcpy" && !passed;
+                    put!('session, Message::Text(super::status_with_catch_up(&frame, if passed { replay.len() } else { 0 }).into()));
+                    // A new stream's plain H.264 starts at its keyframe, like a new socket.
+                    wait_for_key = if passed { replay.is_empty() } else { scrcpy_live };
                     waiting_since = wait_for_key.then(std::time::Instant::now);
                     stall_asked_at = None;
                     held_back = 0;
@@ -910,8 +920,8 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                             waiting_since = None;
                             stall_asked_at = None;
                             held_back = 0;
-                        } else if lane == Lane::Hevc {
-                            enter!(Lane::Hevc, "resume");
+                        } else if passed || lane == Lane::Hevc {
+                            enter!(lane, "resume");
                         } else {
                             info!(serial = %serial_log, "viewer active again: sending the SPS/PPS and a keyframe");
                             // Frames went by unsent, so the next picture must be a keyframe, as on a new socket.
@@ -980,8 +990,8 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                                 if !viewer_active {
                                     continue;
                                 }
-                                if lane == Lane::Hevc {
-                                    enter!(Lane::Hevc, "lag");
+                                if passed || lane == Lane::Hevc {
+                                    enter!(lane, "lag");
                                     continue;
                                 }
                                 // This viewer fell behind: ask the phone for a keyframe now

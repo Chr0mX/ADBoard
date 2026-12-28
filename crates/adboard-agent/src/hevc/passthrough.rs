@@ -8,14 +8,15 @@
 //! A page says that it can decode HEVC when it opens the video socket (`?codecs=hevc`). Pages that cannot, older pages
 //! and pages whose decoder failed get H.264, as before.
 
-use super::feed::HevcFeed;
+use super::feed::{nal_type, HevcFeed};
 use super::pictures::{Assembler, Format};
 use super::transcode::start_hevc_pump;
-use crate::video::{Lane, VideoHub, VideoPump};
+use crate::video::{find_start_codes, Lane, VideoHub, VideoPump};
 use adboard_protocol::{SessionStatus, StreamState, VideoStatusFrame};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
@@ -27,7 +28,33 @@ const LOOK_EVERY: Duration = Duration::from_millis(200);
 const CONVERTER_LINGERS: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 const CONVERTER_RETRY: Duration = Duration::from_secs(5);
 
-pub const NO_FFMPEG: &str = "This browser cannot decode the iPhone's video, and ffmpeg, which converts it, was not found. Settings > iPhone tools > Download ffmpeg";
+pub const NO_FFMPEG: &str = "This browser cannot decode the phone's video, and ffmpeg, which converts it, was not found. Settings > iPhone tools > Download ffmpeg";
+
+/// Where the HEVC comes from. An iPhone's picture size is fixed for a stream: a turn ends it and the session starts
+/// again. Android's stream just carries on with new parameter sets, and its scrcpy session must not be torn down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Iphone,
+    Android,
+}
+
+impl Origin {
+    pub fn backend(self) -> &'static str {
+        match self {
+            Origin::Iphone => "ios-native",
+            Origin::Android => "scrcpy",
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Origin::Iphone => "iPhone HEVC",
+            Origin::Android => "H.265",
+        }
+    }
+    pub fn converted_note(self) -> String {
+        format!("{} → ffmpeg H264 → WS annex-B", self.label())
+    }
+}
 
 /// Off with `ADBOARD_IOS_PASSTHROUGH=0`: everybody gets H.264 again.
 pub fn enabled() -> bool {
@@ -46,13 +73,22 @@ enum H264 {
 }
 
 /// What each lane shows now, for the status frames of its viewers.
-#[derive(Default)]
 pub struct Lanes {
+    origin: Origin,
     hevc: Mutex<Option<Format>>,
     h264: Mutex<H264>,
 }
 
 impl Lanes {
+    fn new(origin: Origin) -> Self {
+        Self { origin, hevc: Mutex::new(None), h264: Mutex::new(H264::Off) }
+    }
+
+    /// The size of the phone's picture; zero until its parameter sets arrived. Touches are sent in this size.
+    pub fn size(&self) -> (u32, u32) {
+        self.hevc.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or((0, 0), |format| (format.width, format.height))
+    }
+
     pub fn frame(&self, session: &SessionStatus, lane: Lane) -> VideoStatusFrame {
         let mut frame = VideoStatusFrame::from_session(session);
         if session.stream != StreamState::Streaming {
@@ -61,7 +97,7 @@ impl Lanes {
         frame.framing = Some("annexb".into());
         match lane {
             Lane::Hevc => {
-                frame.note = "iPhone HEVC, decoded by the browser".into();
+                frame.note = format!("{}, decoded by the browser", self.origin.label());
                 frame.codec = Some("hevc".into());
                 if let Some(format) = self.hevc.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                     frame.codec_string = Some(format.codec.clone());
@@ -69,7 +105,7 @@ impl Lanes {
                 }
             }
             Lane::H264 => {
-                frame.note = "iPhone HEVC → ffmpeg H264 → WS annex-B".into();
+                frame.note = self.origin.converted_note();
                 frame.codec = Some("h264".into());
                 match &*self.h264.lock().unwrap_or_else(|e| e.into_inner()) {
                     H264::Running(Some((codec, width, height))) => {
@@ -124,26 +160,85 @@ struct Source {
 
 impl Source {
     async fn tell(&self, lane: Lane) {
-        let session = SessionStatus { serial: self.serial.clone(), stream: StreamState::Streaming, note: String::new(), backend: "ios-native".into() };
+        let session = SessionStatus { serial: self.serial.clone(), stream: StreamState::Streaming, note: String::new(), backend: self.lanes.origin.backend().into() };
         self.hub.publish_status_on(&self.serial, lane, self.lanes.frame(&session, lane)).await;
     }
 }
 
-/// Pass the phone's stream on. The pump ends when the picture's size changes (the phone turned) or the phone's stream
-/// goes away, like the converter always did; the session then starts again.
-pub fn start(hub: Arc<VideoHub>, serial: String, ffmpeg: Option<PathBuf>, feed: Arc<HevcFeed>, fps: u32) -> VideoPump {
-    let lanes = Arc::new(Lanes::default());
+/// Pass the phone's stream on. The pump ends when the phone's stream goes away, and for an iPhone also when the
+/// picture's size changes (the phone turned).
+pub async fn start(hub: Arc<VideoHub>, serial: String, origin: Origin, ffmpeg: Option<PathBuf>, feed: Arc<HevcFeed>, fps: u32) -> VideoPump {
+    let lanes = Arc::new(Lanes::new(origin));
+    hub.set_passed_through(&serial, true).await;
     let source = Arc::new(Source { hub, serial, lanes: lanes.clone() });
     let handle = tokio::spawn(async move {
         let _converter = Together(tokio::spawn(convert(source.clone(), ffmpeg, feed.clone(), fps)));
         relay(source, feed).await;
     });
-    VideoPump::passthrough(handle, lanes)
+    VideoPump::passthrough(origin.backend(), handle, lanes)
+}
+
+/// Longer than this without a start code and what was read is not a video stream.
+const MAX_PENDING: usize = 32 * 1024 * 1024;
+
+/// scrcpy's raw H.265 is one stream of bytes. Whole NAL units go into the feed; when what follows already begins the
+/// next picture, the one before it is complete.
+pub async fn read_annexb(mut reader: impl AsyncRead + Unpin, feed: Arc<HevcFeed>) {
+    let mut pending: Vec<u8> = Vec::with_capacity(128 * 1024);
+    let mut buffer = vec![0u8; 64 * 1024];
+    while let Ok(n @ 1..) = reader.read(&mut buffer).await {
+        pending.extend_from_slice(&buffer[..n]);
+        let starts = find_start_codes(&pending);
+        // The last unit may go on in the next read.
+        let Some(&end) = starts.last() else {
+            if pending.len() > MAX_PENDING {
+                pending.clear();
+            }
+            continue;
+        };
+        if end > 0 {
+            feed.publish(&pending[..end]);
+            pending.drain(..end);
+        }
+        if begins_picture(&pending) {
+            feed.picture_done();
+        }
+        if pending.len() > MAX_PENDING {
+            pending.clear();
+        }
+    }
+    feed.close();
+}
+
+/// Does the unit at the start of `data` begin a new picture? Only its header is needed.
+fn begins_picture(data: &[u8]) -> bool {
+    let header = if data.starts_with(&[0, 0, 0, 1]) { &data[4..] } else if data.starts_with(&[0, 0, 1]) { &data[3..] } else { return false };
+    let Some(kind) = nal_type(header) else { return false };
+    match kind {
+        0..=31 => header.get(2).is_some_and(|b| b & 0x80 != 0),
+        // Parameter sets, a delimiter or leading information: the picture before them is over.
+        32..=35 | 39 => true,
+        _ => false,
+    }
+}
+
+/// The same for an Android phone asked for H.265: its stream comes from a socket, which is read as long as the pump
+/// runs.
+pub async fn start_android(hub: Arc<VideoHub>, serial: String, ffmpeg: Option<PathBuf>, reader: impl AsyncRead + Unpin + Send + 'static, feed: Arc<HevcFeed>, fps: u32) -> VideoPump {
+    let lanes = Arc::new(Lanes::new(Origin::Android));
+    hub.set_passed_through(&serial, true).await;
+    let source = Arc::new(Source { hub, serial, lanes: lanes.clone() });
+    let handle = tokio::spawn(async move {
+        let _reader = Together(tokio::spawn(read_annexb(reader, feed.clone())));
+        let _converter = Together(tokio::spawn(convert(source.clone(), ffmpeg, feed.clone(), fps)));
+        relay(source, feed).await;
+    });
+    VideoPump::passthrough(Origin::Android.backend(), handle, lanes)
 }
 
 /// Cut the stream into pictures for the HEVC lane.
 async fn relay(source: Arc<Source>, feed: Arc<HevcFeed>) {
-    let generation = feed.generation();
+    let mut generation = feed.generation();
     let mut pictures = Assembler::default();
     let (snapshot, mut chunks) = feed.subscribe();
     let mut done = pictures.push(&snapshot);
@@ -177,7 +272,10 @@ async fn relay(source: Arc<Source>, feed: Arc<HevcFeed>) {
         match next {
             Ok(chunk) => {
                 if feed.generation() != generation {
-                    break;
+                    if source.lanes.origin == Origin::Iphone {
+                        break;
+                    }
+                    generation = feed.generation();
                 }
                 if chunk.is_empty() {
                     done.extend(pictures.finish());
@@ -200,7 +298,10 @@ async fn relay(source: Arc<Source>, feed: Arc<HevcFeed>) {
 
 /// Run ffmpeg while somebody watches the H.264 lane.
 async fn convert(source: Arc<Source>, ffmpeg: Option<PathBuf>, feed: Arc<HevcFeed>, fps: u32) {
+    let origin = source.lanes.origin;
     let mut running: Option<Converter> = None;
+    // The size the running converter was started for: a turned Android phone needs a new one.
+    let mut generation = feed.generation();
     let mut wanted_at = Instant::now();
     let mut retry_at = Instant::now();
     let mut tick = tokio::time::interval(LOOK_EVERY);
@@ -215,12 +316,17 @@ async fn convert(source: Arc<Source>, ffmpeg: Option<PathBuf>, feed: Arc<HevcFee
         let state = match &running {
             Some(converter) if converter.0.is_finished() => {
                 running = None;
-                retry_at = now + CONVERTER_RETRY;
-                H264::Failed("The video converter (ffmpeg) stopped. Trying again".into())
+                if origin == Origin::Android && feed.generation() != generation {
+                    retry_at = now;
+                    H264::Starting
+                } else {
+                    retry_at = now + CONVERTER_RETRY;
+                    H264::Failed("The video converter (ffmpeg) stopped. Trying again".into())
+                }
             }
             Some(converter) => {
                 if now.saturating_duration_since(wanted_at) >= CONVERTER_LINGERS {
-                    tracing::info!(serial = %source.serial, "nobody needs H.264 any more: the iPhone's video is not converted");
+                    tracing::info!(serial = %source.serial, "nobody needs H.264 any more: the phone's video is not converted");
                     running = None;
                     H264::Off
                 } else {
@@ -237,16 +343,17 @@ async fn convert(source: Arc<Source>, ffmpeg: Option<PathBuf>, feed: Arc<HevcFee
                 }
                 Some(ffmpeg) => {
                     source.lanes.set_h264(H264::Starting);
-                    match start_hevc_pump(source.hub.clone(), source.serial.clone(), ffmpeg, feed.clone(), fps).await {
+                    generation = feed.generation();
+                    match start_hevc_pump(source.hub.clone(), source.serial.clone(), origin, ffmpeg, feed.clone(), fps).await {
                         Ok(pump) => {
-                            tracing::info!(serial = %source.serial, "a viewer needs H.264: converting the iPhone's video");
+                            tracing::info!(serial = %source.serial, "a viewer needs H.264: converting the phone's video");
                             running = Some(Converter(pump));
                             wanted_at = Instant::now();
                             H264::Running(None)
                         }
                         Err(why) => {
                             retry_at = Instant::now() + CONVERTER_RETRY;
-                            H264::Failed(format!("iPhone picture failed: {why}"))
+                            H264::Failed(format!("The video could not be converted: {why}"))
                         }
                     }
                 }
@@ -308,7 +415,7 @@ mod tests {
     async fn hevc_viewers_get_the_phones_pictures_and_nothing_is_converted() {
         let Some(clip) = clip("202x438", 90, "keyint=60") else { return };
         let (hub, feed) = (VideoHub::new(), HevcFeed::new());
-        let pump = start(hub.clone(), "p-hevc".into(), crate::video::ffmpeg_binary(), feed.clone(), 30);
+        let pump = start(hub.clone(), "p-hevc".into(), Origin::Iphone, crate::video::ffmpeg_binary(), feed.clone(), 30).await;
         let (group, mut early) = hub.join("p-hevc", Lane::Hevc).await;
         assert!(group.is_empty());
         let _phone = play(feed.clone(), clip, 5);
@@ -348,7 +455,7 @@ mod tests {
     async fn an_h264_viewer_starts_the_converter_and_the_last_one_ends_it() {
         let Some(clip) = clip("202x438", 600, "keyint=60") else { return };
         let (hub, feed) = (VideoHub::new(), HevcFeed::new());
-        let pump = start(hub.clone(), "p-both".into(), crate::video::ffmpeg_binary(), feed.clone(), 30);
+        let pump = start(hub.clone(), "p-both".into(), Origin::Iphone, crate::video::ffmpeg_binary(), feed.clone(), 30).await;
         let _phone = play(feed.clone(), clip, 20);
         let (_, mut hevc) = hub.join("p-both", Lane::Hevc).await;
         let mut h264 = hub.subscribe("p-both").await;
@@ -377,7 +484,7 @@ mod tests {
     async fn without_ffmpeg_hevc_still_plays_and_the_others_are_told_why_they_see_nothing() {
         let Some(clip) = clip("202x438", 60, "keyint=30") else { return };
         let (hub, feed) = (VideoHub::new(), HevcFeed::new());
-        let pump = start(hub.clone(), "p-none".into(), None, feed.clone(), 30);
+        let pump = start(hub.clone(), "p-none".into(), Origin::Iphone, None, feed.clone(), 30).await;
         let mut old = hub.subscribe("p-none").await;
         let _phone = play(feed, clip, 2);
         let told = tokio::time::timeout(Duration::from_secs(3), async {
@@ -399,7 +506,7 @@ mod tests {
         let (Some(upright), Some(turned)) = (clip("202x438", 30, "keyint=30"), clip("438x202", 30, "keyint=30")) else { return };
         for unplugged in [false, true] {
             let (hub, feed) = (VideoHub::new(), HevcFeed::new());
-            let pump = start(hub, "p-turn".into(), None, feed.clone(), 30);
+            let pump = start(hub, "p-turn".into(), Origin::Iphone, None, feed.clone(), 30).await;
             tokio::time::sleep(Duration::from_millis(20)).await;
             feed.publish(&upright);
             tokio::time::sleep(Duration::from_millis(80)).await;
@@ -412,5 +519,90 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(80)).await;
             assert!(pump.is_finished(), "unplugged: {unplugged}");
         }
+    }
+
+    /// Android's H.265 comes as one stream of bytes, cut anywhere.
+    #[tokio::test]
+    async fn a_byte_stream_from_android_becomes_whole_pictures() {
+        use tokio::io::AsyncWriteExt;
+        let Some(clip) = clip("202x438", 60, "keyint=30:slices=2") else { return };
+        let (hub, feed) = (VideoHub::new(), HevcFeed::new());
+        let (mut phone, socket) = tokio::io::duplex(4096);
+        let pump = start_android(hub.clone(), "a-bytes".into(), None, socket, feed.clone(), 30).await;
+        let (_, mut viewer) = hub.join("a-bytes", Lane::Hevc).await;
+        let feeding = tokio::spawn(async move {
+            // Odd sizes, so units and start codes are cut in every place.
+            for (n, part) in clip.chunks(7).enumerate() {
+                phone.write_all(part).await.unwrap();
+                if n % 200 == 0 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        });
+        let mut stream = Vec::new();
+        let mut pictures = 0;
+        while pictures < 59 {
+            let packet = tokio::time::timeout(Duration::from_secs(5), viewer.recv()).await.expect("a picture").unwrap();
+            if let VideoPacket::Hevc { au, .. } = packet {
+                stream.extend_from_slice(&au);
+                pictures += 1;
+            }
+        }
+        assert_eq!(decode(&stream), (pictures, String::new()));
+        feeding.await.unwrap();
+        // The socket is closed: the pump ends, so the session starts again.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(pump.is_finished());
+        pump.stop().await;
+    }
+
+    /// A turned Android phone goes on in the same stream: the pump must not end, the sizes must follow, and the
+    /// converter starts again for the new one.
+    #[tokio::test]
+    async fn a_turned_android_phone_goes_on_and_is_converted_again() {
+        let (Some(upright), Some(turned)) = (clip("202x438", 90, "keyint=30"), clip("438x202", 90, "keyint=30")) else { return };
+        let (hub, feed) = (VideoHub::new(), HevcFeed::new());
+        let (mut phone, socket) = tokio::io::duplex(64 * 1024);
+        let pump = start_android(hub.clone(), "a-turn".into(), crate::video::ffmpeg_binary(), socket, feed.clone(), 30).await;
+        let mut old = hub.subscribe("a-turn").await;
+        let feeding = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            for clip in [upright, turned] {
+                for unit in nal_units(&clip) {
+                    phone.write_all(&[&[0, 0, 0, 1], unit].concat()).await.unwrap();
+                    if nal_type(unit).is_some_and(|kind| kind < 32) {
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        });
+        let seen = tokio::time::timeout(Duration::from_secs(12), async {
+            let mut sizes = Vec::new();
+            loop {
+                if let Ok(VideoPacket::Status(frame)) = old.recv().await {
+                    if let (Some(w), Some(h)) = (frame.width, frame.height) {
+                        if sizes.last() != Some(&(w, h)) {
+                            sizes.push((w, h));
+                        }
+                        if (w, h) == (438, 202) {
+                            break sizes;
+                        }
+                    }
+                }
+            }
+        })
+        .await
+        .expect("the converted stream reaches the new size");
+        assert_eq!(seen.first(), Some(&(202, 438)), "{seen:?}");
+        assert!(!pump.is_finished(), "turning does not end the stream");
+        assert_eq!(pump.display_width(), 438, "touches are sent in the new size");
+        // Somebody joins the converted lane: what is kept starts at a keyframe.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let (group, _) = hub.join("a-turn", Lane::H264).await;
+        assert!(!group.is_empty() && crate::video::annexb_is_keyframe(&group[0]), "{}", group.len());
+        feeding.abort();
+        pump.stop().await;
     }
 }

@@ -23,6 +23,7 @@ mod flow;
 mod logcat;
 mod gesture;
 mod health;
+mod hevc;
 mod auth_log;
 mod host_files;
 mod ios;

@@ -70,6 +70,8 @@ pub struct ScrcpyPrefs {
     pub max_size: Option<u32>,
     pub video_bit_rate: Option<u32>,
     pub max_fps: Option<u32>,
+    /// `h264` or `h265`: what the phone's encoder is asked for.
+    pub codec: String,
 }
 
 impl ScrcpyPrefs {
@@ -85,6 +87,14 @@ impl ScrcpyPrefs {
             video_launch_for(&self.quality, self.screen_off)
         }
     }
+
+    pub fn parse_codec(raw: &str) -> Result<String, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "h264" => Ok("h264".into()),
+            "h265" | "hevc" => Ok("h265".into()),
+            _ => Err("codec must be h264 or h265".into()),
+        }
+    }
 }
 
 impl Default for ScrcpyPrefs {
@@ -96,6 +106,7 @@ impl Default for ScrcpyPrefs {
             max_size: None,
             video_bit_rate: None,
             max_fps: None,
+            codec: "h264".into(),
         }
     }
 }
@@ -121,6 +132,8 @@ pub struct SessionManager {
     audio_gates: std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// How long a keyframe request waits for a new stream's first frame before it is sent anyway (see `reset_video`).
     first_frame_grace_ms: std::sync::atomic::AtomicU64,
+    /// Phones that could not stream H.265: they get H.264 until the codec setting changes.
+    no_h265: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Phones whose new stream is being watched for a first frame (one watcher each).
     first_frame_watch: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// Phones whose last scrcpy start failed and has not succeeded since: the reaper retries them while someone
@@ -181,6 +194,7 @@ impl SessionManager {
             audio_gates: std::sync::Mutex::new(HashMap::new()),
             first_frame_grace_ms: std::sync::atomic::AtomicU64::new(5_000),
             start_failed: std::sync::Mutex::new(std::collections::HashSet::new()),
+            no_h265: Default::default(),
             first_frame_watch: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
             reset_gate: Arc::new(std::sync::Mutex::new(reset_gate::ResetGate::with_deadline(
                 reset_gate::RESET_GAP,
@@ -442,11 +456,17 @@ impl SessionManager {
         }
 
         if use_pattern {
-            if crate::ios::is_ios_serial(serial) && crate::ios::native::mock_feed::wanted() {
-                return match crate::ios::native::mock_feed::of(serial) {
+            if crate::ios::is_ios_serial(serial) && crate::hevc::mock_feed::wanted() {
+                return match crate::hevc::mock_feed::of(serial) {
                     Ok(feed) => self.start_ios_source(serial, IosSource::Native(feed), crate::video::ffmpeg_binary(), 30).await,
                     Err(why) => self.set_status(serial, StreamState::Error, why).await,
                 };
+            }
+            // The mock phones asked for H.265 send real HEVC, so the whole path can be tried without a phone.
+            if self.prefs.read().await.codec == "h265" && !crate::ios::is_ios_serial(serial) && crate::video::ffmpeg_binary().is_some() {
+                if let Ok(feed) = crate::hevc::mock_feed::of(serial) {
+                    return self.start_mock_h265(serial, feed).await;
+                }
             }
             return self.start_testpattern(serial).await;
         }
@@ -542,7 +562,7 @@ impl SessionManager {
     }
 
     async fn start_ios_source(&self, serial: &str, source: IosSource, ffmpeg: Option<PathBuf>, fps: u32) -> SessionStatus {
-        if let (IosSource::Native(feed), true) = (&source, crate::ios::native::passthrough::enabled()) {
+        if let (IosSource::Native(feed), true) = (&source, crate::hevc::passthrough::enabled()) {
             return self.start_passthrough(serial, feed.clone(), ffmpeg, fps).await;
         }
         let backend_label = if matches!(source, IosSource::Native(_)) { "ios-native" } else { "ios-mjpeg" };
@@ -553,7 +573,7 @@ impl SessionManager {
         };
         self.set_status(serial, StreamState::Starting, "starting the iPhone picture".into()).await;
         let started = match source {
-            IosSource::Native(feed) => crate::ios::native::transcode::start_hevc_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, feed, fps).await,
+            IosSource::Native(feed) => crate::hevc::transcode::start_hevc_pump(self.video_hub.clone(), serial.to_string(), crate::hevc::passthrough::Origin::Iphone, &ffmpeg, feed, fps).await,
             IosSource::Mjpeg(port) => crate::ios::video::start_ios_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, port, fps).await,
         };
         match started {
@@ -588,8 +608,8 @@ impl SessionManager {
     }
 
     /// The phone's own HEVC for viewers that can decode it; ffmpeg only runs for the others.
-    async fn start_passthrough(&self, serial: &str, feed: Arc<crate::ios::native::feed::HevcFeed>, ffmpeg: Option<PathBuf>, fps: u32) -> SessionStatus {
-        let pump = crate::ios::native::passthrough::start(self.video_hub.clone(), serial.to_string(), ffmpeg, feed, fps);
+    async fn start_passthrough(&self, serial: &str, feed: Arc<crate::hevc::feed::HevcFeed>, ffmpeg: Option<PathBuf>, fps: u32) -> SessionStatus {
+        let pump = crate::hevc::passthrough::start(self.video_hub.clone(), serial.to_string(), crate::hevc::passthrough::Origin::Iphone, ffmpeg, feed, fps).await;
         if let Ok(mut failed) = self.start_failed.lock() {
             failed.remove(serial);
         }
@@ -599,6 +619,17 @@ impl SessionManager {
             LiveSession { info: info.clone(), child: None, video: Some(pump), forward_port: None, server_log: None, control: None, audio_child: None, audio_port: None },
         );
         info!(serial, "iPhone session streaming");
+        self.publish_video_status(&info).await;
+        info
+    }
+
+    async fn start_mock_h265(&self, serial: &str, feed: Arc<crate::hevc::feed::HevcFeed>) -> SessionStatus {
+        let pump = crate::hevc::passthrough::start(self.video_hub.clone(), serial.to_string(), crate::hevc::passthrough::Origin::Android, crate::video::ffmpeg_binary(), feed, 30).await;
+        let info = SessionStatus { serial: serial.to_string(), stream: StreamState::Streaming, note: "synthetic H265 test pattern".into(), backend: "scrcpy".into() };
+        self.sessions.write().await.insert(
+            serial.to_string(),
+            LiveSession { info: info.clone(), child: None, video: Some(pump), forward_port: None, server_log: None, control: None, audio_child: None, audio_port: None },
+        );
         self.publish_video_status(&info).await;
         info
     }
@@ -618,7 +649,7 @@ impl SessionManager {
         .await;
 
         let prefs = self.prefs.read().await.clone();
-        let launch = prefs.launch();
+        let mut launch = prefs.launch();
         let virtual_spec = self.virtual_specs.read().await.get(serial).cloned();
         let is_virtual = virtual_spec.is_some();
         // The last start of this phone failed: a server from an earlier run may still hold its socket.
@@ -627,23 +658,68 @@ impl SessionManager {
             crate::scrcpy_video::kill_leftover_server(&adb, serial).await;
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
-        match start_scrcpy_raw_capture(
-            self.video_hub.clone(),
-            adb.clone(),
-            server.clone(),
-            self.scrcpy_path.clone(),
-            serial.to_string(),
-            launch,
-            virtual_spec,
-        )
-        .await
-        {
+        // H.265 needs ffmpeg for the viewers that cannot decode it, and a phone that could not do it is not asked again.
+        let mut about_codec = None;
+        if prefs.codec == "h265" {
+            if crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir()).is_none() {
+                about_codec = Some("H.265 needs ffmpeg on this computer: using H.264");
+            } else if self.no_h265.lock().unwrap_or_else(|e| e.into_inner()).contains(serial) {
+                about_codec = Some("this phone could not stream H.265: using H.264");
+            } else {
+                launch.h265 = true;
+            }
+        }
+        let capture = |launch| {
+            start_scrcpy_raw_capture(
+                self.video_hub.clone(),
+                adb.clone(),
+                server.clone(),
+                self.scrcpy_path.clone(),
+                serial.to_string(),
+                launch,
+                virtual_spec.clone(),
+            )
+        };
+        let mut started = capture(launch.clone()).await;
+        if launch.h265 {
+            let why = match started {
+                Ok(mut tried) => {
+                    if tried.shows_a_picture(H265_FIRST_PICTURE).await {
+                        started = Ok(tried);
+                        None
+                    } else {
+                        tried.discard(&adb, serial).await;
+                        self.video_hub.clear_cache(serial).await;
+                        started = Err("no H.265 picture came".to_string());
+                        Some("no H.265 picture came".to_string())
+                    }
+                }
+                Err(why) => {
+                    started = Err(why.clone());
+                    Some(why)
+                }
+            };
+            if let Some(why) = why {
+                warn!(serial, %why, "H.265 did not work; trying H.264");
+                launch.h265 = false;
+                started = capture(launch.clone()).await;
+                // Only when H.264 does work was the codec the problem.
+                if started.is_ok() {
+                    self.no_h265.lock().unwrap_or_else(|e| e.into_inner()).insert(serial.to_string());
+                    about_codec = Some("this phone could not stream H.265: using H.264");
+                }
+            }
+        }
+        match started {
             Ok(capture) => {
                 if let Ok(mut failed) = self.start_failed.lock() {
                     failed.remove(serial);
                 }
                 let (pump, server_child, port, server_log, control) = capture.into_parts();
-                let mut note = "scrcpy-server raw H264 + control socket for touch".to_string();
+                let mut note = format!("scrcpy-server raw {} + control socket for touch", if launch.h265 { "H265" } else { "H264" });
+                if let Some(about) = about_codec {
+                    note.push_str(&format!(" | {about}"));
+                }
                 if prefs.screen_off && !is_virtual {
                     match control.set_display_power(false).await {
                         Ok(()) => note.push_str(" | screen off"),
@@ -882,7 +958,9 @@ impl SessionManager {
         } else {
             (None, None, None)
         };
+        let codec = ScrcpyPrefs::parse_codec(&incoming.codec)?;
         let next = ScrcpyPrefs {
+            codec,
             quality,
             audio: incoming.audio,
             screen_off: incoming.screen_off,
@@ -894,7 +972,11 @@ impl SessionManager {
         let quality_changed = prev.quality != next.quality
             || prev.max_size != next.max_size
             || prev.video_bit_rate != next.video_bit_rate
-            || prev.max_fps != next.max_fps;
+            || prev.max_fps != next.max_fps
+            || prev.codec != next.codec;
+        if prev.codec != next.codec {
+            self.no_h265.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         let audio_changed = prev.audio != next.audio;
         let screen_changed = prev.screen_off != next.screen_off;
         *self.prefs.write().await = next.clone();
@@ -1185,20 +1267,16 @@ impl SessionManager {
         let me = self.clone();
         let serial = serial.to_string();
         let grace = std::time::Duration::from_millis(self.first_frame_grace_ms.load(std::sync::atomic::Ordering::Relaxed));
+        // Counted, not watched: a viewer of its own would have an H.265 stream converted for nobody.
         tokio::spawn(async move {
-            let mut frames = me.video_hub.subscribe(&serial).await;
+            let before = me.video_hub.source_stats(&serial).await.frames;
             let got_one = tokio::time::timeout(grace, async {
-                loop {
-                    match frames.recv().await {
-                        Ok(crate::video::VideoPacket::AnnexB(_)) => return true,
-                        Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => return false,
-                    }
+                while me.video_hub.source_stats(&serial).await.frames == before {
+                    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
                 }
             })
             .await
-            .unwrap_or(false);
-            drop(frames);
+            .is_ok();
             if let Ok(mut watching) = me.first_frame_watch.lock() {
                 watching.remove(&serial);
             }
@@ -1898,9 +1976,12 @@ impl SessionManager {
 
 /// Where an iPhone's picture comes from.
 enum IosSource {
-    Native(Arc<crate::ios::native::feed::HevcFeed>),
+    Native(Arc<crate::hevc::feed::HevcFeed>),
     Mjpeg(u16),
 }
+
+/// How long a phone asked for H.265 has to send its first picture before H.264 is used instead.
+const H265_FIRST_PICTURE: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// How often an outstanding reset's watch looks at the keyframe count.
 const RESET_WATCH_POLL: std::time::Duration = std::time::Duration::from_millis(50);

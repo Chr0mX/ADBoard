@@ -523,7 +523,12 @@ impl AppState {
             return Err("changing stream options is not available for iPhones".into());
         }
         let quality = SessionManager::parse_quality(&body.quality)?.to_string();
+        let codec = match &body.codec {
+            Some(codec) => ScrcpyPrefs::parse_codec(codec)?,
+            None => self.inner.sessions.prefs().await.codec,
+        };
         let prefs = ScrcpyPrefs {
+            codec: codec.clone(),
             quality: quality.clone(),
             audio: body.audio,
             screen_off: body.screen_off,
@@ -584,6 +589,7 @@ impl AppState {
                 mode: ControlMode::Selected,
                 target_ids: ids,
                 quality: quality.clone(),
+                codec: body.codec.clone(),
                 audio: body.audio,
                 screen_off: body.screen_off,
                 max_size: body.max_size,
@@ -612,6 +618,7 @@ impl AppState {
 
         let stored = self.inner.sessions.prefs().await;
         Ok(ScrcpyOptionsResponse {
+            codec: Some(codec),
             quality,
             audio: body.audio,
             screen_off: body.screen_off,

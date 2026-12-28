@@ -935,6 +935,9 @@ pub struct ScrcpyOptionsRequest {
     /// `custom` only: frames per second.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_fps: Option<u32>,
+    /// `h264` | `h265`. Absent: stays as it is (older pages).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -953,6 +956,9 @@ pub struct ScrcpyOptionsResponse {
     pub restarted: Vec<String>,
     #[serde(default)]
     pub results: Vec<DeviceOpResult>,
+    /// Absent from older agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codec: Option<String>,
 }
 
 /// POST /api/input/clipboard — PC text onto the phone clipboard.

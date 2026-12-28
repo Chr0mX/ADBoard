@@ -546,3 +546,55 @@ mod ios_pictures {
         ios.reconcile(Vec::new(), &(FakePmd3::happy() as Arc<dyn Pmd3>), timing(), &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
     }
 }
+
+/// A phone whose encoder cannot do H.265 is given H.264, and is not asked again until the setting changes.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_phone_without_an_h265_encoder_is_given_h264() {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::io::AsyncWriteExt;
+    if crate::video::ffmpeg_binary().is_none() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("adboard-h265-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let adb = dir.join("adb");
+    std::fs::write(&adb, "#!/bin/sh\ncase \"$*\" in\n*app_process*) exec sleep 60 ;;\nesac\nexit 0\n").unwrap();
+    std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(dir.join("scrcpy"), "").unwrap();
+    std::fs::write(dir.join("scrcpy-server-v3.3.4"), "jar").unwrap();
+    let serial = "H265-FALLBACK";
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", crate::scrcpy_video::local_port_for_serial(serial))).await.unwrap();
+    let phone = tokio::spawn(async move {
+        let mut kept = Vec::new();
+        for round in 0.. {
+            let (mut video, _) = listener.accept().await.unwrap();
+            let (control, _) = listener.accept().await.unwrap();
+            video.write_all(&[0]).await.unwrap();
+            if round > 0 {
+                video.write_all(crate::video::FIXTURE_H264).await.unwrap();
+                kept.push((video, control));
+            }
+            // The first time the video socket just ends, as it does when the encoder cannot start.
+        }
+    });
+    let hub = VideoHub::new();
+    let mgr = SessionManager::new_with_source(Some(adb), Some(dir.join("scrcpy")), hub.clone(), VideoSourceKind::Scrcpy);
+    mgr.apply_options(ScrcpyPrefs { codec: "h265".into(), ..Default::default() }, &[]).await.unwrap();
+    let session = mgr.start(serial).await;
+    assert_eq!(session.stream, StreamState::Streaming, "{}", session.note);
+    assert!(session.note.contains("could not stream H.265") && session.note.contains("raw H264"), "{}", session.note);
+    assert!(!hub.passed_through(serial).await);
+    mgr.stop(serial).await;
+    // Asked once more, H.265 is not tried: one pair of sockets, and it works at once.
+    let started = std::time::Instant::now();
+    let again = mgr.start(serial).await;
+    assert!(again.note.contains("could not stream H.265"), "{}", again.note);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    mgr.stop(serial).await;
+    // Another codec setting and it is tried again.
+    mgr.apply_options(ScrcpyPrefs::default(), &[]).await.unwrap();
+    assert!(mgr.no_h265.lock().unwrap().is_empty());
+    phone.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}

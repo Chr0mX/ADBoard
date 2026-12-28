@@ -10,6 +10,8 @@ export interface ScrcpyOptionsPayload {
   maxSize?: number;
   videoBitRate?: number;
   maxFps?: number;
+  /** What the phones' encoders are asked for. */
+  codec?: "h264" | "h265";
 }
 
 export interface ScrcpyOptionsResult extends ScrcpyOptionsPayload {
@@ -43,6 +45,7 @@ export async function postScrcpyOptions(
       quality: options.quality,
       audio: options.audio,
       screenOff: options.screenOff,
+      codec: options.codec ?? "h264",
       ...(options.quality === "custom"
         ? { maxSize: options.maxSize, videoBitRate: options.videoBitRate, maxFps: options.maxFps }
         : {}),

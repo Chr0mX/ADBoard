@@ -25,9 +25,9 @@ ADBoard is MIT (`Cargo.toml`). iPhone Link is GPL-3.0, so **none of its code was
 |---|---|---|
 | USB discovery without Python | `ios/native/discover.rs` | usbmuxd device list; name, model and iOS version through lockdown (readable without pairing); `trusted` = a pair record exists in Apple's USB service |
 | Session: tunnel, screen stream, input | `ios/native/session.rs` | CoreDeviceProxy → software tunnel → RSD → DisplayService (audio stream, then video, same session id) → UDP RTP/HEVC → depacketiser; RTCP liveness every second; keyframe request (PLI+FIR); touch (single and multi-contact), keyboard, buttons. Runs on its own thread because `idevice`'s futures are not `Send` |
-| HEVC feed | `ios/native/feed.rs` | latest VPS/SPS/PPS + the pictures since the last keyframe, so a consumer can start at any time; counts size changes (rotation); ends with the session, so the converter and a recording finish when the phone is unplugged |
-| HEVC to the browser | `ios/native/passthrough.rs`, `ios/native/pictures.rs`, `src/lib/video/hevc.ts` | the phone's NAL units are put together to whole pictures and sent as they are to pages that can decode HEVC ([below](#hevc-in-the-browser)) |
-| HEVC → H.264 | `ios/native/transcode.rs` | only while a page needs it: ffmpeg (`libx264`, 1 thread, one slice per picture, a keyframe every second) → ADBoard's existing `start_annexb_reader_pump` → `VideoHub` → WebSocket. No parallel streaming system |
+| HEVC feed | `hevc/feed.rs` | latest VPS/SPS/PPS + the pictures since the last keyframe, so a consumer can start at any time; counts size changes (rotation); ends with the session, so the converter and a recording finish when the phone is unplugged |
+| HEVC to the browser | `hevc/passthrough.rs`, `hevc/pictures.rs`, `src/lib/video/hevc.ts` | the phone's NAL units are put together to whole pictures and sent as they are to pages that can decode HEVC ([below](#hevc-in-the-browser)) |
+| HEVC → H.264 | `hevc/transcode.rs` | only while a page needs it: ffmpeg (`libx264`, 1 thread, one slice per picture, a keyframe every second) → ADBoard's existing `start_annexb_reader_pump` → `VideoHub` → WebSocket. No parallel streaming system |
 | Input | `ios/native/input.rs`, `ios/native/keys.rs` | live touch that follows the pointer, up to five fingers for macros, Home / Power / volume buttons, Back (edge swipe), Recent (swipe up and hold), typing, Android keycodes → HID usages |
 | Per-phone state machine | `ios/native/runner.rs` | Trust → connect → wait for the first picture → Ready; reconnects with backoff; same `PhoneState` as the WebDriverAgent runner, so **Manage → iPhone** and the tile text work unchanged |
 | Backend choice | `ios/manager.rs` | iOS 27+ (or a version not known yet) → native; older → the earlier pymobiledevice3 + WebDriverAgent backend. `ADBOARD_IOS_BACKEND=native\|legacy` forces one |
@@ -44,6 +44,8 @@ Integration points reused as they were: `SessionManager::start` / `ensure_stream
 | Python / pymobiledevice3 install | Only needed for iOS ≤ 26 phones |
 
 ## HEVC in the browser
+
+The same path serves Android phones set to **H.265** (Settings → Stream, `codec` in `/api/scrcpy/options`): scrcpy runs with `video_codec=h265`, and its byte stream is cut into pictures here. An Android phone that turns goes on in the same stream; an iPhone's stream ends and starts again. The code is in `crates/adboard-agent/src/hevc/`. A phone that sends no H.265 picture within 8 seconds is given H.264 and is not asked again until the codec setting changes.
 
 An iPhone on iOS 27 sends its screen as HEVC. Converting that to H.264 costs the ADBoard computer an encode for every phone: 17% of a processor core for the mock iPhone (590 × 1278 at 30 pictures a second), about a whole core for a test clip of 1290 × 2796 at 60. A page that can decode HEVC therefore gets the phone's own pictures, and nothing is converted for it.
 

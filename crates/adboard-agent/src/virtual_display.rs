@@ -481,6 +481,7 @@ pub fn build_server_command(
     spec: &VirtualDisplaySpec,
     bit_rate: Option<u32>,
     max_fps: Option<u32>,
+    h265: bool,
 ) -> String {
     let mut opts = vec![
         format!("scid={scid:x}"),
@@ -491,7 +492,7 @@ pub fn build_server_command(
         "cleanup=false".to_string(),
         "raw_stream=true".to_string(),
         "send_dummy_byte=true".to_string(),
-        "video_codec=h264".to_string(),
+        format!("video_codec={}", if h265 { "h265" } else { "h264" }),
         format!("new_display={}x{}/{}", spec.width, spec.height, spec.dpi),
     ];
     if let Some(rate) = bit_rate {
@@ -824,6 +825,7 @@ mod tests {
             &spec,
             Some(4_000_000),
             Some(30),
+            false,
         );
         assert!(cmd.starts_with(
             "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server 3.3.1 "
@@ -850,7 +852,7 @@ mod tests {
     #[test]
     fn command_omits_optional_flags() {
         let cmd =
-            build_server_command("/j", "3.3.1", 2, &VirtualDisplaySpec::default(), None, None);
+            build_server_command("/j", "3.3.1", 2, &VirtualDisplaySpec::default(), None, None, false);
         for absent in [
             "video_bit_rate",
             "max_fps",

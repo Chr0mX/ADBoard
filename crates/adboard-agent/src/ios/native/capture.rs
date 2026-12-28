@@ -2,7 +2,7 @@
 //! (An Android recording stays on the phone; an iPhone has no such tool, so the file is saved next to the
 //! screenshots in ADBoard's Files folder.)
 
-use super::feed::HevcFeed;
+use crate::hevc::feed::HevcFeed;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};

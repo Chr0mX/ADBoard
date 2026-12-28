@@ -11,7 +11,7 @@
 //! driven through channels.
 
 use super::controls::{self, HidSink, LockGate, Orientation, Plan};
-use super::feed::HevcFeed;
+use crate::hevc::feed::HevcFeed;
 use super::keys;
 use idevice::{
     core_device::{

@@ -67,7 +67,7 @@ pub struct PhoneHandle {
 #[derive(Clone)]
 pub struct NativeLink {
     pub control: super::native::session::Control,
-    pub feed: Arc<super::native::feed::HevcFeed>,
+    pub feed: Arc<crate::hevc::feed::HevcFeed>,
 }
 
 impl PhoneHandle {

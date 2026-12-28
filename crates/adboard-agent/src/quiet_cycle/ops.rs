@@ -69,6 +69,7 @@ pub(super) async fn run_group(
         let prefs = state.inner.sessions.prefs().await;
         let options = state
             .run_scrcpy_options(ScrcpyOptionsRequest {
+                codec: None,
                 mode: ControlMode::Selected,
                 target_ids: ids_of(screen_todo),
                 quality: prefs.quality.clone(),

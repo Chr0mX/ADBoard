@@ -30,6 +30,7 @@ pub(super) async fn scrcpy_options_get(
     let prefs = state.inner.sessions.prefs().await;
     Json(ScrcpyOptionsResponse {
         quality: prefs.quality,
+        codec: Some(prefs.codec),
         audio: prefs.audio,
         screen_off: prefs.screen_off,
         max_size: prefs.max_size,

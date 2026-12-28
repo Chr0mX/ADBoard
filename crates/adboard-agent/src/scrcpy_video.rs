@@ -46,6 +46,8 @@ pub struct VideoLaunch {
     pub video_bit_rate: Option<u32>,
     pub max_fps: Option<u32>,
     pub stay_awake: bool,
+    /// H.265 from the phone's encoder instead of H.264.
+    pub h265: bool,
 }
 
 impl Default for VideoLaunch {
@@ -55,6 +57,7 @@ impl Default for VideoLaunch {
             video_bit_rate: None,
             max_fps: None,
             stay_awake: false,
+            h265: false,
         }
     }
 }
@@ -67,24 +70,28 @@ pub fn video_launch_for(quality: &str, screen_off: bool) -> VideoLaunch {
             video_bit_rate: Some(1_000_000),
             max_fps: Some(15),
             stay_awake: false,
+            h265: false,
         },
         "high" => VideoLaunch {
             max_size: 1920,
             video_bit_rate: Some(8_000_000),
             max_fps: Some(60),
             stay_awake: false,
+            h265: false,
         },
         "original" => VideoLaunch {
             max_size: 0,
             video_bit_rate: Some(16_000_000),
             max_fps: Some(60),
             stay_awake: false,
+            h265: false,
         },
         _ => VideoLaunch {
             max_size: max_size_from_env(),
             video_bit_rate: None,
             max_fps: None,
             stay_awake: false,
+            h265: false,
         },
     };
     launch.stay_awake = screen_off;
@@ -128,6 +135,7 @@ pub fn video_launch_custom(
         video_bit_rate,
         max_fps,
         stay_awake: screen_off,
+        h265: false,
     }
 }
 
@@ -184,9 +192,36 @@ pub struct ScrcpyRawCapture {
     local_port: u16,
     pub server_log: ServerLog,
     pub control: ControlSender,
+    /// The phone's H.265, when that is what was asked for: the start waits for its first picture.
+    pub hevc: Option<std::sync::Arc<crate::hevc::feed::HevcFeed>>,
 }
 
 impl ScrcpyRawCapture {
+    /// H.265 only: has the phone's encoder produced a picture? False when the server ended or nothing came in time.
+    pub async fn shows_a_picture(&mut self, within: Duration) -> bool {
+        let Some(feed) = self.hevc.clone() else { return true };
+        let started = std::time::Instant::now();
+        while started.elapsed() < within {
+            if feed.has_picture() {
+                return true;
+            }
+            if self.pump.is_finished() || matches!(self.server.try_wait(), Ok(Some(_)) | Err(_)) {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    /// End a capture that is not going to be used.
+    pub async fn discard(mut self, adb: &Path, serial: &str) {
+        let real = crate::virtual_display::parse_display_key(serial).map_or(serial, |(real, _)| real);
+        self.pump.stop().await;
+        let _ = self.server.kill().await;
+        let _ = self.server.wait().await;
+        let _ = adb_forward_remove(adb, real, self.local_port).await;
+    }
+
     pub fn into_parts(self) -> (VideoPump, Child, u16, ServerLog, ControlSender) {
         (
             self.pump,
@@ -327,7 +362,7 @@ pub fn build_server_shell_command(
         "cleanup=false".to_string(),
         "raw_stream=true".to_string(),
         "send_dummy_byte=true".to_string(),
-        "video_codec=h264".to_string(),
+        format!("video_codec={}", if launch.h265 { "h265" } else { "h264" }),
         format!("max_size={}", launch.max_size),
     ];
     if let Some(rate) = launch.video_bit_rate {
@@ -392,7 +427,7 @@ fn audio_port_for_serial(serial: &str) -> u16 {
     31183 + (local_port_for_serial(serial) - 27183)
 }
 
-fn local_port_for_serial(serial: &str) -> u16 {
+pub(crate) fn local_port_for_serial(serial: &str) -> u16 {
     let mut hash = 0u32;
     for b in serial.bytes() {
         hash = hash.wrapping_mul(31).wrapping_add(u32::from(b));
@@ -525,7 +560,8 @@ pub async fn start_scrcpy_raw_capture(
         server = %server_jar.display(),
         %version,
         local_port,
-        "starting scrcpy-server raw H264 stream"
+        codec = if launch.h265 { "h265" } else { "h264" },
+        "starting scrcpy-server raw video stream"
     );
 
     run_adb(
@@ -562,6 +598,7 @@ pub async fn start_scrcpy_raw_capture(
             spec,
             launch.video_bit_rate,
             launch.max_fps,
+            launch.h265,
         ),
         _ => build_server_shell_command(REMOTE_SERVER_PATH, &version, &launch, &extra),
     };
@@ -610,11 +647,21 @@ pub async fn start_scrcpy_raw_capture(
         ));
     }
 
-    let meta = AnnexBPumpMeta::scrcpy(0, 0, SCRCPY_DEFAULT_CODEC_STRING);
-    let pump = start_annexb_reader_pump(hub, serial.clone(), stream, meta).await;
+    let (pump, hevc) = if launch.h265 {
+        // The phone's H.265 goes to the browsers that can decode it; ffmpeg only converts it for the others.
+        let feed = crate::hevc::feed::HevcFeed::new();
+        let ffmpeg = crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir());
+        let fps = launch.max_fps.unwrap_or(30);
+        let pump = crate::hevc::passthrough::start_android(hub, serial.clone(), ffmpeg, stream, feed.clone(), fps).await;
+        (pump, Some(feed))
+    } else {
+        let meta = AnnexBPumpMeta::scrcpy(0, 0, SCRCPY_DEFAULT_CODEC_STRING);
+        (start_annexb_reader_pump(hub, serial.clone(), stream, meta).await, None)
+    };
 
-    info!(%serial, local_port, "scrcpy raw H264 pump attached");
+    info!(%serial, local_port, "scrcpy raw video pump attached");
     Ok(ScrcpyRawCapture {
+        hevc,
         pump,
         server,
         local_port,
@@ -841,6 +888,8 @@ mod tests {
         assert!(cmd.contains("audio=false"));
         assert!(cmd.contains("control=true"));
         assert!(cmd.contains("video_codec=h264"));
+        let h265 = build_server_shell_command("/j", "3.3.4", &VideoLaunch { h265: true, ..Default::default() }, &[]);
+        assert!(h265.contains("video_codec=h265") && !h265.contains("video_codec=h264"), "{h265}");
         assert!(cmd.contains("max_size=1280"));
         assert!(cmd.contains("max_fps=15"));
         assert!(!cmd.contains("send_frame_meta"));

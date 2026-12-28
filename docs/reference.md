@@ -93,7 +93,7 @@ Every route needs the token in `x-adboard-token` (a WebSocket sends it as the su
 | GET | `/api/sessions` · `/api/sessions/{id}` | signed in · View | State of the live streams, or of one (the page reads only the whole list) |
 | POST | `/api/sessions/{id}/start` | View | Start the phone's stream. The page has no call for it: opening the video socket starts it |
 | POST | `/api/sessions/{id}/stop` · `/api/sessions/{id}/restart` | Control | Stop it, or start it again. The page has no call for these either: **Reconnect video** sends the `reconnect` operation |
-| GET / POST | `/api/scrcpy/options` | signed in / Full Admin | Quality, audio and screen-off: `{targetIds, quality, audio, screenOff, maxSize?, videoBitRate?, maxFps?}`. The agent keeps one set for all its phones; the ones named restart or change at once, the others follow at their next start |
+| GET / POST | `/api/scrcpy/options` | signed in / Full Admin | Quality, audio and screen-off: `{targetIds, quality, audio, screenOff, maxSize?, videoBitRate?, maxFps?, codec?}` (`codec` is `h264` or `h265`; absent keeps it). The agent keeps one set for all its phones; the ones named restart or change at once, the others follow at their next start |
 
 ### Input
 
@@ -263,7 +263,7 @@ Details are in [auth.md](auth.md).
 | **Text** JSON | `VideoStatusFrame`: `stream`, `backend`, and optional `codec`, `codecString`, `width`, `height`, `framing` and `catchUp` (HEVC only: how many of the next pictures lead up to the current one) |
 | **Binary** | One **Annex-B** access unit (start-code NALs; keyframes carry their parameter sets): H264, or HEVC when `codec` says so |
 
-HEVC is only sent for an iPhone on iOS 27 and only to a page that opened the socket with `?codecs=hevc`; see [ios2.md](ios2.md#hevc-in-the-browser).
+HEVC is only sent for an iPhone on iOS 27 or an Android phone whose stream options say `codec: h265`, and only to a page that opened the socket with `?codecs=hevc`; see [ios2.md](ios2.md#hevc-in-the-browser).
 
 The UI decodes the frames with **WebCodecs** `VideoDecoder` and draws them on a canvas. Switching the active device only changes the video subscription, so agent sessions stay up.
 

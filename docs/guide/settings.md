@@ -80,6 +80,8 @@ It is greyed out when no phone can be resized. ADBoard remembers your choice onc
 
 Two other places set a size, for something else: a macro's **Set this macro's phones to …** changes only that macro's phones ([Macros](macros.md#settings)), and **Size of the new display** belongs to a virtual display and never changes the phone.
 
+**Video** chooses what the phones' encoders make: **H.264** (the default) or **H.265**, which looks the same at a lower bitrate and so helps over a slow connection or a proxy. Choosing it restarts the streams of the target phones. A browser that can decode H.265 gets the phone's own video; for any other the ADBoard computer converts it to H.264, which costs it processor time per phone and needs ffmpeg (**iPhone tools → Download** fetches it). Without ffmpeg, or on a phone that cannot make H.265, ADBoard uses H.264 and the stream's note says so. The stats line shows `hevc` or `h264`.
+
 The row of switches:
 
 - **Audio**: sends the phone's sound to your computer. If it cannot start, a note says why.

@@ -41,6 +41,7 @@ const DEFAULTS: ScrcpyOptionsPayload = {
   maxSize: 1280,
   videoBitRate: 4_000_000,
   maxFps: 30,
+  codec: "h264",
 };
 
 const listeners = new Set<() => void>();
@@ -61,6 +62,7 @@ function parseOpts(raw: string | null): ScrcpyOptionsPayload {
       maxSize: num(value.maxSize, CUSTOM_DEFAULTS.maxSize),
       videoBitRate: num(value.videoBitRate, CUSTOM_DEFAULTS.videoBitRate),
       maxFps: num(value.maxFps, CUSTOM_DEFAULTS.maxFps),
+      codec: value.codec === "h265" ? "h265" : "h264",
     };
   } catch {
     return DEFAULTS;

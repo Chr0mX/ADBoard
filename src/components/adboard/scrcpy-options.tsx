@@ -228,6 +228,23 @@ export function ScrcpyOptions({
             <option value="custom">Custom</option>
           </select>
         </label>
+        <label
+          className="flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)]/70 px-2"
+          title="H.265 uses less bandwidth at the same quality. A browser that cannot decode it gets it converted to H.264 on the ADBoard computer"
+        >
+          <span className="hidden text-meta text-[var(--pc-muted)] lg:inline">Video</span>
+          <select
+            aria-label="Video codec of the phones"
+            data-scrcpy-codec
+            disabled={disabled}
+            value={options.codec ?? "h264"}
+            onChange={(event) => change({ ...options, codec: event.target.value === "h265" ? "h265" : "h264" })}
+            className="h-8 bg-transparent text-xs text-[var(--pc-ink)] outline-none"
+          >
+            <option value="h264">H.264</option>
+            <option value="h265">H.265</option>
+          </select>
+        </label>
         {/* Its label always shows, on phones too: unlike the controls beside it, this one is not about the targets. */}
         <label
           className={cn(
@@ -358,8 +375,9 @@ export function ScrcpyOptions({
             changed={options.quality !== defaults.quality}
             name="Quality"
             to="Balanced"
-            onReset={() => change({ ...defaults, audio: options.audio, screenOff: options.screenOff })}
+            onReset={() => change({ ...defaults, audio: options.audio, screenOff: options.screenOff, codec: options.codec })}
           />
+          <SettingReset changed={(options.codec ?? "h264") !== "h264"} name="Video codec" to="H.264" onReset={() => change({ ...options, codec: "h264" })} />
           <SettingReset changed={options.audio !== defaults.audio} name="Audio" to="off" onReset={() => change({ ...options, audio: defaults.audio })} />
           <SettingReset
             changed={options.screenOff !== defaults.screenOff}

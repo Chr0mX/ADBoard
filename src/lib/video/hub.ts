@@ -1453,14 +1453,23 @@ class SharedStream {
     if (msg.resets) this.perf.agentResets = { ...msg.resets };
     if (msg.codec === "hevc" || msg.codec === "h264") this.setCodec(msg.codec);
     if (msg.codecString) this.codecString = msg.codecString;
+    if (typeof msg.catchUp === "number") {
+      // Whatever the decoder was at, the pictures from here on do not follow it.
+      this.catchUp = msg.catchUp;
+      this.catchUpSince = msg.catchUp > 0 ? performance.now() : null;
+      this.waitingForKeyframeConfig = true;
+      this.teardownDecoder();
+      this.gate = newDecodeGate();
+    }
     if (this.codec === "hevc") {
-      if (typeof msg.catchUp === "number") {
-        // Whatever the decoder was at, the pictures from here on do not follow it.
-        this.catchUp = msg.catchUp;
-        this.catchUpSince = msg.catchUp > 0 ? performance.now() : null;
-        this.waitingForKeyframeConfig = true;
-        this.teardownDecoder();
-        this.gate = newDecodeGate();
+      // A turned Android phone goes on in the same stream: a new size needs a new decoder at its keyframe.
+      if (msg.width && msg.height) {
+        if (this.pictureW > 0 && (msg.width !== this.pictureW || msg.height !== this.pictureH)) {
+          this.waitingForKeyframeConfig = true;
+          this.teardownDecoder();
+        }
+        this.pictureW = msg.width;
+        this.pictureH = msg.height;
       }
       if (msg.waitingForKeyframe === true) this.hevcSocket.heldBackSince ??= performance.now();
       else if (msg.waitingForKeyframe === false) this.hevcSocket.heldBackSince = null;
@@ -1536,6 +1545,7 @@ class SharedStream {
     }
 
     if (!annexBHasVcl(nals)) return;
+    const late = this.takeCatchUp();
     // Idle with no decoder (freed, or never needed): the SPS/PPS above is kept for the next keyframe, and
     // nothing is decoded. An agent that has not been told to stop (an older one) is simply not listened to.
     if (this.mode === "idle") {
@@ -1569,21 +1579,27 @@ class SharedStream {
 
     if (!this.sawKeyframe && !isKey) return;
     if (isKey) this.sawKeyframe = true;
-    this.decode(isKey, () => annexBToAvcc(nals));
+    this.decode(isKey, () => annexBToAvcc(nals), late);
   }
 
-  /** One whole picture as the iPhone encoded it. It goes to the decoder as it is. */
-  private onHevcUnit(buf: Uint8Array) {
-    const unit = hevcUnit(splitAnnexBNals(buf).map((nal) => nal.data[0]));
-    if (!unit.picture) return;
-    this.hevcSocket.firstUnitAt ??= performance.now();
-    this.hevcSocket.heldBackSince = null;
+  /** Is the next picture one that only brings the decoder up to date? Call it once for every picture. */
+  private takeCatchUp(): boolean {
     const left = this.catchUp;
     if (left > 0) this.catchUp -= 1;
     const late =
       this.catchUpSince !== null &&
       catchingUp({ left, queue: this.decoder?.decodeQueueSize ?? 0, drained: RESUME_QUEUE, sinceMs: performance.now() - this.catchUpSince });
     if (!late) this.catchUpSince = null;
+    return late;
+  }
+
+  /** One whole picture as the phone encoded it. It goes to the decoder as it is. */
+  private onHevcUnit(buf: Uint8Array) {
+    const unit = hevcUnit(splitAnnexBNals(buf).map((nal) => nal.data[0]));
+    if (!unit.picture) return;
+    this.hevcSocket.firstUnitAt ??= performance.now();
+    this.hevcSocket.heldBackSince = null;
+    const late = this.takeCatchUp();
     if (this.mode === "idle") {
       this.perf.dropped += 1;
       return;

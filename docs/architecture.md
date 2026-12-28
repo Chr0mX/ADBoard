@@ -27,6 +27,7 @@ Application
 │   ├── audio.rs            second scrcpy server (does not restart H264)
 │   ├── virtual_display.rs  which operation of a virtual display goes to its phone, to it, or nowhere
 │   ├── ios/                iPhones: WebDriverAgent (iOS 26 and older) and ios/native (iOS 27+)
+│   ├── hevc/               HEVC from a phone: passed to browsers that decode it, converted for the others
 │   └── adb.rs / device_ops.rs / device_info.rs / host_files.rs / app_controls.rs / logcat.rs
 ├── Automation
 │   ├── macro_runner/ + macro_automation.rs   touch macros, queue, schedules
