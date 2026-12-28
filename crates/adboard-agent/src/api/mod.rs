@@ -112,6 +112,16 @@ fn status_with_heartbeat(frame: &VideoStatusFrame) -> String {
     status_with_link(frame, None)
 }
 
+/// A status frame before the pictures since the last keyframe: the next `pictures` are not new, they bring this viewer
+/// to where the phone is. The page decodes all of them, however many wait.
+fn status_with_catch_up(frame: &VideoStatusFrame, pictures: usize) -> String {
+    let mut value = serde_json::from_str::<serde_json::Value>(&status_with_link(frame, None)).unwrap_or_default();
+    if let Some(map) = value.as_object_mut() {
+        map.insert("catchUp".into(), serde_json::json!(pictures));
+    }
+    value.to_string()
+}
+
 /// What one video socket has done, sent with its heartbeat so the page can tell where pictures stop: at the
 /// phone (`sourceFrames` still), in the agent (`sourceFrames` moves, `sentFrames` does not), or in the page
 /// (`sentFrames` moves, nothing arrives).

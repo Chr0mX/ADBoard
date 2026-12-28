@@ -20,6 +20,7 @@ import { agentBaseUrl, agentFetch, agentWsUrl, agentWsProtocols, forgetAgentToke
 import type { StreamStats } from "@/lib/devices/types";
 import { createFrameSlot } from "@/lib/video/frame-slot-core";
 import { fittedSize, nextCanvasSize } from "@/lib/video/canvas-size-core";
+import { HEVC_KEY, HEVC_PROBE, HEVC_QUERY, RESYNC_MESSAGE, TROUBLE_LIMIT, TROUBLE_MS, catchingUp, hevcFails, hevcUnit } from "@/lib/video/hevc";
 import { accelPreference, createErrorWindow, fallbackMode, parseAccelMode } from "@/lib/video/decoder-config-core";
 import {
   DEFAULT_BACKGROUND_POLICY,
@@ -115,6 +116,8 @@ export interface VideoStatusMessage {
   sentFrames?: number;
   heldBack?: number;
   waitingForKeyframe?: boolean;
+  /** HEVC: this many of the next pictures only bring the decoder to where the phone is. */
+  catchUp?: number;
 }
 
 export type VideoDecodeState =
@@ -163,6 +166,28 @@ function webCodecsSupported(): boolean {
     typeof window !== "undefined" &&
     typeof (window as unknown as { VideoDecoder?: unknown }).VideoDecoder === "function"
   );
+}
+
+type VideoCodec = "h264" | "hevc";
+
+/** Phones whose HEVC did not work in this page: they are asked for as H.264 until it is loaded again. */
+const hevcRefused = new Set<string>();
+let hevcProbe: Promise<boolean> | null = null;
+
+/** Can this browser decode an iPhone's own video? Asked once. Plain http:// has no WebCodecs, so never there. */
+function hevcDecodable(): Promise<boolean> {
+  if (!webCodecsSupported()) return Promise.resolve(false);
+  try {
+    if (window.localStorage.getItem(HEVC_KEY) === "off") return Promise.resolve(false);
+  } catch {
+    // no storage: find out as usual
+  }
+  // A browser that does not answer must not hold up the first picture: it gets H.264.
+  hevcProbe ??= withTimeout(VideoDecoder.isConfigSupported({ ...HEVC_PROBE }), 500).then(
+    (answer) => answer.supported === true,
+    () => false,
+  );
+  return hevcProbe;
 }
 
 function mseSupported(): boolean {
@@ -306,6 +331,15 @@ class SharedStream {
   private mse: MseH264Player | null = null;
   private description: Uint8Array | null = null;
   private codecString = "avc1.42E01E";
+  /** What the agent sends on this socket. HEVC only after this page asked for it. */
+  private codec: VideoCodec = "h264";
+  /** HEVC pictures still to come that are older than the phone's screen: all of them are decoded, however many wait. */
+  private catchUp = 0;
+  /** When they were announced; null once the decoder has worked them off. */
+  private catchUpSince: number | null = null;
+  private hevcTrouble = createErrorWindow(TROUBLE_LIMIT, TROUBLE_MS);
+  /** On this socket: when the first HEVC picture came, since when the agent holds them back, and what was decoded before. */
+  private hevcSocket: { firstUnitAt: number | null; heldBackSince: number | null; decodedBefore: number } = { firstUnitAt: null, heldBackSince: null, decodedBefore: 0 };
   private timestampUs = 0;
   private sawKeyframe = false;
   /** Cropped SPS size. A later SPS with different dimensions needs a new decoder. */
@@ -591,6 +625,10 @@ class SharedStream {
     } else {
       this.stall = { seen: this.auSeen, decoded: progress, since: now };
     }
+    if (this.codec === "hevc" && hevcFails({ now, ...this.hevcSocket, decoded: this.perf.decoded - this.hevcSocket.decodedBefore })) {
+      this.withoutHevc("no picture came of it");
+      return;
+    }
     this.checkHealth(now);
     const sample = this.meter;
     const seconds = Math.max(0.001, (now - sample.t) / 1000);
@@ -600,7 +638,7 @@ class SharedStream {
       bitrateKbps: (sample.bytes * 8) / 1000 / seconds,
       width: size?.width ?? 0,
       height: size?.height ?? 0,
-      codec: "h264",
+      codec: this.codec,
     };
     this.meter = { t: now, frames: 0, bytes: 0 };
     const prev = statsBySerial.get(this.serial);
@@ -609,7 +647,8 @@ class SharedStream {
       Math.round(prev.fps) === Math.round(next.fps) &&
       Math.round(prev.bitrateKbps) === Math.round(next.bitrateKbps) &&
       prev.width === next.width &&
-      prev.height === next.height
+      prev.height === next.height &&
+      prev.codec === next.codec
     ) {
       return;
     }
@@ -733,12 +772,17 @@ class SharedStream {
    * encoder, so asks are rationed (`keyframeAskDue`) and counted by reason.
    */
   private askKeyframe(reason: KeyframeReason, force = false) {
-    if (this.state.status?.backend !== "scrcpy") return;
+    if (this.state.status?.backend !== "scrcpy" && this.codec !== "hevc") return;
     const now = Date.now();
     if (!keyframeAskDue(now, this.lastKeyframeAsk, force)) return;
     this.lastKeyframeAsk = now;
     this.perf.keyframeAsks += 1;
     this.perf.keyframeAsksBy[reason] = (this.perf.keyframeAsksBy[reason] ?? 0) + 1;
+    if (this.codec === "hevc") {
+      // Only this viewer starts over, so it is asked for on its own socket.
+      if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(RESYNC_MESSAGE);
+      return;
+    }
     void postVideoRefresh([this.serial], reason).catch(() => {});
   }
 
@@ -894,6 +938,8 @@ class SharedStream {
       lastMessageAgoMs: this.lastMessageAt > 0 ? Math.round(now - this.lastMessageAt) : null,
       heartbeatSeconds: this.heartbeatSeconds,
       path: this.mse ? "mse" : webCodecsSupported() ? "webcodecs" : "none",
+      codec: this.codec,
+      catchUp: this.catchUp,
       decoder: this.decoder ? this.decoder.state : "none",
       decodeQueue: this.decoder ? this.decoder.decodeQueueSize : 0,
       sawKeyframe: this.sawKeyframe,
@@ -960,10 +1006,11 @@ class SharedStream {
     this.perf.decoderRecoveries += 1;
     this.reportProblem("decoder-rebuilt");
     this.decoderRecovered = true;
+    if (this.troubleWithHevc("the decoder had to be rebuilt")) return;
     // A decoder that takes frames and never answers (a hung hardware decoder: no error, just nothing) is not
     // helped by another of the same kind. After two empty rebuilds, try the next kind (software).
     this.emptyRebuilds += 1;
-    if (!this.mse && this.emptyRebuilds >= 2) {
+    if (!this.mse && this.codec === "h264" && this.emptyRebuilds >= 2) {
       const next = fallbackMode(this.accel);
       if (next !== this.accel) {
         console.warn("[video] the decoder produces nothing; using the software decoder for", this.serial);
@@ -1119,7 +1166,42 @@ class SharedStream {
     if (!this.closed) this.setState({ decodeState: "waiting", error: reason });
   }
 
-  private createDecoder(desc: Uint8Array, codec: string) {
+  /** Open this phone's stream again as H.264, which the agent then converts. */
+  private withoutHevc(why: string) {
+    if (this.closed || hevcRefused.has(this.serial)) return;
+    hevcRefused.add(this.serial);
+    console.info(`[adboard video] ${this.serial}: HEVC does not work here (${why}); asking for H.264`);
+    this.reportProblem("hevc-given-up", { why, codecString: this.codecString });
+    this.disconnect(`HEVC given up: ${why}`);
+    this.backoff.reset();
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(this.connect, 50);
+  }
+
+  /** Something went wrong with HEVC that can be put right. Too often, and it is given up: true. */
+  private troubleWithHevc(why: string): boolean {
+    if (this.codec !== "hevc" || !this.hevcTrouble.note(Date.now())) return false;
+    this.withoutHevc(`${why}, too often`);
+    return true;
+  }
+
+  /** The agent changed what it sends (an iPhone whose own stream became ready, or was replaced). */
+  private setCodec(codec: VideoCodec) {
+    if (this.codec === codec) return;
+    this.codec = codec;
+    this.teardownDecoder();
+    this.description = null;
+    this.waitingForKeyframeConfig = false;
+    this.lastParamSets = null;
+    this.pictureW = this.pictureH = 0;
+    this.catchUp = 0;
+    this.catchUpSince = null;
+    this.gate = newDecodeGate();
+    this.hevcSocket = { firstUnitAt: null, heldBackSince: null, decodedBefore: this.perf.decoded };
+  }
+
+  /** `desc` null: HEVC in Annex B, whose keyframes carry their own parameter sets. */
+  private createDecoder(desc: Uint8Array | null, codec: string) {
     this.teardownDecoder();
     this.perf.decoderBuilds += 1;
     this.waitingForKeyframeConfig = false;
@@ -1161,6 +1243,10 @@ class SharedStream {
         this.perf.decoderErrors += 1;
         console.warn("[video] decoder error", err);
         if (this.decoder === decoder) {
+          if (this.codec === "hevc" && err.name === "NotSupportedError") {
+            this.withoutHevc(`this browser does not decode ${codec}`);
+            return;
+          }
           this.noteDecoderError();
           this.markBroken("Recovering decode…");
         }
@@ -1168,13 +1254,13 @@ class SharedStream {
     });
     decoder.configure({
       codec,
-      description: desc,
+      ...(desc ? { description: desc } : {}),
       optimizeForLatency: true,
       hardwareAcceleration: accelPreference(this.accel),
     });
     this.perf.decoder = this.accel;
     this.decoder = decoder;
-    if (perfTiming && hardwareDecoderSupported === null) {
+    if (desc && perfTiming && hardwareDecoderSupported === null) {
       hardwareDecoderSupported = false;
       void VideoDecoder.isConfigSupported({ codec, description: desc, hardwareAcceleration: "prefer-hardware" })
         .then((result) => {
@@ -1186,6 +1272,11 @@ class SharedStream {
 
   /** A decoder kind that keeps failing is swapped for the software decoder. */
   private noteDecoderError() {
+    if (this.codec === "hevc") {
+      // The next keyframe may be far away: ask to start over, unless that has not helped.
+      if (!this.troubleWithHevc("decoder errors")) this.askKeyframe("recover", true);
+      return;
+    }
     if (!this.decoderErrors.note(Date.now())) return;
     const next = fallbackMode(this.accel);
     if (next !== this.accel) {
@@ -1251,6 +1342,11 @@ class SharedStream {
     this.setState({ decodeState: "connecting" });
     this.description = null;
     this.waitingForKeyframeConfig = false;
+    this.codec = "h264";
+    this.catchUp = 0;
+    this.catchUpSince = null;
+    this.hevcTrouble.reset();
+    this.hevcSocket = { firstUnitAt: null, heldBackSince: null, decodedBefore: this.perf.decoded };
     // A new socket owes nothing to the one before it.
     this.socketVideo = newSocketVideoState();
     this.socketInstance = null;
@@ -1261,9 +1357,9 @@ class SharedStream {
     this.perf.agentSourceIdleMs = null;
     this.heartbeatSeconds = null;
     this.lastMessageAt = performance.now();
-    void agentWsUrl(`/ws/devices/${encodeURIComponent(this.serial)}/video`)
-      .then((url) => {
-        if (generation === this.generation) this.bindSocket(url, generation);
+    void Promise.all([agentWsUrl(`/ws/devices/${encodeURIComponent(this.serial)}/video`), hevcRefused.has(this.serial) ? false : hevcDecodable()])
+      .then(([url, hevc]) => {
+        if (generation === this.generation) this.bindSocket(hevc ? url + HEVC_QUERY : url, generation);
       })
       .catch(() => {
         forgetAgentToken();
@@ -1355,7 +1451,20 @@ class SharedStream {
     // does not ask too, so a new socket costs the phone's encoder one restart, not two.
     this.socketVideo = onStatusFrame(this.socketVideo, msg.backend);
     if (msg.resets) this.perf.agentResets = { ...msg.resets };
+    if (msg.codec === "hevc" || msg.codec === "h264") this.setCodec(msg.codec);
     if (msg.codecString) this.codecString = msg.codecString;
+    if (this.codec === "hevc") {
+      if (typeof msg.catchUp === "number") {
+        // Whatever the decoder was at, the pictures from here on do not follow it.
+        this.catchUp = msg.catchUp;
+        this.catchUpSince = msg.catchUp > 0 ? performance.now() : null;
+        this.waitingForKeyframeConfig = true;
+        this.teardownDecoder();
+        this.gate = newDecodeGate();
+      }
+      if (msg.waitingForKeyframe === true) this.hevcSocket.heldBackSince ??= performance.now();
+      else if (msg.waitingForKeyframe === false) this.hevcSocket.heldBackSince = null;
+    }
     if (msg.width && msg.height && msg.width > 0 && msg.height > 0) {
       this.publishSize(msg.width, msg.height, "status");
     }
@@ -1388,6 +1497,11 @@ class SharedStream {
       this.gate.dropping = true;
       this.gate.dropped += 1;
       this.perf.dropped += 1;
+      return;
+    }
+
+    if (this.codec === "hevc") {
+      this.onHevcUnit(buf);
       return;
     }
 
@@ -1455,14 +1569,50 @@ class SharedStream {
 
     if (!this.sawKeyframe && !isKey) return;
     if (isKey) this.sawKeyframe = true;
+    this.decode(isKey, () => annexBToAvcc(nals));
+  }
 
+  /** One whole picture as the iPhone encoded it. It goes to the decoder as it is. */
+  private onHevcUnit(buf: Uint8Array) {
+    const unit = hevcUnit(splitAnnexBNals(buf).map((nal) => nal.data[0]));
+    if (!unit.picture) return;
+    this.hevcSocket.firstUnitAt ??= performance.now();
+    this.hevcSocket.heldBackSince = null;
+    const left = this.catchUp;
+    if (left > 0) this.catchUp -= 1;
+    const late =
+      this.catchUpSince !== null &&
+      catchingUp({ left, queue: this.decoder?.decodeQueueSize ?? 0, drained: RESUME_QUEUE, sinceMs: performance.now() - this.catchUpSince });
+    if (!late) this.catchUpSince = null;
+    if (this.mode === "idle") {
+      this.perf.dropped += 1;
+      return;
+    }
+    if (unit.key) this.perf.keyframesReceived += 1;
+    if (this.waitingForKeyframeConfig || !this.decoder || this.decoder.state !== "configured") {
+      // The status frame before it named the codec.
+      if (!unit.key || !/^h(ev|vc)1\./.test(this.codecString)) return;
+      try {
+        this.createDecoder(null, this.codecString);
+      } catch (error) {
+        this.withoutHevc(error instanceof Error ? error.message : `this browser does not decode ${this.codecString}`);
+        return;
+      }
+    }
+    if (!this.sawKeyframe && !unit.key) return;
+    if (unit.key) this.sawKeyframe = true;
+    this.decode(unit.key, () => buf, late);
+  }
+
+  /** Give one picture to the decoder. `late`: it is still being brought up to date, so a full queue drops nothing. */
+  private decode(isKey: boolean, bytes: () => Uint8Array, late = false) {
     const decoder = this.decoder;
     // Never feed a closed/broken decoder.
     if (!decoder || decoder.state !== "configured") return;
 
     // Back-pressure: a decoder that can't keep up (or a hidden page) drops
     // frames until a keyframe instead of queueing them without bound.
-    const verdict = admitFrame(this.gate, {
+    const verdict = late ? "decode" : admitFrame(this.gate, {
       isKey,
       queueSize: decoder.decodeQueueSize,
       hidden: false, // an idle stream never gets here: it was dropped before parsing
@@ -1471,6 +1621,7 @@ class SharedStream {
     if (verdict === "drop-ask-keyframe") {
       this.perf.backlogEpisodes += 1;
       this.reportProblem("decode-backlog", { decodeQueue: decoder.decodeQueueSize });
+      if (this.troubleWithHevc("the decoder cannot keep up")) return;
       this.backlogAskPending = true;
     }
     // Ask only once the backlog has drained: a keyframe asked for while the decoder is still behind arrives into a
@@ -1484,12 +1635,10 @@ class SharedStream {
       return;
     }
 
-    const avcc = annexBToAvcc(nals);
-    if (avcc.byteLength === 0) return;
+    const data = bytes();
+    if (data.byteLength === 0) return;
     try {
-      decoder.decode(
-        new EncodedVideoChunk({ type: isKey ? "key" : "delta", timestamp: this.timestampUs, data: avcc }),
-      );
+      decoder.decode(new EncodedVideoChunk({ type: isKey ? "key" : "delta", timestamp: this.timestampUs, data }));
       if (isKey) {
         this.keyTimestamps.add(this.timestampUs);
         // A decoder that never answers must not grow this without bound.
@@ -1573,6 +1722,9 @@ export interface VideoPipelineState {
   lastMessageAgoMs: number | null;
   heartbeatSeconds: number | null;
   path: "webcodecs" | "mse" | "none";
+  codec: "h264" | "hevc";
+  /** HEVC pictures still to come that only lead up to the current one. */
+  catchUp: number;
   /** WebCodecs decoder state: "configured", "unconfigured", "closed", or "none". */
   decoder: string;
   decodeQueue: number;

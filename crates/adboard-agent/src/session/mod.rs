@@ -22,7 +22,7 @@ use crate::scrcpy_video::{
 };
 use crate::video::{
     h264_status_for_session, should_use_testpattern, start_scrcpy_fixture_pump,
-    start_testpattern_pump, VideoHub, VideoPump, VideoSourceKind, TESTPATTERN_CODEC_STRING,
+    start_testpattern_pump, Lane, VideoHub, VideoPump, VideoSourceKind, TESTPATTERN_CODEC_STRING,
     TESTPATTERN_HEIGHT, TESTPATTERN_WIDTH,
 };
 use adboard_protocol::{
@@ -360,6 +360,11 @@ impl SessionManager {
     }
 
     pub async fn video_status_frame(&self, serial: &str) -> VideoStatusFrame {
+        self.video_status_frame_on(serial, Lane::H264).await
+    }
+
+    /// The status as the viewers of one lane should see it.
+    pub async fn video_status_frame_on(&self, serial: &str, lane: Lane) -> VideoStatusFrame {
         let session = self
             .get_session(serial)
             .await
@@ -369,13 +374,23 @@ impl SessionManager {
                 note: self.stub_note(),
                 backend: self.backend_label().into(),
             });
-        self.enrich_video_status(&session).await
+        self.enrich_video_status(&session, lane).await
     }
 
-    async fn enrich_video_status(&self, session: &SessionStatus) -> VideoStatusFrame {
+    /// Where a viewer that can decode HEVC belongs now; `None` while nothing streams.
+    pub async fn video_lane(&self, serial: &str) -> Option<Lane> {
+        let guard = self.sessions.read().await;
+        let live = guard.get(serial).filter(|live| live.info.stream == StreamState::Streaming)?;
+        live.video.as_ref().map(|pump| if pump.lanes().is_some() { Lane::Hevc } else { Lane::H264 })
+    }
+
+    pub async fn enrich_video_status(&self, session: &SessionStatus, lane: Lane) -> VideoStatusFrame {
         let guard = self.sessions.read().await;
         if let Some(live) = guard.get(&session.serial) {
             if let Some(ref pump) = live.video {
+                if let Some(lanes) = pump.lanes() {
+                    return lanes.frame(session, lane);
+                }
                 return h264_status_for_session(
                     &session.serial,
                     session.stream,
@@ -427,6 +442,12 @@ impl SessionManager {
         }
 
         if use_pattern {
+            if crate::ios::is_ios_serial(serial) && crate::ios::native::mock_feed::wanted() {
+                return match crate::ios::native::mock_feed::of(serial) {
+                    Ok(feed) => self.start_ios_source(serial, IosSource::Native(feed), crate::video::ffmpeg_binary(), 30).await,
+                    Err(why) => self.set_status(serial, StreamState::Error, why).await,
+                };
+            }
             return self.start_testpattern(serial).await;
         }
 
@@ -517,14 +538,20 @@ impl SessionManager {
             (Step::Ready, None, Some(port)) => IosSource::Mjpeg(port),
             _ => return self.ios_not_ready(serial, &state).await,
         };
+        self.start_ios_source(serial, source, crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir()), crate::ios::video::MjpegSettings::from_env().fps).await
+    }
+
+    async fn start_ios_source(&self, serial: &str, source: IosSource, ffmpeg: Option<PathBuf>, fps: u32) -> SessionStatus {
+        if let (IosSource::Native(feed), true) = (&source, crate::ios::native::passthrough::enabled()) {
+            return self.start_passthrough(serial, feed.clone(), ffmpeg, fps).await;
+        }
         let backend_label = if matches!(source, IosSource::Native(_)) { "ios-native" } else { "ios-mjpeg" };
-        let Some(ffmpeg) = crate::ios::tools::ffmpeg_path(&crate::paths::ios_tools_dir()) else {
+        let Some(ffmpeg) = ffmpeg else {
             return self
                 .ios_start_failed(serial, "ffmpeg was not found. Settings > iPhone tools > Download ffmpeg".into())
                 .await;
         };
         self.set_status(serial, StreamState::Starting, "starting the iPhone picture".into()).await;
-        let fps = crate::ios::video::MjpegSettings::from_env().fps;
         let started = match source {
             IosSource::Native(feed) => crate::ios::native::transcode::start_hevc_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, feed, fps).await,
             IosSource::Mjpeg(port) => crate::ios::video::start_ios_pump(self.video_hub.clone(), serial.to_string(), &ffmpeg, port, fps).await,
@@ -558,6 +585,22 @@ impl SessionManager {
             }
             Err(e) => self.ios_start_failed(serial, format!("iPhone picture failed: {e}")).await,
         }
+    }
+
+    /// The phone's own HEVC for viewers that can decode it; ffmpeg only runs for the others.
+    async fn start_passthrough(&self, serial: &str, feed: Arc<crate::ios::native::feed::HevcFeed>, ffmpeg: Option<PathBuf>, fps: u32) -> SessionStatus {
+        let pump = crate::ios::native::passthrough::start(self.video_hub.clone(), serial.to_string(), ffmpeg, feed, fps);
+        if let Ok(mut failed) = self.start_failed.lock() {
+            failed.remove(serial);
+        }
+        let info = SessionStatus { serial: serial.to_string(), stream: StreamState::Streaming, note: "iPhone HEVC".into(), backend: "ios-native".into() };
+        self.sessions.write().await.insert(
+            serial.to_string(),
+            LiveSession { info: info.clone(), child: None, video: Some(pump), forward_port: None, server_log: None, control: None, audio_child: None, audio_port: None },
+        );
+        info!(serial, "iPhone session streaming");
+        self.publish_video_status(&info).await;
+        info
     }
 
     async fn start_scrcpy(&self, serial: &str) -> SessionStatus {
@@ -1407,8 +1450,10 @@ impl SessionManager {
     }
 
     async fn publish_video_status(&self, session: &SessionStatus) {
-        let frame = self.enrich_video_status(session).await;
-        self.video_hub.publish_status(&session.serial, frame).await;
+        for lane in [Lane::H264, Lane::Hevc] {
+            let frame = self.enrich_video_status(session, lane).await;
+            self.video_hub.publish_status_on(&session.serial, lane, frame).await;
+        }
     }
 
     pub async fn inject_tap(&self, serial: &str, tap: &MappedTap) -> InjectResult {
@@ -1821,10 +1866,11 @@ impl SessionManager {
                     }
                     if live.info.stream == StreamState::Streaming {
                         live.info.stream = StreamState::Error;
-                        live.info.note = session_failure_note(
-                            "the video stream ended (the scrcpy video socket closed)",
-                            live.server_log.as_ref(),
-                        );
+                        live.info.note = if live.info.backend == "ios-native" {
+                            "the iPhone's video ended (it turned, or it was disconnected)".into()
+                        } else {
+                            session_failure_note("the video stream ended (the scrcpy video socket closed)", live.server_log.as_ref())
+                        };
                         changed.push(live.info.clone());
                     }
                 }

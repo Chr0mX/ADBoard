@@ -50,8 +50,9 @@ export function useMovable(part: ToolsPart, band: ToolsBand | null, box: RefObje
       drag.current = null;
       if (!now?.moved || now.id !== event.pointerId) return;
       justMoved.current = true;
-      // Where it ended up, which is not under the finger when something was in the way.
-      if (box.current) save(box.current.getBoundingClientRect().top);
+      // From the finger, not from the page: the last move may not be drawn yet. What is in the way there is stepped
+      // around when it is drawn.
+      if (band && box.current) save(clampTop(now.startTop + event.clientY - now.startY, band, box.current.offsetHeight));
       setDragged(null);
     },
     onPointerCancel: () => {

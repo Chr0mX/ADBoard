@@ -68,11 +68,12 @@ More flags the agent reads (checked against `crates/adboard-agent/src`):
 | `ADBOARD_ADB_TRACK` | on | `0` / `off` turns off the `adb track-devices` stream (the poll then runs alone, every 2 s) |
 | `ADBOARD_ADB_TRACK_ADDR` | `127.0.0.1:5037` (or `ANDROID_ADB_SERVER_PORT`) | Where the adb server listens, for the `track-devices` stream |
 | `ADBOARD_IOS_BACKEND` | by iOS version | `native` or `legacy` forces how every iPhone is driven ([ios2.md](ios2.md)) |
+| `ADBOARD_IOS_PASSTHROUGH` | on | `0` converts every iPhone's video to H.264, also for browsers that can decode its HEVC ([ios2.md](ios2.md#hevc-in-the-browser)) |
 | `ADBOARD_IOS_FPS` / `_SCALE` / `_QUALITY` | `30` / `70` / `60` | The picture WebDriverAgent is asked for ([ios.md](ios.md#the-picture)) |
 | `ADBOARD_IOS_TOOLS` / `ADBOARD_IOS_PYTHON` | `tools/ios` in the data folder / its own environment | Folder of the iPhone tools; a Python of your own with pymobiledevice3 |
 | `ADBOARD_USBMUXD_ADDRESS` | `/var/run/usbmuxd`, on Windows `127.0.0.1:27015` | Where the **Settings → iPhone tools** check looks for Apple's USB service (`unix:/path` or `ip:port`). It changes that check only |
 
-Testing only: `ADBOARD_MOCK_COUNT` (number of mock phones), `ADBOARD_MOCK_IOS=1` (add a mock iPhone), `ADBOARD_ICON_FIXTURE_APK` (read every app's icon and name from this APK), `ADBOARD_MOCK_VITALS=1` (change one mock phone's CPU every 2 s), `ADBOARD_TESTPATTERN_FPS` (test pattern frame rate), `ADBOARD_QUIET_MIN_SECS` and `ADBOARD_QUIET_TICK_MS` (shorten the Quiet Mode Loop's minimum quiet time and its check period).
+Testing only: `ADBOARD_MOCK_COUNT` (number of mock phones), `ADBOARD_MOCK_IOS=1` (add a mock iPhone; `hevc` gives it the video of one on iOS 27, needs an ffmpeg with x265), `ADBOARD_ICON_FIXTURE_APK` (read every app's icon and name from this APK), `ADBOARD_MOCK_VITALS=1` (change one mock phone's CPU every 2 s), `ADBOARD_TESTPATTERN_FPS` (test pattern frame rate), `ADBOARD_QUIET_MIN_SECS` and `ADBOARD_QUIET_TICK_MS` (shorten the Quiet Mode Loop's minimum quiet time and its check period).
 
 ## API surface
 
@@ -247,7 +248,7 @@ Details are in [auth.md](auth.md).
 |---|---|---|
 | `/ws` | signed in | The page's live feed, JSON with a `type`: `devices`, `device_updated`, `hosts`, `session_updated`, `clipboard`, `macro_flow`, and for admins `tap_result`, `nav_result`, `notice`. `/ws/events` is the same socket under an older name; nothing in ADBoard opens it |
 | `/ws/agent` | `ADBOARD_TOKEN` | Agent registration / heartbeats / command proxy |
-| `/ws/devices/{id}/video` | View | Status JSON + Annex-B H264; remote proxied via agent `http_base` ([below](#video-h264-over-websocket)) |
+| `/ws/devices/{id}/video` | View | Status JSON + Annex-B H264, or an iPhone's own HEVC with `?codecs=hevc` ([ios2.md](ios2.md#hevc-in-the-browser)); remote proxied via agent `http_base` ([below](#video-h264-over-websocket)) |
 | `/ws/devices/{id}/audio` | View | The phone's sound while **Audio** is on. Text: status JSON (`stream`, `note`, `codec`, `sampleRate`, `channels`, `framing`, `description` with the Opus header). Binary: 8 bytes big-endian time in µs, then one Opus packet |
 | `/ws/devices/{id}/logcat` | Full Admin | Live logcat: first message `{package, level}`, then `{lines}` batches (proxied) |
 
@@ -259,8 +260,10 @@ Details are in [auth.md](auth.md).
 
 | Frame | Meaning |
 |---|---|
-| **Text** JSON | `VideoStatusFrame`: `stream`, `backend`, and optional `codec`, `codecString`, `width`, `height` and `framing` |
-| **Binary** | One **Annex-B** H264 access unit (start-code NALs; keyframes carry SPS/PPS + IDR) |
+| **Text** JSON | `VideoStatusFrame`: `stream`, `backend`, and optional `codec`, `codecString`, `width`, `height`, `framing` and `catchUp` (HEVC only: how many of the next pictures lead up to the current one) |
+| **Binary** | One **Annex-B** access unit (start-code NALs; keyframes carry their parameter sets): H264, or HEVC when `codec` says so |
+
+HEVC is only sent for an iPhone on iOS 27 and only to a page that opened the socket with `?codecs=hevc`; see [ios2.md](ios2.md#hevc-in-the-browser).
 
 The UI decodes the frames with **WebCodecs** `VideoDecoder` and draws them on a canvas. Switching the active device only changes the video subscription, so agent sessions stay up.
 
@@ -274,7 +277,7 @@ Each phone's scrcpy control socket carries touches, keys, text, clipboard and ke
 
 `POST /api/diagnostics/video-snapshot` takes a page's rolling video history (`trigger`, `page`, `link`, `pageEvents`, `perf`, `streams` with `samples` and `events`, at most 512 KB), adds the agent's side (`agent.sockets`: every open video socket or controller relay with `framesSent`, `lastFrameAgoMs`, `waitingForKeyframe`, `heldBack`, `lagged`; `agent.phones`: per phone the current producer and session state and a 15 s history), writes it to `logs/video-diagnostics-<UTC>-<trigger>.json`, next to `adboard.log` (the newest 50 snapshots are kept; other files in `logs/` are not touched) and answers `{"path": ...}`. Nothing in the page sends it any more (the automatic all-tiles-stalled save and `__adboardVideoDiagnostics()` were removed), so no new snapshot files are written.
 
-`POST /api/diagnostics/video` takes a page's report of a video problem (`serial`, `event`, `pipeline`, `counters`, `lastClose`, ...). The agent logs it as one `WARN` line, `page reports a video problem`, at most 4000 bytes with the pipeline first, and does nothing else with it. Events: `pictures-arrive-none-shown`, `decode-backlog`, `decoder-rebuilt`, `decoder-fallback`, `mse-stalled`, `no-heartbeat`, `socket-closed`, and `health-not-rendering`, `health-page-dropping`, `health-agent-holding` (the page's picture check found that stage stopped and repaired it); each at most once per phone every 15 s.
+`POST /api/diagnostics/video` takes a page's report of a video problem (`serial`, `event`, `pipeline`, `counters`, `lastClose`, ...). The agent logs it as one `WARN` line, `page reports a video problem`, at most 4000 bytes with the pipeline first, and does nothing else with it. Events: `pictures-arrive-none-shown`, `decode-backlog`, `decoder-rebuilt`, `decoder-fallback`, `hevc-given-up` (with `why`), `mse-stalled`, `no-heartbeat`, `socket-closed`, and `health-not-rendering`, `health-page-dropping`, `health-agent-holding` (the page's picture check found that stage stopped and repaired it); each at most once per phone every 15 s.
 
 The video heartbeat (a status frame every 5 s) also carries `instance` (the agent process), `sourceFrames` (pictures the phone has produced), `sourceIdleMs` (since the last one), `sentFrames` (pictures sent on this socket), `heldBack`, `waitingForKeyframe`, and `resets`: the phone's keyframe resets (`sent`, `merged` into one outstanding, `expired` deadlines, `escalated` stream restarts, the `outstandingAttempt`, and `lastLatencyMs` from a reset to its keyframe). The page uses them to tell a still screen from an agent that holds a socket back.
 

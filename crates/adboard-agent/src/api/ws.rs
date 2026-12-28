@@ -2,9 +2,14 @@
 use super::*;
 use super::live::{event_frame, snapshot_frames, watched, Live};
 use crate::access::Level;
+use crate::video::Lane;
 
 /// Largest message a browser may send on a socket (commands, a logcat filter, a keyframe request).
 const CLIENT_FRAME_LIMIT: usize = 256 * 1024;
+/// A page whose HEVC decoder lost the thread gets the pictures since the last keyframe again when they are this few
+/// (1.5 s at 60 pictures a second); otherwise the phone is asked for a new keyframe first, and given this long.
+const SHORT_CATCH_UP: usize = 90;
+const KEYFRAME_PATIENCE: std::time::Duration = std::time::Duration::from_millis(1200);
 /// Largest message an agent may send (its phone list and stream sessions).
 const AGENT_FRAME_LIMIT: usize = 8 * 1024 * 1024;
 
@@ -85,9 +90,10 @@ pub(super) async fn ws_video_upgrade(
     uri: axum::http::Uri,
 ) -> impl IntoResponse {
     let live = live_for(&ctx, &headers, &uri);
+    let hevc = wants_hevc(uri.query());
     ws.protocols([WS_PROTOCOL, LEGACY_WS_PROTOCOL]).max_message_size(CLIENT_FRAME_LIMIT).max_frame_size(CLIENT_FRAME_LIMIT).on_upgrade(move |socket| {
         let (watch_state, key) = (state.clone(), serial.clone());
-        watched(live, watch_state, key, Level::View, handle_video_socket(socket, state, serial))
+        watched(live, watch_state, key, Level::View, handle_video_socket(socket, state, serial, hevc))
     })
 }
 
@@ -605,9 +611,10 @@ pub(super) async fn handle_agent_frame(
     Ok(())
 }
 
-/// Video WS: text = VideoStatusFrame JSON; binary = Annex-B H264 access units.
+/// Video WS: text = VideoStatusFrame JSON; binary = Annex-B access units, H264 unless the status says `hevc`.
 /// Local serials pump from the video hub; remote serials are proxied via the agent's http_base.
-pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_or_serial: String) {
+/// `hevc`: the page can decode HEVC, which only an iPhone's own stream is (see `ios::native::passthrough`).
+pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_or_serial: String, hevc: bool) {
     let (mut sender, mut receiver) = socket.split();
 
     let serial = match state.resolve_serial(&id_or_serial).await {
@@ -635,7 +642,9 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
         match state.remote_http_base(&host_id).await {
             Some(base) => {
                 info!(%serial, %host_id, %base, "proxying video WS to agent");
-                proxy_remote_stream(sender, receiver, &base, &serial, "video", state.api_token())
+                // An agent from before HEVC ignores what is behind the `?` and sends H.264.
+                let channel = if hevc { "video?codecs=hevc" } else { "video" };
+                proxy_remote_stream(sender, receiver, &base, &serial, channel, state.api_token())
                     .await;
             }
             None => {
@@ -686,7 +695,10 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
         return;
     }
 
-    let frame = state.inner.sessions.video_status_frame(&serial).await;
+    // Only an iPhone can change lanes: when its native stream is ready, or when WebDriverAgent takes over.
+    let hevc = hevc && crate::ios::is_ios_serial(&serial);
+    let mut lane = if hevc { state.inner.sessions.video_lane(&serial).await.unwrap_or(Lane::Hevc) } else { Lane::H264 };
+    let frame = state.inner.sessions.video_status_frame_on(&serial, lane).await;
     if sender
         .send(Message::Text(status_with_heartbeat(&frame).into()))
         .await
@@ -696,8 +708,7 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
     }
 
     let hub = state.video_hub();
-    let mut video_rx = hub.subscribe(&serial).await;
-    let replay = hub.replay_access_units(&serial).await;
+    let (replay, mut video_rx) = hub.join(&serial, lane).await;
     // A cached IDR is from earlier in the GOP. Predicted frames after it were
     // not encoded from that IDR, and the browser paints them solid green until
     // Refresh (`RESET_VIDEO`). Hold this socket on the next IDR and ask for one.
@@ -755,6 +766,8 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
     // The page says whether this viewer wants pictures (it went idle: hidden, or out of sight). The socket,
     // its pings and its heartbeats are unaffected; only the pictures stop, and start again with a keyframe.
     let (viewer_tx, mut viewer_rx) = tokio::sync::watch::channel(true);
+    let resync = Arc::new(tokio::sync::Notify::new());
+    let resync_asked = resync.clone();
 
     let mut send_task = tokio::spawn(async move {
         // A write that cannot finish (the browser froze or the connection is half open) ends this
@@ -767,15 +780,24 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
             };
         }
         let outcome: Option<CloseReason> = 'session: {
+            // HEVC: with nothing to start from, the first picture has to be a keyframe, and the phone is asked for one.
+            let mut wait_for_key = scrcpy_live || (lane == Lane::Hevc && replay.is_empty());
+            if lane == Lane::Hevc {
+                if replay.is_empty() {
+                    ask_keyframe(&sessions_lag, &serial_lag, "connect");
+                } else {
+                    let frame = sessions_lag.video_status_frame_on(&serial_lag, lane).await;
+                    put!('session, Message::Text(super::status_with_catch_up(&frame, replay.len()).into()));
+                }
+            }
             for au in replay {
                 put!('session, Message::Binary(au));
                 link_send.note_frame(connected_at);
             }
             // Scrcpy sockets always wait: the replayed IDR must not be followed by
             // later P-frames. The keyframe requested above ends the wait.
-            let mut wait_for_key = scrcpy_live;
             // While the socket holds back delta frames it shows nothing new: how long, and how many it dropped.
-            let mut waiting_since = scrcpy_live.then(std::time::Instant::now);
+            let mut waiting_since = wait_for_key.then(std::time::Instant::now);
             let mut held_back = 0u32;
             let mut stall_asked_at: Option<std::time::Instant> = None;
             let mut viewer_active = true;
@@ -785,8 +807,43 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
             let mut keepalive = ws_keepalive();
             let mut heartbeat = video_heartbeat();
             let mut last_lag_reset: Option<std::time::Instant> = None;
+            // Start over on a lane: its status, the pictures since the last keyframe, then the live ones.
+            macro_rules! enter {
+                ($next:expr, $why:literal) => {{
+                    lane = $next;
+                    let frame = sessions_lag.video_status_frame_on(&serial_lag, lane).await;
+                    let (replay, rx) = hub_lag.join(&serial_lag, lane).await;
+                    video_rx = rx;
+                    put!('session, Message::Text(super::status_with_catch_up(&frame, if lane == Lane::Hevc { replay.len() } else { 0 }).into()));
+                    wait_for_key = lane == Lane::Hevc && replay.is_empty();
+                    waiting_since = wait_for_key.then(std::time::Instant::now);
+                    stall_asked_at = None;
+                    held_back = 0;
+                    link_send.waiting.store(wait_for_key, std::sync::atomic::Ordering::Relaxed);
+                    debug!(serial = %serial_log, ?lane, pictures = replay.len(), why = $why, "video socket starts over");
+                    if wait_for_key {
+                        ask_keyframe(&sessions_lag, &serial_lag, $why);
+                    }
+                    for au in replay {
+                        put!('session, Message::Binary(au));
+                        link_send.note_frame(connected_at);
+                    }
+                }};
+            }
             loop {
                 tokio::select! {
+                    _ = resync_asked.notified(), if lane == Lane::Hevc && viewer_active => {
+                        // A short way back is given at once. A long one costs the decoder that just fell behind more than
+                        // a new keyframe does; if the phone sends none, the long way is taken after all (below).
+                        if (1..=SHORT_CATCH_UP).contains(&hub_lag.hevc_group_len(&serial_lag).await) {
+                            enter!(Lane::Hevc, "resync");
+                        } else {
+                            wait_for_key = true;
+                            waiting_since = Some(std::time::Instant::now());
+                            link_send.waiting.store(true, std::sync::atomic::Ordering::Relaxed);
+                            ask_keyframe(&sessions_lag, &serial_lag, "resync");
+                        }
+                    }
                     _ = keepalive.tick() => {
                         put!('session, ws_ping());
                     }
@@ -794,7 +851,9 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                         // The keyframe this socket is waiting for can be missed (it came out before the socket
                         // subscribed, or the request was folded into another). Ask again rather than showing
                         // nothing until the encoder's next natural one, which can be seconds away.
-                        if let Some(since) = waiting_since {
+                        if lane == Lane::Hevc && waiting_since.is_some_and(|since| since.elapsed() >= KEYFRAME_PATIENCE) && hub_lag.hevc_group_len(&serial_lag).await > 0 {
+                            enter!(Lane::Hevc, "no keyframe came");
+                        } else if let Some(since) = waiting_since {
                             let session = sessions_lag.get_session(&serial_lag).await;
                             let streaming = session.as_ref().is_some_and(|s| s.stream == adboard_protocol::StreamState::Streaming);
                             match stall_step(streaming, since.elapsed(), stall_asked_at.map(|t| t.elapsed())) {
@@ -823,9 +882,9 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                         }
                         // Browsers cannot see WebSocket pings. A still screen sends no
                         // video, so the page needs this to tell "quiet" from "dead".
-                        let frame = sessions_lag.video_status_frame(&serial_lag).await;
+                        let frame = sessions_lag.video_status_frame_on(&serial_lag, lane).await;
                         let report = super::LinkReport {
-                            source: hub_lag.source_stats(&serial_lag).await,
+                            source: hub_lag.lane_stats(&serial_lag, lane).await,
                             sent_frames: link_send.frames.load(std::sync::atomic::Ordering::Relaxed),
                             held_back,
                             waiting_for_keyframe: wait_for_key && viewer_active,
@@ -851,6 +910,8 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                             waiting_since = None;
                             stall_asked_at = None;
                             held_back = 0;
+                        } else if lane == Lane::Hevc {
+                            enter!(Lane::Hevc, "resume");
                         } else {
                             info!(serial = %serial_log, "viewer active again: sending the SPS/PPS and a keyframe");
                             // Frames went by unsent, so the next picture must be a keyframe, as on a new socket.
@@ -874,15 +935,29 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                     packet = video_rx.recv() => {
                         match packet {
                             Ok(crate::video::VideoPacket::Status(frame)) => {
-                                put!('session, Message::Text(serde_json::to_string(&frame).unwrap_or_default().into()));
+                                match hevc_lane(hevc, &sessions_lag, &serial_lag).await {
+                                    Some(next) if next != lane => enter!(next, "lane"),
+                                    _ => put!('session, Message::Text(serde_json::to_string(&frame).unwrap_or_default().into())),
+                                }
                             }
-                            Ok(crate::video::VideoPacket::AnnexB(bytes)) => {
+                            Ok(packet @ (crate::video::VideoPacket::AnnexB(_) | crate::video::VideoPacket::Hevc { .. })) => {
                                 if !viewer_active {
                                     // An idle viewer is not sent pictures. The packet is dropped here, not queued.
                                     continue;
                                 }
                                 let was_waiting = wait_for_key;
-                                if !crate::video::keep_after_gap(&mut wait_for_key, &bytes) {
+                                let (bytes, kept) = match packet {
+                                    crate::video::VideoPacket::Hevc { au, key } => {
+                                        wait_for_key &= !key;
+                                        (au, !wait_for_key)
+                                    }
+                                    crate::video::VideoPacket::AnnexB(au) => {
+                                        let kept = crate::video::keep_after_gap(&mut wait_for_key, &au);
+                                        (au, kept)
+                                    }
+                                    crate::video::VideoPacket::Status(_) => continue,
+                                };
+                                if !kept {
                                     held_back += 1;
                                     link_send.held_back.store(held_back, std::sync::atomic::Ordering::Relaxed);
                                     continue;
@@ -903,6 +978,10 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                                 debug!(lagged = n, "video subscriber lagged");
                                 link_send.lagged.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                                 if !viewer_active {
+                                    continue;
+                                }
+                                if lane == Lane::Hevc {
+                                    enter!(Lane::Hevc, "lag");
                                     continue;
                                 }
                                 // This viewer fell behind: ask the phone for a keyframe now
@@ -933,10 +1012,15 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                             Ok(ServerEvent::SessionUpdated { session })
                                 if session.serial == serial_filter =>
                             {
-                                // Status also arrives via video hub; this covers peers that
-                                // only publish ServerEvent.
-                                let frame = VideoStatusFrame::from_session(&session);
-                                put!('session, Message::Text(serde_json::to_string(&frame).unwrap_or_default().into()));
+                                match hevc_lane(hevc, &sessions_lag, &serial_lag).await {
+                                    Some(next) if next != lane => enter!(next, "lane"),
+                                    _ => {
+                                        // Status also arrives via video hub; this covers peers that
+                                        // only publish ServerEvent.
+                                        let frame = if hevc { sessions_lag.enrich_video_status(&session, lane).await } else { VideoStatusFrame::from_session(&session) };
+                                        put!('session, Message::Text(serde_json::to_string(&frame).unwrap_or_default().into()));
+                                    }
+                                }
                             }
                             Ok(_) => {}
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -984,11 +1068,13 @@ pub(super) async fn handle_video_socket(socket: WebSocket, state: AppState, id_o
                     browser_close_set.store(frame.map(|f| u32::from(f.code)).unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
                     break;
                 }
-                Message::Text(text) => {
-                    if let Some(active) = parse_viewer_message(&text) {
+                Message::Text(text) => match parse_viewer_message(&text) {
+                    Some(ViewerMessage::Active(active)) => {
                         let _ = viewer_tx.send(active);
                     }
-                }
+                    Some(ViewerMessage::Resync) => resync.notify_one(),
+                    None => {}
+                },
                 _ => {}
             }
         }
@@ -1094,6 +1180,23 @@ pub(super) async fn handle_audio_socket(socket: WebSocket, state: AppState, seri
 }
 
 /// Relay an agent device websocket (video or audio) to the browser.
+/// The lane a page that can decode HEVC belongs on, or `None` when there is nothing to decide.
+async fn hevc_lane(hevc: bool, sessions: &Arc<crate::session::SessionManager>, serial: &str) -> Option<Lane> {
+    if hevc {
+        sessions.video_lane(serial).await
+    } else {
+        None
+    }
+}
+
+/// Ask the phone for a keyframe without waiting for the answer. Whether an iPhone follows it is up to the phone.
+fn ask_keyframe(sessions: &Arc<crate::session::SessionManager>, serial: &str, reason: &'static str) {
+    let (sessions, serial) = (sessions.clone(), serial.to_string());
+    tokio::spawn(async move {
+        let _ = sessions.reset_video_for(&serial, reason).await;
+    });
+}
+
 pub(super) async fn proxy_remote_stream(
     mut client_out: futures_util::stream::SplitSink<WebSocket, Message>,
     mut client_in: futures_util::stream::SplitStream<WebSocket>,
@@ -1141,7 +1244,7 @@ pub(super) async fn proxy_remote_stream(
     // Listed for the video diagnostics snapshot: what this relay forwarded, and when.
     let relay = Arc::new(LinkStats::default());
     let relay_opened = std::time::Instant::now();
-    let _diag = (channel == "video").then(|| super::video_diag::register(serial, "proxy", Some(agent_http_base.to_string()), relay.clone(), relay_opened));
+    let _diag = channel.starts_with("video").then(|| super::video_diag::register(serial, "proxy", Some(agent_http_base.to_string()), relay.clone(), relay_opened));
     let relay_count = relay.clone();
 
     let mut to_client = tokio::spawn(async move {

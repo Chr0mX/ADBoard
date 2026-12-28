@@ -73,7 +73,7 @@ __adboardPerf.snapshot()
 
 It returns, per phone: frames received, decoded, painted, dropped, the highest decode queue, reconnects, suspends, the decoder kind, and message handling time. `hardwareDecoderSupported` says whether the browser reports a GPU H264 decoder.
 
-To compare decoders, set `localStorage["adboard-video-accel"]` to `hardware` or `software` and reload. Remove it to let the browser choose.
+To compare decoders, set `localStorage["adboard-video-accel"]` to `hardware` or `software` and reload. Remove it to let the browser choose. An iPhone's own HEVC is switched off for one browser with `localStorage["adboard-video-hevc"] = "off"` ([ios2.md](ios2.md#hevc-in-the-browser)).
 
 ### The script (Linux or macOS)
 

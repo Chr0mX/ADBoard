@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! usbmuxd -> lockdown pairing record -> CoreDeviceProxy tunnel (software TCP/UDP stack) -> RSD
-//!   -> com.apple.coredevice.displayservice  (HEVC over RTP)  -> HevcFeed -> ffmpeg -> H.264 -> ADBoard video hub
+//!   -> com.apple.coredevice.displayservice  (HEVC over RTP)  -> HevcFeed -> whole pictures -> ADBoard video hub
+//!                                                                  \-> ffmpeg -> H.264 (only while a viewer needs it)
 //!   -> hid.universalhidservice / IndigoHid  (touch, keys, buttons, held open by the media stream)
 //! ```
 //!
@@ -21,6 +22,9 @@ pub mod discover;
 pub mod feed;
 pub mod input;
 pub mod keys;
+pub mod mock_feed;
+pub mod passthrough;
+pub mod pictures;
 pub mod runner;
 pub mod session;
 pub mod transcode;

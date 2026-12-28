@@ -206,10 +206,11 @@ fn iphone15(host_id: &str, host_name: &str) -> Device {
     )
 }
 
-/// `ADBOARD_MOCK_IOS=1` adds the mock iPhone to the mock fleet.
+/// `ADBOARD_MOCK_IOS=1` adds the mock iPhone to the mock fleet; `hevc` gives it the video of one on iOS 27
+/// (`ios::native::mock_feed`).
 pub fn mock_ios_from_env() -> bool {
     crate::env::var("MOCK_IOS")
-        .map(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
+        .map(|v| matches!(v.trim(), "1" | "true" | "yes" | "on" | "hevc"))
         .unwrap_or(false)
 }
 

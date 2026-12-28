@@ -1,7 +1,8 @@
-//! H264 video pump for `/ws/devices/{serial}/video`.
+//! Video pump for `/ws/devices/{serial}/video`.
 //!
 //! Framing: text JSON = [`VideoStatusFrame`]; binary = one Annex-B access unit
-//! (start-code delimited NALs; keyframes typically carry SPS/PPS + IDR).
+//! (start-code delimited NALs; keyframes typically carry SPS/PPS + IDR). H.264, except for an iPhone on iOS 27 and a
+//! page that asked for its HEVC (`Lane`).
 
 use axum::body::Bytes;
 use adboard_protocol::{StreamState, VideoStatusFrame};
@@ -71,10 +72,65 @@ pub enum VideoPacket {
     /// `Bytes`: the broadcast channel clones a packet for every viewer, and a
     /// `Vec` would copy the whole frame each time.
     AnnexB(Bytes),
+    /// One whole HEVC picture as the phone encoded it, on the HEVC lane only. `key`: decodable on its own.
+    Hevc { au: Bytes, key: bool },
+}
+
+/// Which encoding of a phone's picture a viewer gets. Everything has the H.264 lane; only an iPhone's own HEVC stream
+/// uses the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    H264,
+    Hevc,
+}
+
+/// More pictures than this since the last keyframe are not replayed to a viewer that joins: it asks for a keyframe
+/// instead (5 s at 60 pictures a second).
+const MAX_GROUP_PICTURES: usize = 300;
+const MAX_GROUP_BYTES: usize = 16 * 1024 * 1024;
+
+/// The HEVC lane of one phone. The phone sends keyframes when it likes, so the pictures since the last one are kept: a
+/// new viewer decodes them all and is then where the others are, also when a still screen sends nothing new.
+struct HevcLane {
+    tx: broadcast::Sender<VideoPacket>,
+    group: Vec<Bytes>,
+    group_bytes: usize,
+    frames: u64,
+    keyframes: u64,
+    last_frame_at: Option<Instant>,
+}
+
+impl HevcLane {
+    fn new() -> Self {
+        Self { tx: broadcast::channel(VIDEO_CHANNEL_CAP).0, group: Vec::new(), group_bytes: 0, frames: 0, keyframes: 0, last_frame_at: None }
+    }
+
+    fn forget_group(&mut self) {
+        self.group.clear();
+        self.group_bytes = 0;
+    }
+
+    fn publish(&mut self, au: Bytes, key: bool) {
+        self.frames += 1;
+        self.last_frame_at = Some(Instant::now());
+        if key {
+            self.keyframes += 1;
+            self.forget_group();
+        }
+        if key || !self.group.is_empty() {
+            self.group_bytes += au.len();
+            self.group.push(au.clone());
+            if self.group.len() > MAX_GROUP_PICTURES || self.group_bytes > MAX_GROUP_BYTES {
+                self.forget_group();
+            }
+        }
+        let _ = self.tx.send(VideoPacket::Hevc { au, key });
+    }
 }
 
 struct SerialChannel {
     tx: broadcast::Sender<VideoPacket>,
+    hevc: Option<HevcLane>,
     last_status: Option<VideoStatusFrame>,
     /// Latest access unit that carries SPS/PPS. May be the keyframe itself.
     last_sps: Option<Bytes>,
@@ -97,6 +153,7 @@ impl SerialChannel {
     fn new(tx: broadcast::Sender<VideoPacket>) -> Self {
         Self {
             tx,
+            hevc: None,
             last_status: None,
             last_sps: None,
             last_keyframe: None,
@@ -106,6 +163,12 @@ impl SerialChannel {
             last_frame_at: None,
             last_input_at: None,
         }
+    }
+}
+
+impl SerialChannel {
+    fn viewers(&self) -> usize {
+        self.tx.receiver_count() + self.hevc.as_ref().map_or(0, |lane| lane.tx.receiver_count())
     }
 }
 
@@ -161,6 +224,7 @@ impl VideoHub {
         let ch = guard.get_mut(serial).expect("channel just inserted");
         match &packet {
             VideoPacket::Status(frame) => ch.last_status = Some(frame.clone()),
+            VideoPacket::Hevc { .. } => return,
             VideoPacket::AnnexB(au) => {
                 ch.frames += 1;
                 ch.last_frame_at = Some(Instant::now());
@@ -180,6 +244,65 @@ impl VideoHub {
         let _ = ch.tx.send(packet);
     }
 
+    /// Watch a phone's HEVC lane: the pictures to decode first, and everything after them, with no gap and no repeat in
+    /// between. Empty when there is nothing to start from yet: wait for a keyframe.
+    pub async fn join_hevc(&self, serial: &str) -> (Vec<Bytes>, broadcast::Receiver<VideoPacket>) {
+        let mut guard = self.channels.write().await;
+        let ch = guard.entry(serial.to_string()).or_insert_with(|| SerialChannel::new(broadcast::channel(VIDEO_CHANNEL_CAP).0));
+        let lane = ch.hevc.get_or_insert_with(HevcLane::new);
+        (lane.group.clone(), lane.tx.subscribe())
+    }
+
+    /// The same for either lane.
+    pub async fn join(&self, serial: &str, lane: Lane) -> (Vec<Bytes>, broadcast::Receiver<VideoPacket>) {
+        match lane {
+            Lane::Hevc => self.join_hevc(serial).await,
+            Lane::H264 => {
+                let rx = self.subscribe(serial).await;
+                (self.replay_access_units(serial).await, rx)
+            }
+        }
+    }
+
+    /// How many pictures a viewer that joins the HEVC lane now is given to catch up.
+    pub async fn hevc_group_len(&self, serial: &str) -> usize {
+        self.channels.read().await.get(serial).and_then(|ch| ch.hevc.as_ref()).map_or(0, |lane| lane.group.len())
+    }
+
+    /// One HEVC picture from the phone.
+    pub async fn publish_hevc(&self, serial: &str, au: Vec<u8>, key: bool) {
+        let mut guard = self.channels.write().await;
+        let ch = guard.entry(serial.to_string()).or_insert_with(|| SerialChannel::new(broadcast::channel(VIDEO_CHANNEL_CAP).0));
+        ch.hevc.get_or_insert_with(HevcLane::new).publish(Bytes::from(au), key);
+    }
+
+    /// The pictures kept can no longer be decoded together with the ones to come.
+    pub async fn forget_hevc_group(&self, serial: &str) {
+        if let Some(lane) = self.channels.write().await.get_mut(serial).and_then(|ch| ch.hevc.as_mut()) {
+            lane.forget_group();
+        }
+    }
+
+    /// Tell the viewers of one lane. `publish_status` tells the H.264 lane, which every phone has.
+    pub async fn publish_status_on(&self, serial: &str, lane: Lane, frame: VideoStatusFrame) {
+        match lane {
+            Lane::H264 => self.publish_status(serial, frame).await,
+            Lane::Hevc => {
+                if let Some(lane) = self.channels.read().await.get(serial).and_then(|ch| ch.hevc.as_ref()) {
+                    let _ = lane.tx.send(VideoPacket::Status(frame));
+                }
+            }
+        }
+    }
+
+    /// Viewers of one lane.
+    pub async fn viewers(&self, serial: &str, lane: Lane) -> usize {
+        self.channels.read().await.get(serial).map_or(0, |ch| match lane {
+            Lane::H264 => ch.tx.receiver_count(),
+            Lane::Hevc => ch.hevc.as_ref().map_or(0, |lane| lane.tx.receiver_count()),
+        })
+    }
+
     /// SPS/PPS and the latest IDR, so a browser that connects mid-stream can decode
     /// without waiting for the encoder to emit another keyframe.
     pub async fn replay_access_units(&self, serial: &str) -> Vec<Bytes> {
@@ -197,7 +320,7 @@ impl VideoHub {
 
     /// Pages (and watchers) subscribed to a phone's video right now. Zero means nobody is watching it.
     pub async fn subscriber_count(&self, serial: &str) -> usize {
-        self.channels.read().await.get(serial).map_or(0, |ch| ch.tx.receiver_count())
+        self.channels.read().await.get(serial).map_or(0, SerialChannel::viewers)
     }
 
     /// Keyframes carried so far (never goes back, not even when the cache is cleared).
@@ -216,15 +339,35 @@ impl VideoHub {
         }
     }
 
-    /// Producer counters of one phone (all zero for a phone nobody has streamed).
+    /// Producer counters of one phone (all zero for a phone nobody has streamed). For an iPhone whose stream is passed
+    /// through these are the phone's own pictures, whether or not somebody has them converted.
     pub async fn source_stats(&self, serial: &str) -> SourceStats {
+        let passed_through = self.channels.read().await.get(serial).and_then(|ch| ch.hevc.as_ref()).is_some_and(|lane| lane.frames > 0);
+        self.lane_stats(serial, if passed_through { Lane::Hevc } else { Lane::H264 }).await
+    }
+
+    /// The same for the lane a viewer is on.
+    pub async fn lane_stats(&self, serial: &str, lane: Lane) -> SourceStats {
+        let mut stats = self.h264_stats(serial).await;
+        if lane == Lane::Hevc {
+            if let Some(hevc) = self.channels.read().await.get(serial).and_then(|ch| ch.hevc.as_ref()) {
+                stats.frames = hevc.frames;
+                stats.keyframes = hevc.keyframes;
+                stats.frame_at = hevc.last_frame_at;
+                stats.idle = hevc.last_frame_at.map(|t| t.elapsed());
+            }
+        }
+        stats
+    }
+
+    async fn h264_stats(&self, serial: &str) -> SourceStats {
         let now = Instant::now();
         self.channels.read().await.get(serial).map_or_else(SourceStats::default, |ch| SourceStats {
             frames: ch.frames,
             keyframes: ch.keyframes,
             idle: ch.last_frame_at.map(|t| now.saturating_duration_since(t)),
             input_ago: ch.last_input_at.map(|t| now.saturating_duration_since(t)),
-            subscribers: ch.tx.receiver_count(),
+            subscribers: ch.viewers(),
             frame_at: ch.last_frame_at,
             input_at: ch.last_input_at,
         })
@@ -243,7 +386,7 @@ impl VideoHub {
             .read()
             .await
             .iter()
-            .filter(|(_, ch)| ch.tx.receiver_count() > 0)
+            .filter(|(_, ch)| ch.viewers() > 0)
             .map(|(serial, _)| serial.clone())
             .collect()
     }
@@ -262,6 +405,9 @@ impl VideoHub {
             ch.last_keyframe = None;
             ch.last_status = None;
             ch.keyframes_announced = 0;
+            if let Some(lane) = ch.hevc.as_mut() {
+                lane.forget_group();
+            }
         }
     }
 
@@ -290,9 +436,37 @@ pub struct VideoPump {
     /// Live ffmpeg child when using testsrc; None for fixture / socket pumps.
     live_ffmpeg: bool,
     child: Option<Child>,
+    /// An iPhone's stream that is passed through: what each lane looks like now.
+    lanes: Option<Arc<crate::ios::native::passthrough::Lanes>>,
 }
 
 impl VideoPump {
+    /// A pump that is one task feeding two lanes.
+    pub fn passthrough(handle: JoinHandle<()>, lanes: Arc<crate::ios::native::passthrough::Lanes>) -> Self {
+        let (learned_width, learned_height) = size_atoms(0, 0);
+        Self {
+            backend: "ios-native".into(),
+            width: 0,
+            height: 0,
+            learned_width,
+            learned_height,
+            codec_string: String::new(),
+            handle,
+            live_ffmpeg: false,
+            child: None,
+            lanes: Some(lanes),
+        }
+    }
+
+    pub fn lanes(&self) -> Option<&Arc<crate::ios::native::passthrough::Lanes>> {
+        self.lanes.as_ref()
+    }
+
+    /// End it without waiting. Its ffmpeg goes with it.
+    pub fn abort(&self) {
+        self.handle.abort();
+    }
+
     /// Encoded video size: SPS crop when known, otherwise the size the pump started with.
     pub fn display_width(&self) -> u32 {
         let learned = self.learned_width.load(Ordering::Relaxed);
@@ -497,6 +671,7 @@ where
         handle,
         live_ffmpeg: false,
         child: None,
+        lanes: None,
     }
 }
 
@@ -551,6 +726,7 @@ pub async fn start_scrcpy_fixture_pump(hub: Arc<VideoHub>, serial: String) -> Vi
         handle,
         live_ffmpeg: false,
         child: None,
+        lanes: None,
     }
 }
 
@@ -619,6 +795,7 @@ pub async fn start_testpattern_pump(
         handle,
         live_ffmpeg: false,
         child: None,
+        lanes: None,
     })
 }
 

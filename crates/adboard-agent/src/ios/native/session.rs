@@ -512,6 +512,10 @@ async fn pump_loop(
                     let out = depacketizer.take_output();
                     if !out.is_empty() {
                         feed.publish(&out);
+                        // The last packet of a picture is marked (RFC 7798). With output it also came in order.
+                        if pkt.marker {
+                            feed.picture_done();
+                        }
                     }
                 }
             }

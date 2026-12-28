@@ -88,14 +88,30 @@ impl LinkStats {
     }
 }
 
-/// The page's message about its viewer: `{"type":"viewer","active":false}` stops the pictures and
-/// `active: true` brings them back. Anything else a page sends on the socket is ignored.
-pub(super) fn parse_viewer_message(text: &str) -> Option<bool> {
+/// What a page says about its viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ViewerMessage {
+    /// `{"type":"viewer","active":false}` stops the pictures and `active: true` brings them back.
+    Active(bool),
+    /// `{"type":"viewer","resync":true}`: the page's HEVC decoder lost the thread and starts over.
+    Resync,
+}
+
+/// Anything else a page sends on the socket is ignored.
+pub(super) fn parse_viewer_message(text: &str) -> Option<ViewerMessage> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     if value.get("type")?.as_str()? != "viewer" {
         return None;
     }
-    value.get("active")?.as_bool()
+    if value.get("resync").and_then(serde_json::Value::as_bool) == Some(true) {
+        return Some(ViewerMessage::Resync);
+    }
+    value.get("active")?.as_bool().map(ViewerMessage::Active)
+}
+
+/// Does the page say, in the address of its video socket, that it can decode HEVC (`?codecs=hevc`)?
+pub(super) fn wants_hevc(query: Option<&str>) -> bool {
+    query.unwrap_or("").split('&').any(|pair| pair.strip_prefix("codecs=").is_some_and(|list| list.split([',', '+']).any(|codec| codec.eq_ignore_ascii_case("hevc"))))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,8 +248,13 @@ mod tests {
 
     #[test]
     fn the_viewer_message_is_read_strictly() {
-        assert_eq!(parse_viewer_message(r#"{"type":"viewer","active":false}"#), Some(false));
-        assert_eq!(parse_viewer_message(r#"{"type":"viewer","active":true}"#), Some(true));
+        assert_eq!(parse_viewer_message(r#"{"type":"viewer","active":false}"#), Some(ViewerMessage::Active(false)));
+        assert_eq!(parse_viewer_message(r#"{"type":"viewer","active":true}"#), Some(ViewerMessage::Active(true)));
+        assert_eq!(parse_viewer_message(r#"{"type":"viewer","resync":true}"#), Some(ViewerMessage::Resync));
+        assert_eq!(parse_viewer_message(r#"{"type":"viewer","resync":false}"#), None);
+        for (query, wants) in [(None, false), (Some(""), false), (Some("codecs=hevc"), true), (Some("a=1&codecs=h264,HEVC"), true), (Some("codecs=h264"), false), (Some("xcodecs=hevc"), false)] {
+            assert_eq!(wants_hevc(query), wants, "{query:?}");
+        }
         // Anything else is not a viewer message and changes nothing.
         assert_eq!(parse_viewer_message(r#"{"type":"viewer"}"#), None);
         assert_eq!(parse_viewer_message(r#"{"type":"other","active":false}"#), None);

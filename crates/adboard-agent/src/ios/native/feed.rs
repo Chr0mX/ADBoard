@@ -47,26 +47,34 @@ pub fn is_irap(t: u8) -> bool {
     (16..=21).contains(&t)
 }
 
-struct Bits<'a> {
+/// Reads single bits and Exp-Golomb numbers; `None` past the end.
+pub(super) struct Bits<'a> {
     data: &'a [u8],
     pos: usize,
 }
 
-impl Bits<'_> {
+impl<'a> Bits<'a> {
+    pub(super) fn new(data: &'a [u8]) -> Self {
+        Self { data, pos: 0 }
+    }
+    pub(super) fn skip(&mut self, n: usize) -> Option<()> {
+        self.pos += n;
+        (self.pos <= self.data.len() * 8).then_some(())
+    }
     fn bit(&mut self) -> Option<u32> {
         let byte = *self.data.get(self.pos / 8)?;
         let v = (byte >> (7 - self.pos % 8)) & 1;
         self.pos += 1;
         Some(u32::from(v))
     }
-    fn bits(&mut self, n: usize) -> Option<u32> {
+    pub(super) fn bits(&mut self, n: usize) -> Option<u32> {
         let mut v = 0u32;
         for _ in 0..n {
             v = (v << 1) | self.bit()?;
         }
         Some(v)
     }
-    fn ue(&mut self) -> Option<u32> {
+    pub(super) fn ue(&mut self) -> Option<u32> {
         let mut zeros = 0;
         while self.bit()? == 0 {
             zeros += 1;
@@ -78,27 +86,29 @@ impl Bits<'_> {
     }
 }
 
+/// The payload without its emulation-prevention bytes (00 00 03).
+pub(super) fn rbsp(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len());
+    let mut zeros = 0;
+    for &b in payload {
+        if zeros >= 2 && b == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+        out.push(b);
+    }
+    out
+}
+
 /// The coded picture size from an HEVC SPS NAL unit (with its 2-byte header, without the start code). The
 /// size before cropping is enough to tell portrait from landscape.
 pub fn sps_dimensions(nal: &[u8]) -> Option<(u32, u32)> {
     if nal_type(nal)? != SPS || nal.len() < 4 {
         return None;
     }
-    // Remove emulation-prevention bytes (00 00 03).
-    let mut rbsp = Vec::with_capacity(nal.len());
-    let mut zeros = 0;
-    for &b in &nal[2..] {
-        if zeros >= 2 && b == 3 {
-            zeros = 0;
-            continue;
-        }
-        zeros = if b == 0 { zeros + 1 } else { 0 };
-        rbsp.push(b);
-    }
-    let mut r = Bits {
-        data: &rbsp,
-        pos: 0,
-    };
+    let rbsp = rbsp(&nal[2..]);
+    let mut r = Bits::new(&rbsp);
     r.bits(4)?; // sps_video_parameter_set_id
     let max_sub_layers_minus1 = r.bits(3)? as usize;
     r.bit()?; // temporal_id_nesting
@@ -145,6 +155,8 @@ pub struct GopCache {
     pps: Vec<u8>,
     gop: Vec<u8>,
     has_irap: bool,
+    /// The last slice added belongs to a keyframe: another one may be the rest of the same picture.
+    in_irap: bool,
     /// Bumped when the SPS changes after the first one.
     generation: u64,
 }
@@ -190,11 +202,16 @@ impl GopCache {
                 }
                 PPS => self.pps = with_start_code(nal),
                 t if is_irap(t) => {
-                    self.gop.clear();
+                    // A keyframe can be several slices: only the first of them starts a new group.
+                    if !self.in_irap || nal.get(2).is_some_and(|b| b & 0x80 != 0) {
+                        self.gop.clear();
+                    }
                     self.gop.extend_from_slice(&with_start_code(nal));
                     self.has_irap = true;
+                    self.in_irap = true;
                 }
                 t if t < 32 && self.has_irap => {
+                    self.in_irap = false;
                     self.gop.extend_from_slice(&with_start_code(nal));
                     if self.gop.len() > MAX_GOP_BYTES {
                         self.gop.clear();
@@ -256,6 +273,14 @@ impl HevcFeed {
             let _ = tx.send(Arc::new(data.to_vec()));
         }
         changed
+    }
+
+    /// The picture whose slices were published is complete. Consumers see an empty chunk, so they need not wait for
+    /// the next picture, which on a still screen may not come for a long time.
+    pub fn picture_done(&self) {
+        if let Some(tx) = self.tx.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = tx.send(Arc::new(Vec::new()));
+        }
     }
 
     pub fn generation(&self) -> u64 {
@@ -336,6 +361,18 @@ mod tests {
             .filter_map(|n| nal_type(n))
             .collect();
         assert_eq!(types, vec![VPS, SPS, PPS, 19]);
+    }
+
+    #[test]
+    fn a_keyframe_of_several_slices_is_kept_whole() {
+        const FIRST: u8 = 0x80;
+        let mut c = GopCache::default();
+        c.push(&[nal(VPS, &[1]), nal(SPS, &[2]), nal(PPS, &[3]), nal(19, &[FIRST, 1]), nal(19, &[0, 2]), nal(19, &[0, 3])].concat());
+        let slices = |c: &GopCache| nal_units(&c.snapshot()).iter().filter(|n| nal_type(n) == Some(19)).count();
+        assert_eq!(slices(&c), 3);
+        // Two keyframes in a row are still two pictures.
+        c.push(&nal(19, &[FIRST, 4]));
+        assert_eq!(slices(&c), 1);
     }
 
     /// A real x265 SPS: the coded size is a multiple of the codec's block size, so 202x438 is coded as 208x440.
