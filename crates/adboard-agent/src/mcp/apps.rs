@@ -17,6 +17,8 @@ use rmcp::{tool, tool_router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+/// The most `run_shell` answers with.
+const MAX_SHELL_OUTPUT: usize = 64 * 1024;
 const DEFAULT_PACKAGES: usize = 100;
 const MAX_PACKAGES: usize = 500;
 const STATES: [&str; 5] = ["suspend", "unsuspend", "disable", "enable", "restore"];
@@ -96,6 +98,49 @@ pub struct SetControlsArgs {
     pub network_blocked: Option<bool>,
     /// suspend, unsuspend, disable, enable or restore (put back a system app removed for this user).
     pub state: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShellArgs {
+    pub device_id: String,
+    /// One line for the phone's shell, at most 2000 bytes, as typed after `adb shell`.
+    pub command: String,
+}
+
+/// `output` cut to what an answer carries, and whether anything was left out.
+fn capped(mut output: String) -> (String, bool) {
+    let mut end = MAX_SHELL_OUTPUT.min(output.len());
+    while !output.is_char_boundary(end) {
+        end -= 1;
+    }
+    let cut = end < output.len();
+    output.truncate(end);
+    (output, cut)
+}
+
+/// One line in the phone's shell, through the same command path as the web pages. The line and what it prints go to the
+/// caller only: not to a log or the event history.
+async fn shell(cx: &Context, caller: &Caller, args: ShellArgs) -> ToolResult {
+    // `Level::Admin` checks the whole phone.
+    let device = cx.online_phone(caller, &args.device_id, Level::Admin, "mcp run_shell").await?;
+    android_only(&device)?;
+    let line = crate::device_ops::shell_line(&args.command).map_err(|_| ToolError::invalid("command is one line of at most 2000 bytes"))?;
+    if phone_busy(cx, &device).await {
+        return Err(super::control::busy(&device));
+    }
+    cx.throttle(caller, &format!("mcp-shell:{}", device.id), 20)?;
+    let request = DeviceCommandRequest { target_ids: vec![device.id.clone()], op: "shell".into(), arg: Some(line.to_string()), arg2: None };
+    let response = cx.state.handle_command(request).await.map_err(|message| ToolError::new(Code::Unavailable, short(&message)))?;
+    let result = response.results.into_iter().find(|r| r.device_id == device.id).ok_or_else(|| ToolError::new(Code::Unavailable, "The phone did not answer."))?;
+    if !result.ok {
+        let (output, truncated) = capped(result.error.unwrap_or_default());
+        let failed = ToolError::new(Code::Unavailable, "The command failed or did not finish in time.");
+        return Err(failed.with("output", json!(if truncated { format!("{output}\n[cut]") } else { output })));
+    }
+    let (output, truncated) = capped(result.output.unwrap_or_default());
+    Ok(CallToolResult::structured(json!({ "ok": true, "deviceId": device.id, "output": output, "truncated": truncated })))
 }
 
 fn package(name: &str) -> Result<String, ToolError> {
@@ -262,6 +307,13 @@ fn operation(args: &SetControlsArgs) -> Result<(&'static str, String), ToolError
 
 #[tool_router(router = app_tools, vis = "pub(super)")]
 impl Server {
+    #[tool(
+        description = "Run one line in an Android phone's shell (as `adb shell` does) and get what it prints, at most 64 KiB. A command that exits with an error answers `unavailable` with the output. It can change or destroy anything the shell user can. Needs Full Admin on the whole phone and control over MCP."
+    )]
+    async fn run_shell(&self, Parameters(args): Parameters<ShellArgs>, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply(async { shell(&self.cx, &caller(&context)?, args).await }.await)
+    }
+
     #[tool(
         description = "The apps installed on an Android phone for its main user: package, version name and code, whether enabled, whether a system app. Page with limit and offset."
     )]

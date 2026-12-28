@@ -338,7 +338,8 @@ impl Drop for InputGuard {
 /// Tools that send something to a phone, or change a file, a macro or a session. They need `ADBOARD_MCP_CONTROL=1`; so
 /// does a live `start_macro`, which checks for itself, and every `manage_macro_queue` action but `list`. `stop_run` does
 /// not: stopping is always allowed.
-const NEEDS_CONTROL: [&str; 28] = [
+const NEEDS_CONTROL: [&str; 29] = [
+    "run_shell",
     "force_stop_app",
     "clear_app_data",
     "uninstall_apk",
@@ -386,6 +387,8 @@ fn time_limit(tool: &str) -> Duration {
         // Bringing a video off the phone takes a while.
         "stop_recording" => 300,
         "read_file" => 120,
+        // Longer than the limit adb itself is given.
+        "run_shell" => 130,
         "start_recording" | "list_device_files" | "get_device_info" => 60,
         "screenshot" | "match_template" | "dump_ui_hierarchy" | "find_elements" | "tap_element" => 60,
         "get_app_controls" | "force_stop_app" | "clear_app_data" | "uninstall_apk" | "set_app_controls" => 60,
@@ -593,7 +596,7 @@ impl ServerHandler for Server {
                  To find things use locate_text, find_elements (Android) or match_template; to wait use wait_for_text, \
                  wait_until_gone or wait_for_element; tap_text and tap_element find and touch in one call. \
                  For apps use list_packages and get_app_controls; force_stop_app, clear_app_data, uninstall_apk and \
-                 set_app_controls change them. \
+                 set_app_controls change them. run_shell runs one line in the phone's shell. \
                  start_macro is a dry run unless dryRun is false. stop_run stops at once. \
                  get_device_info, list_hosts and get_host_health describe phones and computers. \
                  When something went wrong, get_events, get_crashes and get_logcat say what; the prompts give ways \

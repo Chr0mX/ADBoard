@@ -204,7 +204,7 @@ function McpForm({ state, onState }: { state: McpState; onState: (next: McpState
         <Locked source={state.sources.enabled} />
         <SwitchRow
           label="Allow control"
-          description="Tap, type, run macros for real, record screens, move or delete files and macros, and install, change or remove apps. Off: clients only look, and try macros without touching the phone."
+          description="Tap, type, run macros for real, record screens, run shell commands, move or delete files and macros, and install, change or remove apps. Off: clients only look, and try macros without touching the phone."
           checked={draft.control}
           disabled={busy || isLocked(state.sources.control)}
           onChange={(event) => set({ control: event.target.checked })}

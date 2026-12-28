@@ -275,7 +275,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 61, "{listed}");
+    assert_eq!(tools.len(), 62, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -1194,6 +1194,7 @@ fn any_args(tool: &str) -> Value {
         "get_app_controls" | "force_stop_app" | "clear_app_data" | "uninstall_apk" => app,
         "set_app_controls" => json!({ "deviceId": "s24", "packageName": "org.telegram.messenger", "batteryExempt": true }),
         "open_app" => json!({ "deviceId": "s24", "packageName": "com.app" }),
+        "run_shell" => json!({ "deviceId": "s24", "command": "id" }),
         "tap" | "long_press" => json!({ "deviceId": "s24", "x": 0.5, "y": 0.5 }),
         "swipe" => json!({ "deviceId": "s24", "fromX": 0.5, "fromY": 0.8, "toX": 0.5, "toY": 0.2 }),
         "type_text" => json!({ "deviceId": "s24", "text": "a" }),
@@ -1227,7 +1228,7 @@ async fn view_only_reaches_the_looking_tools_and_nothing_else() {
     world.save_macros(json!([flow_tab("m", json!([tap_step("a")]))]));
     let listed = world.rpc("tools/list", json!({})).await;
     let names: Vec<String> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-    assert_eq!(names.len(), 61, "every tool is listed and tried: {names:?}");
+    assert_eq!(names.len(), 62, "every tool is listed and tried: {names:?}");
     assert!(VIEW_ONLY_MAY.iter().all(|tool| names.iter().any(|n| n == tool)), "{names:?}");
     // A real picture from the screen, since a made-up one is refused as such.
     let shot = crate::flow::snapshots::take(&world.cx.state, "s24").await.unwrap();
@@ -1674,6 +1675,35 @@ async fn app_changes_are_the_commands_the_phone_understands() {
         world.ok(tool, args).await;
         assert!(calls().contains(&format!("-s FAKE1 shell {command}")), "{tool}: {}", calls());
     }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_shell_line_reaches_the_phone_and_is_written_nowhere() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    let run = |command: &str| json!({ "deviceId": "fake-0", "command": command });
+    let done = world.ok("run_shell", run("echo hush-hush")).await;
+    assert_eq!((done["ok"].as_bool(), done["truncated"].as_bool()), (Some(true), Some(false)), "{done}");
+    assert!(std::fs::read_to_string(&log).unwrap().contains("-s FAKE1 shell echo hush-hush"));
+    for bad in ["", "  ", "a\nb", &"x".repeat(2001)] {
+        assert_eq!(world.error_of("run_shell", run(bad)).await, "invalidArgs", "{bad:?}");
+    }
+    let audit = std::fs::read_to_string(&world.auth_log).unwrap();
+    assert!(audit.contains("mcp run_shell") && !audit.contains("hush"), "{audit}");
+
+    // A command that fails says what it printed.
+    std::fs::write(log.parent().unwrap().join("adb"), "#!/bin/sh\necho no such thing >&2\nexit 1\n").unwrap();
+    let (value, code) = world.tool("run_shell", run("nope")).await;
+    assert_eq!((code.as_deref(), value["error"]["output"].as_str()), (Some("unavailable"), Some("no such thing")), "{value}");
+
+    // Full Admin on a virtual display alone is not enough, and neither is it while MCP may not control.
+    let user = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    let (display, _) = user.cx.state.create_virtual_display("s24", Default::default(), false).await.unwrap();
+    user.grant(&display.id, Level::Admin);
+    assert_eq!(user.error_of("run_shell", json!({ "deviceId": display.id, "command": "id" })).await, "forbidden");
+    assert_eq!(user.error_of("run_shell", json!({ "deviceId": "s24", "command": "id" })).await, "notFound");
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    assert_eq!(off.error_of("run_shell", json!({ "deviceId": "s24", "command": "id" })).await, "forbidden");
 }
 
 /* ------------------------------ runs, queue, schedules ------------------------------ */
@@ -2202,7 +2232,7 @@ async fn every_tool_says_what_it_does_and_what_it_answers() {
     let world = mock_world(UserRole::GlobalAdmin, |_| {});
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 61);
+    assert_eq!(tools.len(), 62);
     let mut names = std::collections::HashSet::new();
     for tool in tools {
         let name = tool["name"].as_str().unwrap();
