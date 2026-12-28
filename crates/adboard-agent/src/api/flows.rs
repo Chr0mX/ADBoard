@@ -128,6 +128,9 @@ pub(super) struct LocateBody {
     roi: Option<schema::Roi>,
     #[serde(default)]
     template: Option<schema::TemplateSpec>,
+    /// Without a picture: every element of the screen, not only the named ones.
+    #[serde(default)]
+    every: bool,
 }
 
 /// POST /api/macro/locate — where a picture is on a phone's screen now, or the app's elements. A controller asks this
@@ -139,7 +142,7 @@ pub(super) async fn flow_locate(State(state): State<AppState>, Json(body): Json<
         return auth_error(StatusCode::BAD_REQUEST, &validate::summary(&issues));
     }
     let roi = body.roi.map(crate::ocr::Area::from).unwrap_or(crate::ocr::Area::FULL);
-    match snapshots::locate(&state, &body.device_id, roi, body.template).await {
+    match snapshots::locate(&state, &body.device_id, roi, body.template, body.every).await {
         Ok(located) => Json(located).into_response(),
         Err(failed) => refused(failed),
     }

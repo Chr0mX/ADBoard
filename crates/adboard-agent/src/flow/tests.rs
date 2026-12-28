@@ -740,7 +740,7 @@ impl OcrEngine for Sees {
 }
 
 fn element(text: &str, id: &str, y: f64) -> nodes::UiNode {
-    nodes::UiNode { text: text.into(), content_desc: String::new(), resource_id: format!("com.game:id/{id}"), class: "android.widget.Button".into(), enabled: true, area: Area { x: 0.4, y, width: 0.2, height: 0.04 } }
+    nodes::UiNode { text: text.into(), content_desc: String::new(), resource_id: format!("com.game:id/{id}"), class: "android.widget.Button".into(), enabled: true, clickable: true, depth: 0, area: Area { x: 0.4, y, width: 0.2, height: 0.04 } }
 }
 
 fn by_node(id: &str, node: NodeSpec, action: Action) -> Step {

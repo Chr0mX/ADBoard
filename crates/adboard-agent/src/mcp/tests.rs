@@ -10,6 +10,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use serde_json::{json, Value};
+use base64::Engine as _;
 use std::net::SocketAddr;
 use tower::ServiceExt;
 
@@ -104,7 +105,9 @@ async fn recorded_world(change: impl FnOnce(&mut Env)) -> (World, PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     let (adb, log) = (dir.join("adb"), dir.join("calls.txt"));
     let picture = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/ocr-login.png");
-    let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *screencap*) cat '{picture}';; esac\nexit 0\n", log.display());
+    // `ui.xml` beside the log is what `uiautomator dump` prints, when a test writes one.
+    let elements = dir.join("ui.xml");
+    let script = format!("#!/bin/sh\necho \"$@\" >> '{}'\ncase \"$*\" in *screencap*) cat '{picture}';; *uiautomator*) cat '{}' 2>/dev/null;; esac\nexit 0\n", log.display(), elements.display());
     std::fs::write(&adb, script).unwrap();
     std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
     let state = AppState::new(
@@ -259,7 +262,7 @@ async fn a_client_can_initialize_list_and_call() {
 
     let listed = world.rpc("tools/list", json!({})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 25, "{listed}");
+    assert_eq!(tools.len(), 41, "{listed}");
     let hint = |name: &str, hint: &str| {
         tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][hint].clone()
     };
@@ -1158,4 +1161,413 @@ async fn what_a_whole_phone_says_is_not_read_through_its_virtual_display() {
     world.ok("get_logcat", on()).await;
     assert!(world.ok("get_events", on()).await.to_string().contains("output of a shell"));
     assert_eq!(world.ok("get_crashes", on()).await["crashes"][0]["trace"], "trace of the phone");
+}
+
+/* ------------------------------ finding and waiting ------------------------------ */
+
+const LOOK_TOOLS: [&str; 7] = ["dump_ui_hierarchy", "find_elements", "locate_text", "match_template", "wait_for_text", "wait_until_gone", "wait_for_element"];
+const TOUCH_TOOLS: [&str; 3] = ["tap_text", "tap_element", "gesture"];
+
+/// Arguments each of the new screen tools accepts for `phone`.
+fn screen_args(tool: &str, phone: &str) -> Value {
+    let mut args = match tool {
+        "dump_ui_hierarchy" => json!({}),
+        "find_elements" | "tap_element" | "wait_for_element" => json!({ "text": "Sign in" }),
+        "match_template" => json!({ "templateBase64": "AAAA" }),
+        "gesture" => json!({ "fingers": [{ "points": [{ "x": 0.5, "y": 0.5 }], "durationMs": 20 }] }),
+        _ => json!({ "texts": ["Sign in"] }),
+    };
+    args["deviceId"] = json!(phone);
+    args
+}
+
+fn near(point: &Value, x: f64, y: f64) -> bool {
+    (point["x"].as_f64().unwrap() - x).abs() < 0.02 && (point["y"].as_f64().unwrap() - y).abs() < 0.02
+}
+
+#[tokio::test]
+async fn hidden_phones_do_not_exist_and_touching_needs_control() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    world.grant("s24", Level::View);
+    for tool in LOOK_TOOLS.into_iter().chain(TOUCH_TOOLS) {
+        assert_eq!(world.error_of(tool, screen_args(tool, "s23")).await, "notFound", "{tool}");
+    }
+    for tool in TOUCH_TOOLS {
+        assert_eq!(world.error_of(tool, screen_args(tool, "s24")).await, "forbidden", "{tool}");
+    }
+    world.ok("locate_text", screen_args("locate_text", "s24")).await;
+    world.ok("find_elements", screen_args("find_elements", "s24")).await;
+
+    // Control on the phone is not enough while MCP may not control anything.
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    for tool in TOUCH_TOOLS {
+        assert_eq!(off.error_of(tool, screen_args(tool, "s24")).await, "forbidden", "{tool}");
+    }
+}
+
+#[tokio::test]
+async fn texts_are_located_waited_for_and_tapped() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let found = world.ok("locate_text", json!({ "deviceId": "s24", "texts": ["sign in"] })).await;
+    assert_eq!(found["total"], 1, "{found}");
+    assert!(near(&found["matches"][0]["center"], 0.5, 0.615), "{found}");
+    assert!(found["capturedAtMs"].as_u64().unwrap() > 0);
+    let fuzzy = world.ok("locate_text", json!({ "deviceId": "s24", "texts": ["Sgn in"], "mode": "fuzzy", "minSimilarity": 0.6 })).await;
+    assert_eq!(fuzzy["matches"][0]["center"]["y"], found["matches"][0]["center"]["y"], "{fuzzy}");
+    let elsewhere = world.ok("locate_text", json!({ "deviceId": "s24", "texts": ["sign in"], "roi": { "x": 0, "y": 0, "width": 1, "height": 0.3 } })).await;
+    assert_eq!(elsewhere["total"], 0, "{elsewhere}");
+    for bad in [
+        json!({ "texts": [] }),
+        json!({ "texts": ["  "] }),
+        json!({ "texts": ["("], "mode": "regex" }),
+        json!({ "texts": ["a"], "mode": "like" }),
+        json!({ "texts": ["a"], "minSimilarity": 2.0 }),
+        json!({ "texts": ["a"], "roi": { "x": 0, "y": 0, "width": 0, "height": 1 } }),
+        json!({ "texts": ["a"], "extra": 1 }),
+    ] {
+        let mut args = bad.clone();
+        args["deviceId"] = json!("s24");
+        assert_eq!(world.error_of("locate_text", args).await, "invalidArgs", "{bad}");
+    }
+
+    let there = world.ok("wait_for_text", json!({ "deviceId": "s24", "texts": ["Nope", "Continue"] })).await;
+    assert_eq!((there["total"].as_u64(), there["reads"].as_u64()), (Some(1), Some(1)), "{there}");
+    let missing = json!({ "deviceId": "s24", "texts": ["Nope"], "timeoutSecs": 1, "pollMs": 250 });
+    assert_eq!(world.error_of("wait_for_text", missing.clone()).await, "timeout");
+    let gone = world.ok("wait_until_gone", missing).await;
+    assert_eq!(gone["gone"], true, "{gone}");
+    let still = json!({ "deviceId": "s24", "texts": ["Settings"], "timeoutSecs": 1 });
+    assert_eq!(world.error_of("wait_until_gone", still).await, "timeout");
+
+    let tapped = world.ok("tap_text", json!({ "deviceId": "s24", "texts": ["sign in"] })).await;
+    assert_eq!((tapped["action"].as_str(), tapped["matched"].as_str(), tapped["simulated"].as_bool()), (Some("tap"), Some("Sign in"), Some(true)), "{tapped}");
+    assert!(near(&tapped["point"], 0.5, 0.615), "{tapped}");
+    let held = world.ok("tap_text", json!({ "deviceId": "s24", "texts": ["sign in"], "longPress": true, "durationMs": 400, "offsetY": 0.1 })).await;
+    assert_eq!(held["action"], "longPress", "{held}");
+    assert!(near(&held["point"], 0.5, 0.715), "{held}");
+    let none = json!({ "deviceId": "s24", "texts": ["Nope"], "timeoutSecs": 0 });
+    let (value, code) = world.tool("tap_text", none).await;
+    assert_eq!(code.as_deref(), Some("timeout"), "{value}");
+    assert!(value.to_string().contains("nothing was touched"), "{value}");
+    for bad in [json!({ "offsetX": 2.0 }), json!({ "durationMs": 400 }), json!({ "maxFrameAgeMs": 10 })] {
+        let mut args = bad.clone();
+        args["deviceId"] = json!("s24");
+        args["texts"] = json!(["sign in"]);
+        assert_eq!(world.error_of("tap_text", args).await, "invalidArgs", "{bad}");
+    }
+
+    // Touches are in the sign-in log; what was looked for is not.
+    let log = std::fs::read_to_string(&world.auth_log).unwrap();
+    assert!(log.contains("mcp tap_text") && !log.to_lowercase().contains("sign in"), "{log}");
+    assert!(!log.contains("mcp locate_text") && !log.contains("mcp wait_for_text"), "{log}");
+}
+
+#[tokio::test]
+async fn elements_are_listed_picked_and_tapped() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let tree = world.ok("dump_ui_hierarchy", json!({ "deviceId": "s24" })).await;
+    assert_eq!((tree["total"].as_u64(), tree["truncated"].as_bool()), (Some(8), Some(false)), "{tree}");
+    let first = &tree["nodes"][0];
+    for key in ["text", "contentDesc", "resourceId", "class", "clickable", "enabled", "bounds", "depth"] {
+        assert!(!first[key].is_null(), "{key}: {first}");
+    }
+    let cut = world.ok("dump_ui_hierarchy", json!({ "deviceId": "s24", "maxNodes": 3 })).await;
+    assert_eq!((cut["returned"].as_u64(), cut["truncated"].as_bool()), (Some(3), Some(true)), "{cut}");
+    assert_eq!(world.error_of("dump_ui_hierarchy", json!({ "deviceId": "s24", "maxNodes": 5000 })).await, "invalidArgs");
+
+    let by_id = world.ok("find_elements", json!({ "deviceId": "s24", "resourceId": "sign_in" })).await;
+    assert_eq!((by_id["total"].as_u64(), by_id["matches"][0]["text"].as_str()), (Some(1), Some("Sign in")), "{by_id}");
+    assert!(near(&by_id["matches"][0]["center"], 0.5, 0.615), "{by_id}");
+    let all = world.ok("find_elements", json!({ "deviceId": "s24", "clickableOnly": true })).await;
+    assert_eq!(all["total"], 8, "{all}");
+    let exact = world.ok("find_elements", json!({ "deviceId": "s24", "text": "^Sign", "matchMode": "regex" })).await;
+    assert_eq!(exact["total"], 1, "{exact}");
+    assert_eq!(world.error_of("find_elements", json!({ "deviceId": "s24" })).await, "invalidArgs");
+    assert_eq!(world.error_of("find_elements", json!({ "deviceId": "s24", "text": "a", "matchMode": "fuzzy" })).await, "invalidArgs");
+
+    world.ok("wait_for_element", json!({ "deviceId": "s24", "text": "Continue" })).await;
+    assert_eq!(world.error_of("wait_for_element", json!({ "deviceId": "s24", "text": "Nope", "timeoutSecs": 1 })).await, "timeout");
+
+    let (value, code) = world.tool("tap_element", json!({ "deviceId": "s24", "text": "o", "requireUnique": true })).await;
+    assert_eq!(code.as_deref(), Some("validationFailed"), "{value}");
+    assert!(value["error"]["matches"].as_array().unwrap().len() > 1, "{value}");
+    assert_eq!(world.error_of("tap_element", json!({ "deviceId": "s24", "text": "Sign in", "index": 1 })).await, "invalidArgs");
+    assert_eq!(world.error_of("tap_element", json!({ "deviceId": "s24", "text": "Nope" })).await, "notFound");
+    let tapped = world.ok("tap_element", json!({ "deviceId": "s24", "text": "Sign in", "requireUnique": true })).await;
+    assert_eq!((tapped["action"].as_str(), tapped["element"]["text"].as_str()), (Some("tap"), Some("Sign in")), "{tapped}");
+    assert!(near(&tapped["point"], 0.5, 0.615), "{tapped}");
+}
+
+#[tokio::test]
+async fn gestures_are_bounded_stoppable_and_refused_while_a_macro_runs() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let finger = |x: f64, to: f64, ms: u64| json!({ "points": [{ "x": x, "y": 0.5 }, { "x": to, "y": 0.5 }], "durationMs": ms });
+    let pinch = world.ok("gesture", json!({ "deviceId": "s24", "fingers": [finger(0.2, 0.45, 50), finger(0.8, 0.55, 50)] })).await;
+    assert_eq!((pinch["fingers"].as_u64(), pinch["simulated"].as_bool()), (Some(2), Some(true)), "{pinch}");
+    for bad in [
+        json!([]),
+        Value::Array(vec![finger(0.1, 0.2, 50); 11]),
+        json!([finger(0.1, 0.2, 5)]),
+        json!([finger(0.1, 0.2, 60_001)]),
+        json!([{ "points": [], "durationMs": 50 }]),
+        json!([{ "points": [{ "x": 0.1, "y": 0.1 }], "durationMs": 50, "startDelayMs": 70000 }]),
+        json!([{ "points": [{ "x": 0.1, "y": 0.1 }], "durationMs": 60000, "startDelayMs": 60000 }, { "points": [{ "x": 0.1, "y": 0.1 }], "durationMs": 10, "startDelayMs": 60000 }, { "points": [{ "x": 0.2, "y": 0.1 }], "durationMs": 10, "startDelayMs": 0, "pointer": 1 }]),
+    ] {
+        assert_eq!(world.error_of("gesture", json!({ "deviceId": "s24", "fingers": bad })).await, "invalidArgs", "{bad}");
+    }
+
+    let long = world.tool("gesture", json!({ "deviceId": "s24", "fingers": [finger(0.1, 0.9, 20_000)] }));
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        world.ok("stop_run", json!({ "deviceId": "s24" })).await
+    };
+    let started = std::time::Instant::now();
+    let ((value, code), stopped) = tokio::join!(long, stop);
+    assert_eq!(code.as_deref(), Some("cancelled"), "{value}");
+    assert_eq!(stopped["stopped"], true);
+    assert!(started.elapsed() < Duration::from_secs(10));
+
+    let wait = json!({ "id": "w", "kind": "action", "action": { "type": "wait", "ms": 5000 } });
+    world.save_macros(json!([flow_tab("slow", json!([wait]))]));
+    world.ok("start_macro", json!({ "deviceId": "s24", "macroId": "slow", "dryRun": false })).await;
+    for tool in TOUCH_TOOLS {
+        assert_eq!(world.error_of(tool, screen_args(tool, "s24")).await, "deviceBusy", "{tool}");
+    }
+    // Looking is still allowed.
+    world.ok("locate_text", screen_args("locate_text", "s24")).await;
+    world.ok("stop_run", json!({ "deviceId": "s24" })).await;
+}
+
+#[tokio::test]
+async fn a_picture_is_found_on_the_mock_screen() {
+    let world = mock_world(UserRole::GlobalAdmin, |_| {});
+    let shot = crate::flow::snapshots::take(&world.cx.state, "s24").await.unwrap();
+    let png = base64::engine::general_purpose::STANDARD.decode(shot.image.trim_start_matches("data:image/png;base64,")).unwrap();
+    let picture = crate::ocr::decode_png(&png).unwrap();
+    // Around the "Sign in" line, so it is not one flat colour.
+    let (image, _, _) = crate::flow::template::cut(&picture, crate::ocr::Area { x: 0.3, y: 0.55, width: 0.4, height: 0.14 }).unwrap();
+    let screen = json!({ "width": picture.width, "height": picture.height });
+    let found = world.ok("match_template", json!({ "deviceId": "s24", "templateBase64": image, "templateScreen": screen })).await;
+    let first = &found["matches"][0];
+    assert!(first["score"].as_f64().unwrap() > 0.95, "{found}");
+    assert!((first["center"]["x"].as_f64().unwrap() - 0.5).abs() < 0.03 && (first["center"]["y"].as_f64().unwrap() - 0.62).abs() < 0.04, "{found}");
+
+    std::fs::write(world.scratch.join("files/button.png"), base64::engine::general_purpose::STANDARD.decode(&image).unwrap()).unwrap();
+    let from_file = world.ok("match_template", json!({ "deviceId": "s24", "templatePath": "button.png", "templateScreen": screen })).await;
+    assert_eq!(from_file["matches"][0]["center"], first["center"], "{from_file}");
+
+    let huge = {
+        let mut header = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        header.extend([0, 0, 0x4e, 0x20, 0, 0, 0x4e, 0x20]);
+        base64::engine::general_purpose::STANDARD.encode(header)
+    };
+    for bad in [
+        json!({}),
+        json!({ "templateBase64": image, "templatePath": "button.png" }),
+        json!({ "templateBase64": "bm90IGEgcG5n" }),
+        json!({ "templateBase64": huge }),
+        json!({ "templateBase64": "A".repeat(70_000) }),
+        json!({ "templateBase64": image, "threshold": 0.2 }),
+        json!({ "templateBase64": image, "scaleTolerance": 0.9 }),
+        json!({ "templateBase64": image, "maxMatches": 9 }),
+        json!({ "templatePath": "../button.png" }),
+    ] {
+        let mut args = bad.clone();
+        args["deviceId"] = json!("s24");
+        assert_eq!(world.error_of("match_template", args).await, "invalidArgs", "{}", &bad.to_string()[..bad.to_string().len().min(80)]);
+    }
+
+    // The Files folder is a Global Admin's.
+    let user = mock_world(UserRole::Standard, |_| {});
+    user.grant("s24", Level::View);
+    std::fs::write(user.scratch.join("files/button.png"), b"x").unwrap();
+    assert_eq!(user.error_of("match_template", json!({ "deviceId": "s24", "templatePath": "button.png" })).await, "forbidden");
+    user.ok("match_template", json!({ "deviceId": "s24", "templateBase64": image, "templateScreen": screen })).await;
+}
+
+#[tokio::test]
+async fn phones_that_cannot_be_read_say_so() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let (display, _) = world.cx.state.create_virtual_display("s24", Default::default(), false).await.unwrap();
+    for tool in LOOK_TOOLS.into_iter().chain(["tap_text", "tap_element"]) {
+        assert_eq!(world.error_of(tool, screen_args(tool, &display.id)).await, "unavailable", "{tool}");
+    }
+    let mut devices = world.cx.state.inner.devices.write().await;
+    devices.iter_mut().find(|d| d.id == "s23").unwrap().platform = adboard_protocol::Platform::Ios;
+    drop(devices);
+    for tool in ["dump_ui_hierarchy", "find_elements", "wait_for_element", "tap_element"] {
+        let (value, code) = world.tool(tool, screen_args(tool, "s23")).await;
+        assert_eq!(code.as_deref(), Some("unavailable"), "{tool}: {value}");
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_element_is_read_from_the_phone_and_touched_where_it_is() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    std::fs::write(
+        log.parent().unwrap().join("ui.xml"),
+        r#"<?xml version='1.0' encoding='UTF-8' ?><hierarchy rotation="0"><node text="" resource-id="" class="android.widget.FrameLayout" content-desc="" clickable="false" enabled="true" bounds="[0,0][1080,2400]"><node text="Log in" resource-id="com.example:id/login" class="android.widget.Button" content-desc="" clickable="true" enabled="true" bounds="[100,1400][980,1520]" /><node text="Off" resource-id="com.example:id/off" class="android.widget.Button" content-desc="" clickable="true" enabled="false" bounds="[100,1600][980,1720]" /></node></hierarchy>"#,
+    )
+    .unwrap();
+    let tree = world.ok("dump_ui_hierarchy", json!({ "deviceId": "fake-0" })).await;
+    assert_eq!((tree["total"].as_u64(), tree["screenWidth"].as_u64()), (Some(3), Some(1080)), "{tree}");
+    assert_eq!((tree["nodes"][0]["depth"].as_u64(), tree["nodes"][1]["depth"].as_u64(), tree["nodes"][1]["clickable"].as_bool()), (Some(0), Some(1), Some(true)), "{tree}");
+    let compact = world.ok("dump_ui_hierarchy", json!({ "deviceId": "fake-0", "compact": true })).await;
+    assert_eq!(compact["total"], 2, "{compact}");
+
+    assert_eq!(world.error_of("tap_element", json!({ "deviceId": "fake-0", "resourceId": "off" })).await, "validationFailed");
+    std::fs::write(&log, "").unwrap();
+    world.ok("tap_element", json!({ "deviceId": "fake-0", "resourceId": "login" })).await;
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let dumped = calls.find("uiautomator dump").expect("the screen is listed");
+    let touched = calls.find("input ").unwrap_or_else(|| panic!("no touch: {calls}"));
+    assert!(dumped < touched && calls[touched..].contains("540 1459"), "{calls}");
+
+    // A real iPhone's screen cannot be read by adb.
+    world.cx.state.inner.devices.write().await[0].platform = adboard_protocol::Platform::Ios;
+    assert_eq!(world.error_of("locate_text", json!({ "deviceId": "fake-0", "texts": ["a"] })).await, "unavailable");
+}
+
+/* ------------------------------ apps ------------------------------ */
+
+const APP_READS: [&str; 2] = ["list_packages", "get_app_controls"];
+const APP_WRITES: [&str; 4] = ["force_stop_app", "clear_app_data", "uninstall_apk", "set_app_controls"];
+
+fn app_args(tool: &str, phone: &str) -> Value {
+    let mut args = match tool {
+        "list_packages" => json!({}),
+        "set_app_controls" => json!({ "packageName": "org.telegram.messenger", "standbyBucket": "rare" }),
+        _ => json!({ "packageName": "org.telegram.messenger" }),
+    };
+    args["deviceId"] = json!(phone);
+    args
+}
+
+#[tokio::test]
+async fn changing_apps_needs_full_admin_on_the_whole_phone() {
+    let world = mock_world(UserRole::Standard, |s| s.control = Some(true));
+    let (display, _) = world.cx.state.create_virtual_display("s24", Default::default(), false).await.unwrap();
+    // Full Admin on the display only, and no access to the phone behind it.
+    world.grant(&display.id, Level::Admin);
+    for tool in APP_READS.into_iter().chain(APP_WRITES) {
+        assert_eq!(world.error_of(tool, app_args(tool, "s24")).await, "notFound", "{tool}");
+        assert_eq!(world.error_of(tool, app_args(tool, &display.id)).await, "forbidden", "{tool}");
+    }
+    // Control on the phone reads, and changes nothing.
+    world.grant("s24", Level::Control);
+    for tool in APP_READS {
+        world.ok(tool, app_args(tool, "s24")).await;
+        world.ok(tool, app_args(tool, &display.id)).await;
+    }
+    for tool in APP_WRITES {
+        assert_eq!(world.error_of(tool, app_args(tool, "s24")).await, "forbidden", "{tool}");
+        assert_eq!(world.error_of(tool, app_args(tool, &display.id)).await, "forbidden", "{tool}");
+    }
+    world.grant("s24", Level::Admin);
+    for tool in APP_WRITES {
+        world.ok(tool, app_args(tool, "s24")).await;
+    }
+    let log = std::fs::read_to_string(&world.auth_log).unwrap();
+    for tool in APP_WRITES {
+        assert!(log.contains(&format!("mcp {tool}")), "{tool}: {log}");
+    }
+    assert!(log.lines().any(|l| l.contains("\"device_action\"") && l.contains("mcp uninstall_apk")), "{log}");
+    assert!(!log.contains("org.telegram") && !log.lines().any(|l| l.contains("device_action") && l.contains("mcp list_packages")), "{log}");
+
+    // Full Admin is not enough while MCP may not control anything.
+    let off = mock_world(UserRole::GlobalAdmin, |_| {});
+    for tool in APP_WRITES {
+        assert_eq!(off.error_of(tool, app_args(tool, "s24")).await, "forbidden", "{tool}");
+    }
+    off.ok("list_packages", app_args("list_packages", "s24")).await;
+}
+
+#[tokio::test]
+async fn packages_are_filtered_and_paged_and_app_controls_change_one_thing() {
+    let world = mock_world(UserRole::GlobalAdmin, |s| s.control = Some(true));
+    let all = world.ok("list_packages", json!({ "deviceId": "s23" })).await;
+    assert_eq!((all["total"].as_u64(), all["returned"].as_u64()), (Some(7), Some(7)), "{all}");
+    for key in ["package", "versionName", "versionCode", "enabled", "system"] {
+        assert!(!all["packages"][0][key].is_null(), "{key}: {all}");
+    }
+    let user = world.ok("list_packages", json!({ "deviceId": "s23", "scope": "user", "limit": 2 })).await;
+    assert_eq!((user["total"].as_u64(), user["returned"].as_u64(), user["nextOffset"].as_u64()), (Some(3), Some(2), Some(2)), "{user}");
+    let rest = world.ok("list_packages", json!({ "deviceId": "s23", "scope": "user", "limit": 2, "offset": 2 })).await;
+    assert_eq!((rest["returned"].as_u64(), rest["nextOffset"].is_null()), (Some(1), true), "{rest}");
+    let found = world.ok("list_packages", json!({ "deviceId": "s23", "query": "TELEGRAM" })).await;
+    assert_eq!(found["packages"][0]["package"], "org.telegram.messenger", "{found}");
+    let disabled = world.ok("list_packages", json!({ "deviceId": "s23", "enabled": false })).await;
+    assert_eq!(disabled["total"], 0, "{disabled}");
+    for bad in [json!({ "scope": "mine" }), json!({ "limit": 0 }), json!({ "limit": 501 }), json!({ "offset": -1 })] {
+        let mut args = bad.clone();
+        args["deviceId"] = json!("s23");
+        assert_eq!(world.error_of("list_packages", args).await, "invalidArgs", "{bad}");
+    }
+
+    let app = |extra: Value| {
+        let mut args = json!({ "deviceId": "s23", "packageName": "org.telegram.messenger" });
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        args
+    };
+    for change in [
+        json!({ "permission": { "name": "android.permission.CAMERA", "grant": false } }),
+        json!({ "appOp": { "name": "RUN_ANY_IN_BACKGROUND", "mode": "ignore" } }),
+        json!({ "standbyBucket": "restricted" }),
+        json!({ "batteryExempt": true }),
+        json!({ "networkBlocked": true }),
+        json!({ "state": "disable" }),
+    ] {
+        let done = world.ok("set_app_controls", app(change.clone())).await;
+        assert_eq!((done["ok"].as_bool(), done["simulated"].as_bool()), (Some(true), Some(true)), "{change}: {done}");
+    }
+    let now = world.ok("get_app_controls", app(json!({}))).await;
+    assert_eq!((now["bucket"].as_str(), now["networkAllowed"].as_bool(), now["disabled"].as_bool()), (Some("restricted"), Some(false), Some(true)), "{now}");
+    assert_eq!(now["ops"]["RUN_ANY_IN_BACKGROUND"], "ignore", "{now}");
+    assert_eq!(now["batteryExempt"], "user", "{now}");
+
+    for bad in [
+        json!({}),
+        json!({ "batteryExempt": true, "networkBlocked": false }),
+        json!({ "permission": { "name": "x; reboot", "grant": true } }),
+        json!({ "appOp": { "name": "CAMERA", "mode": "maybe" } }),
+        json!({ "standbyBucket": "never" }),
+        json!({ "state": "uninstallUser" }),
+    ] {
+        assert_eq!(world.error_of("set_app_controls", app(bad.clone())).await, "invalidArgs", "{bad}");
+    }
+    for name in ["", "notapackage", "com.a; reboot", "com.a b", "$(id).x", "-k.com.a"] {
+        for tool in ["get_app_controls", "force_stop_app", "clear_app_data", "uninstall_apk"] {
+            assert_eq!(world.error_of(tool, json!({ "deviceId": "s23", "packageName": name })).await, "invalidArgs", "{tool} {name:?}");
+        }
+    }
+
+    let wait = json!({ "id": "w", "kind": "action", "action": { "type": "wait", "ms": 5000 } });
+    world.save_macros(json!([flow_tab("slow", json!([wait]))]));
+    world.ok("start_macro", json!({ "deviceId": "s23", "macroId": "slow", "dryRun": false })).await;
+    for tool in APP_WRITES {
+        assert_eq!(world.error_of(tool, app_args(tool, "s23")).await, "deviceBusy", "{tool}");
+    }
+    world.ok("get_app_controls", app(json!({}))).await;
+    world.ok("stop_run", json!({ "deviceId": "s23" })).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn app_changes_are_the_commands_the_phone_understands() {
+    let (world, log) = recorded_world(|s| s.control = Some(true)).await;
+    let calls = || std::fs::read_to_string(&log).unwrap_or_default();
+    for (tool, extra, command) in [
+        ("force_stop_app", json!({}), "am force-stop com.example.app"),
+        ("clear_app_data", json!({}), "pm clear com.example.app"),
+        ("uninstall_apk", json!({}), "pm uninstall --user 0 com.example.app"),
+        ("uninstall_apk", json!({ "keepData": true }), "pm uninstall -k --user 0 com.example.app"),
+        ("set_app_controls", json!({ "permission": { "name": "android.permission.CAMERA", "grant": true } }), "pm grant --user 0 com.example.app android.permission.CAMERA"),
+    ] {
+        std::fs::write(&log, "").unwrap();
+        let mut args = json!({ "deviceId": "fake-0", "packageName": "com.example.app" });
+        args.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        world.ok(tool, args).await;
+        assert!(calls().contains(&format!("-s FAKE1 shell {command}")), "{tool}: {}", calls());
+    }
 }

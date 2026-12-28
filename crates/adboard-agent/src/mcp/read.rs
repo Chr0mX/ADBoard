@@ -7,7 +7,7 @@ use crate::access::Level;
 use crate::api::{device_json, scrub_target_ids, visible_devices, visible_ids};
 use crate::flow::snapshots;
 use crate::macro_runner::MacroTab;
-use crate::ocr::{self, Area, ReadErrorKind, RgbImage, TextQuery};
+use crate::ocr::{self, ReadErrorKind, RgbImage, TextQuery};
 use adboard_protocol::Device;
 use base64::Engine as _;
 use rmcp::handler::server::wrapper::Parameters;
@@ -97,7 +97,7 @@ fn done(value: Value) -> ToolResult {
     Ok(CallToolResult::structured(value))
 }
 
-fn caller(context: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
+pub(super) fn caller(context: &RequestContext<RoleServer>) -> Result<Caller, ToolError> {
     super::caller_of(context).map_err(|_| ToolError::forbidden("Not signed in."))
 }
 
@@ -373,28 +373,7 @@ async fn read_screen_of(cx: &Context, caller: &Caller, args: ReadScreenArgs) -> 
     let device = cx
         .online_phone(caller, &args.device_id, Level::View, "mcp read_screen")
         .await?;
-    let area = match args.roi {
-        None => None,
-        Some(roi) => {
-            let finite = [roi.x, roi.y, roi.width, roi.height]
-                .iter()
-                .all(|v| v.is_finite());
-            let area = finite
-                .then(|| {
-                    Area {
-                        x: roi.x,
-                        y: roi.y,
-                        width: roi.width,
-                        height: roi.height,
-                    }
-                    .clamped()
-                })
-                .flatten();
-            Some(area.ok_or_else(|| {
-                ToolError::invalid("roi must cover part of the screen, as numbers from 0 to 1")
-            })?)
-        }
-    };
+    let area = super::screen::area_of(args.roi)?;
     let query = TextQuery {
         texts: args.texts,
         mode: args.mode.unwrap_or_else(|| "contains".into()),

@@ -121,13 +121,13 @@ pub(crate) fn classify(method: &Method, path: &str) -> Class {
 /// Operations of `/api/device/command` that only read: they are not written to the audit log (the Files panel lists a
 /// folder with one of them on every click).
 pub(crate) fn op_is_read_only(op: &str) -> bool {
-    matches!(op, "info" | "packages" | "appDetail" | "activities" | "status" | "files" | "filesDetail" | "diag" | "deviceInfo")
+    matches!(op, "info" | "packages" | "packageList" | "appDetail" | "activities" | "status" | "files" | "filesDetail" | "diag" | "deviceInfo")
 }
 
 /// What a Standard User may do with each operation of `/api/device/command`. Unknown operations need Full Admin.
 pub(crate) fn op_level(op: &str) -> Level {
     match op {
-        "info" | "deviceInfo" | "packages" | "appDetail" | "activities" | "status" => Level::View,
+        "info" | "deviceInfo" | "packages" | "packageList" | "appDetail" | "activities" | "status" => Level::View,
         "screenshot" | "recordStart" | "recordStop" | "launch" | "forceStop" | "text" | "mute" | "rotate" | "tap" | "swipe" | "longPress"
         | "assistLaunch" => Level::Control,
         _ => Level::Admin,

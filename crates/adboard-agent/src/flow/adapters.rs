@@ -115,7 +115,7 @@ impl OcrEngine for AgentOcr {
 impl AgentOcr {
     /// Ask the host that has the phone, for a picture or its elements.
     async fn ask_host(&self, roi: Area, template: Option<&TemplateSpec>) -> Result<snapshots::Located, OcrError> {
-        snapshots::locate(&self.state, &self.device_id, roi, template.cloned()).await.map_err(|failed| match failed {
+        snapshots::locate(&self.state, &self.device_id, roi, template.cloned(), false).await.map_err(|failed| match failed {
             snapshots::Failed::Unavailable(m) => OcrError::Unavailable(m),
             snapshots::Failed::NoPhone => OcrError::Failed("Phone disconnected".into()),
             snapshots::Failed::NoSnapshot => OcrError::Unavailable("the computer with this phone runs an older ADBoard: update it first".into()),

@@ -463,6 +463,88 @@ pub fn parse_detail(text: &str, package: &str) -> Result<AppDetail, String> {
     })
 }
 
+/* ------------------------------ package list ------------------------------ */
+
+#[derive(Debug, Default, Clone, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedPackage {
+    pub package: String,
+    pub version_name: Option<String>,
+    pub version_code: Option<String>,
+    pub enabled: bool,
+    pub system: bool,
+}
+
+/// What `pm` lists for user 0, and each app's version name from `dumpsys` (cut down on the phone: the whole of it is
+/// megabytes).
+const PACKAGE_LIST: &str = "echo @@all; pm list packages --user 0 --show-versioncode 2>&1; \
+echo @@system; pm list packages --user 0 -s 2>&1; \
+echo @@disabled; pm list packages --user 0 -d 2>&1; \
+echo @@dump; dumpsys package packages 2>/dev/null | grep -E '^  Package \\[|^    versionName=|^Hidden system packages:'; true";
+
+pub fn parse_package_list(text: &str) -> Result<Vec<ListedPackage>, String> {
+    let mut section = "";
+    let mut listed: BTreeMap<&str, ListedPackage> = BTreeMap::new();
+    let (mut system, mut disabled) = (Vec::new(), Vec::new());
+    let mut versions: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut of: Option<&str> = None;
+    let mut said = None;
+    for line in text.lines() {
+        if let Some(name) = line.trim().strip_prefix("@@") {
+            section = name;
+            continue;
+        }
+        if section == "dump" {
+            // The factory versions of updated system apps follow here; they are not what is installed.
+            if line.starts_with("Hidden system packages:") {
+                section = "";
+            } else if let Some(rest) = line.trim_start().strip_prefix("Package [") {
+                of = rest.split_once(']').map(|(package, _)| package);
+            } else if let (Some(package), Some(version)) = (of, line.trim().strip_prefix("versionName=")) {
+                versions.entry(package).or_insert(version);
+            }
+            continue;
+        }
+        let Some(rest) = line.trim().strip_prefix("package:") else {
+            if section == "all" && !line.trim().is_empty() {
+                said = Some(line.trim());
+            }
+            continue;
+        };
+        let mut words = rest.split_whitespace();
+        let Some(package) = words.next().filter(|p| p.len() < 300) else { continue };
+        match section {
+            "all" => {
+                let version_code = words.find_map(|w| w.strip_prefix("versionCode:")).map(str::to_string);
+                listed.insert(package, ListedPackage { package: package.into(), version_name: None, version_code, enabled: true, system: false });
+            }
+            "system" => system.push(package),
+            "disabled" => disabled.push(package),
+            _ => {}
+        }
+    }
+    if listed.is_empty() {
+        return Err(match said {
+            Some(line) => format!("the phone listed no apps: {}", line.chars().take(200).collect::<String>()),
+            None => "the phone listed no apps".into(),
+        });
+    }
+    for package in system {
+        if let Some(app) = listed.get_mut(package) {
+            app.system = true;
+        }
+    }
+    for package in disabled {
+        if let Some(app) = listed.get_mut(package) {
+            app.enabled = false;
+        }
+    }
+    for (package, app) in &mut listed {
+        app.version_name = versions.get(package).map(|v| v.to_string());
+    }
+    Ok(listed.into_values().collect())
+}
+
 /* --------------------------------- ops --------------------------------- */
 
 async fn shell(adb: &Path, serial: &str, command: &str) -> Result<String, String> {
@@ -489,6 +571,7 @@ fn json<T: Serialize>(value: &T) -> Result<String, String> {
 /// The ops this module handles; `None` for any other op name.
 pub async fn run(adb: &Path, serial: &str, op: &str, arg: Option<&str>, arg2: Option<&str>) -> Option<Result<String, String>> {
     let result = match op {
+        "packageList" => async { json(&parse_package_list(&shell(adb, serial, PACKAGE_LIST).await?)?) }.await,
         "appDetail" => async {
             let package = package_arg(arg)?;
             json(&app_detail(adb, serial, package).await?)
@@ -743,6 +826,16 @@ pub mod mock {
         let mut all = phones().lock().unwrap_or_else(|e| e.into_inner());
         let phone = all.entry(device.to_string()).or_insert_with(fresh);
         let result = (|| match op {
+            "packageList" => {
+                let app = |package: &str, system| ListedPackage { package: package.into(), version_name: Some("1.0".into()), version_code: Some("1".into()), enabled: true, system };
+                let mut apps: Vec<ListedPackage> = ["com.android.camera", "com.android.chrome", "com.android.settings", "com.google.android.youtube"]
+                    .map(|p| app(p, true))
+                    .into_iter()
+                    .chain(["jp.goodsmile.grandsummonersglobal_android", "org.telegram.messenger", "org.zwanoo.android.speedtest"].map(|p| app(p, false)))
+                    .collect();
+                apps.sort_by(|a, b| a.package.cmp(&b.package));
+                json(&apps)
+            }
             "appDetail" => {
                 let package = package_arg(arg)?;
                 json(&AppDetail {
@@ -873,6 +966,19 @@ pub mod mock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_package_list_joins_what_pm_and_dumpsys_say() {
+        let text = "@@all\npackage:com.b versionCode:7\npackage:com.a versionCode:12\n@@system\npackage:com.a\n@@disabled\npackage:com.b\n\
+@@dump\n  Package [com.a] (1a2b):\n    versionName=2.1\n  Package [com.gone] (3c):\n    versionName=0\nHidden system packages:\n  Package [com.a] (4d):\n    versionName=1.0 factory\n";
+        let apps = parse_package_list(text).unwrap();
+        assert_eq!(apps.len(), 2);
+        assert_eq!((apps[0].package.as_str(), apps[0].version_name.as_deref(), apps[0].version_code.as_deref()), ("com.a", Some("2.1"), Some("12")));
+        assert!(apps[0].system && apps[0].enabled);
+        assert!(!apps[1].system && !apps[1].enabled && apps[1].version_name.is_none());
+        let refused = parse_package_list("@@all\nError: Unknown option: --show-versioncode\n@@system\n").unwrap_err();
+        assert!(refused.contains("Unknown option"), "{refused}");
+    }
 
     #[test]
     fn app_ops_prefer_package_lines() {

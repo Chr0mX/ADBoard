@@ -5,6 +5,7 @@
 //! same input and OCR code, the same one-run-per-phone lock. Requests are answered one by one, with no MCP
 //! session, so a change to an account takes effect on the next call.
 
+mod apps;
 mod auth;
 mod authoring;
 mod control;
@@ -13,9 +14,11 @@ mod errors;
 mod files;
 mod read;
 mod resources;
+mod screen;
 mod settings;
 #[cfg(test)]
 mod tests;
+mod touch;
 
 pub use auth::{principal_for, Caller};
 pub use errors::{Code, ToolError};
@@ -80,6 +83,8 @@ pub struct Context {
     events: Arc<Mutex<HashMap<String, VecDeque<FlowEvent>>>>,
     /// Input this server is sending right now, so `stop_run` can lift those fingers too.
     inflight: Arc<Mutex<HashMap<String, Vec<Arc<RunControl>>>>>,
+    /// Turns for the tools that wait on a screen.
+    waits: Arc<tokio::sync::Semaphore>,
 }
 
 impl Context {
@@ -93,6 +98,7 @@ impl Context {
             event_log: None,
             events: Arc::default(),
             inflight: Arc::default(),
+            waits: Arc::new(tokio::sync::Semaphore::new(screen::MAX_WAITS)),
         }
     }
 
@@ -312,8 +318,15 @@ impl Drop for InputGuard {
 
 /// Tools that send something to a phone, or write a file or a macro. They need `ADBOARD_MCP_CONTROL=1`; so does a live
 /// `start_macro`, which checks for itself. `stop_run` does not: stopping is always allowed.
-const NEEDS_CONTROL: [&str; 10] = [
+const NEEDS_CONTROL: [&str; 17] = [
+    "force_stop_app",
+    "clear_app_data",
+    "uninstall_apk",
+    "set_app_controls",
     "tap",
+    "tap_text",
+    "tap_element",
+    "gesture",
     "long_press",
     "swipe",
     "type_text",
@@ -328,8 +341,14 @@ const NEEDS_CONTROL: [&str; 10] = [
 fn time_limit(tool: &str) -> Duration {
     Duration::from_secs(match tool {
         "push_file" | "pull_file" | "install_apk" => 600,
-        "read_screen" => 90,
-        "screenshot" => 45,
+        // Longer than the longest gesture.
+        "gesture" => 150,
+        // The longest wait, and the last look it began.
+        "wait_for_text" | "wait_until_gone" | "wait_for_element" => screen::MAX_WAIT_SECS + 60,
+        "tap_text" => touch::MAX_TAP_WAIT_SECS + 90,
+        "read_screen" | "locate_text" | "list_packages" => 90,
+        "screenshot" | "match_template" | "dump_ui_hierarchy" | "find_elements" | "tap_element" => 60,
+        "get_app_controls" | "force_stop_app" | "clear_app_data" | "uninstall_apk" | "set_app_controls" => 60,
         _ => 30,
     })
 }
@@ -342,7 +361,14 @@ pub struct Server {
 
 impl Server {
     pub fn new(cx: Context) -> Self {
-        let tools = Self::read_tools() + Self::diagnostic_tools() + Self::control_tools() + Self::file_tools() + Self::authoring_tools();
+        let tools = Self::read_tools()
+            + Self::screen_tools()
+            + Self::diagnostic_tools()
+            + Self::control_tools()
+            + Self::touch_tools()
+            + Self::app_tools()
+            + Self::file_tools()
+            + Self::authoring_tools();
         Self {
             cx,
             tools: Arc::new(tools),
@@ -455,6 +481,10 @@ impl ServerHandler for Server {
             .with_instructions(
                 "Android (and iPhone) phones connected to ADBoard. Call list_devices first and use a phone's id. \
                  Positions are 0 to 1 across the screen, as in screenshot and read_screen results. \
+                 To find things use locate_text, find_elements (Android) or match_template; to wait use wait_for_text, \
+                 wait_until_gone or wait_for_element; tap_text and tap_element find and touch in one call. \
+                 For apps use list_packages and get_app_controls; force_stop_app, clear_app_data, uninstall_apk and \
+                 set_app_controls change them. \
                  start_macro is a dry run unless dryRun is false. stop_run stops at once. \
                  When something went wrong, get_events, get_crashes and get_logcat say what.",
             )

@@ -3,7 +3,7 @@
 //! Kept in memory only, for a few minutes.
 
 use super::matching::{self, Found};
-use super::nodes::{self, UiNode};
+use super::nodes::{self, Keep, UiNode};
 use super::ports::{search_picture, Frame, LocalOcr, OcrEngine, OcrError};
 use super::schema::{FindBy, MatchSpec, NodeSpec, Roi, Target, TemplateSpec};
 use super::template;
@@ -130,6 +130,9 @@ pub struct Located {
     pub found: Option<Found>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nodes: Vec<UiNode>,
+    /// The elements carry `clickable` and `depth` (an older ADBoard sends neither, and only the named ones).
+    #[serde(default)]
+    pub detailed: bool,
 }
 
 #[derive(Debug)]
@@ -274,43 +277,76 @@ pub async fn cut(state: &AppState, snapshot_id: &str, roi: Roi) -> Result<Templa
         .map_err(Failed::Other)
 }
 
-/// Where a picture is on the screen now, or the app's elements when none is given.
-pub async fn locate(state: &AppState, device_id: &str, roi: Area, picture: Option<TemplateSpec>) -> Result<Located, Failed> {
+/// Where a picture is on the screen now, or the app's named elements when none is given (every element with `every`).
+pub async fn locate(state: &AppState, device_id: &str, roi: Area, picture: Option<TemplateSpec>, every: bool) -> Result<Located, Failed> {
     let device: Device = state.list_devices().await.into_iter().find(|d| d.id == device_id).ok_or(Failed::NoPhone)?;
     if device.status != DeviceStatus::Online {
         return Err(Failed::Other(format!("{} is offline", device.name)));
     }
     if !state.local_serial_set().await.contains(&device.serial) {
         let host = device.effective_host_id().to_string();
-        return ask_host(state, &host, "/api/macro/locate", serde_json::json!({ "deviceId": device.id, "roi": roi, "template": picture })).await;
+        return ask_host(state, &host, "/api/macro/locate", serde_json::json!({ "deviceId": device.id, "roi": roi, "template": picture, "every": every })).await;
     }
     let Some(spec) = picture else {
-        return Ok(Located { nodes: elements(state, &device).await?, found: None });
+        let keep = if every { Keep::Every } else { Keep::Named };
+        return Ok(Located { nodes: listed(state, &device, keep).await?.nodes, found: None, detailed: true });
     };
     let pixels = match shoot(state, device_id).await?.kind {
         Kind::Picture(pixels) => pixels,
         _ => Arc::new(mock_pixels(device.resolution.width, device.resolution.height)?),
     };
     let found = search_picture(Some(pixels), roi, spec).await.map_err(from_ocr)?;
-    Ok(Located { found, nodes: Vec::new() })
+    Ok(Located { found, nodes: Vec::new(), detailed: false })
 }
 
 /// The elements on the screen of a phone this computer has.
 async fn elements(state: &AppState, device: &Device) -> Result<Vec<UiNode>, Failed> {
+    Ok(listed(state, device, Keep::Named).await?.nodes)
+}
+
+/// The elements of a screen, and the screen's size when this computer took the picture.
+#[derive(Debug)]
+pub struct Listed {
+    pub nodes: Vec<UiNode>,
+    pub size: (u32, u32),
+}
+
+async fn listed(state: &AppState, device: &Device, keep: Keep) -> Result<Listed, Failed> {
     if crate::virtual_display::parse_display_key(&device.serial).is_some() {
         return Err(Failed::Other("a virtual display has no list of elements: use text or a picture".into()));
     }
-    let Some(adb) = state.inner.adb_path.clone() else { return Ok(nodes::mock()) };
+    let panel = (device.resolution.width, device.resolution.height);
+    let Some(adb) = state.inner.adb_path.clone() else { return Ok(Listed { nodes: nodes::mock(), size: panel }) };
     if device.platform == Platform::Ios {
         return Err(Failed::Other("UI elements can only be read on an Android phone".into()));
     }
     // The size of the picture, not of the panel: a changed screen size counts in the elements too.
     let png = ocr::capture(&adb, &device.serial).await.map_err(Failed::Other)?;
-    let (width, height) = tokio::task::spawn_blocking(move || ocr::decode_png(&png).map(|image| (image.width, image.height)))
+    let size = tokio::task::spawn_blocking(move || ocr::decode_png(&png).map(|image| (image.width, image.height)))
         .await
         .map_err(|e| Failed::Other(e.to_string()))?
         .map_err(Failed::Other)?;
-    nodes::dump(&adb, &device.serial, (width, height)).await.map_err(Failed::Other)
+    let nodes = nodes::dump_keeping(&adb, &device.serial, size, keep).await.map_err(Failed::Other)?;
+    Ok(Listed { nodes, size })
+}
+
+/// The elements on a phone's screen now, wherever the phone is.
+pub async fn tree(state: &AppState, device_id: &str, keep: Keep) -> Result<Listed, Failed> {
+    let device: Device = state.list_devices().await.into_iter().find(|d| d.id == device_id).ok_or(Failed::NoPhone)?;
+    if device.status != DeviceStatus::Online {
+        return Err(Failed::Other(format!("{} is offline", device.name)));
+    }
+    if state.local_serial_set().await.contains(&device.serial) {
+        return listed(state, &device, keep).await;
+    }
+    let host = device.effective_host_id().to_string();
+    let body = serde_json::json!({ "deviceId": device.id, "every": keep == Keep::Every });
+    let theirs: Located = ask_host(state, &host, "/api/macro/locate", body).await?;
+    if !theirs.detailed {
+        return Err(Failed::Unavailable(format!("{host} runs an older ADBoard: update it first")));
+    }
+    // Positions are 0 to 1 of that screen; the panel size is the best this computer knows of it.
+    Ok(Listed { nodes: theirs.nodes, size: (device.resolution.width, device.resolution.height) })
 }
 
 fn from_ocr(error: OcrError) -> Failed {

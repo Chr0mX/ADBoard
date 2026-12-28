@@ -37,9 +37,28 @@ pub struct UiNode {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub class: String,
     pub enabled: bool,
+    /// The element's own flag: the text inside a row that reacts to touch is not itself clickable.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clickable: bool,
+    /// How far down the tree it is; the root elements are 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub depth: u32,
     /// 0–1 of the screen.
     #[serde(rename = "box")]
     pub area: Area,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// Which elements of a dump to keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keep {
+    /// Those a flow can name: with a text, a description or an id.
+    Named,
+    /// Every element on the screen.
+    Every,
 }
 
 /// `[left,top][right,bottom]` in pixels.
@@ -55,9 +74,15 @@ fn attribute(element: &BytesStart, name: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TEXT).collect()
 }
 
-/// The named elements of a dump on a `screen` of this size. Only elements are looked at: no document type, no entities
-/// of the file's own, nothing outside it.
+/// The named elements of a dump on a `screen` of this size.
+#[cfg(test)]
 pub fn parse(dump: &str, screen: (u32, u32)) -> Result<Vec<UiNode>, String> {
+    parse_keeping(dump, screen, Keep::Named)
+}
+
+/// The elements of a dump that `keep` asks for. Only elements are looked at: no document type, no entities of the
+/// file's own, nothing outside it.
+pub fn parse_keeping(dump: &str, screen: (u32, u32), keep: Keep) -> Result<Vec<UiNode>, String> {
     let start = dump.find("<hierarchy").ok_or_else(|| why_empty(dump))?;
     if dump.len() > MAX_BYTES {
         return Err("the phone's answer is too large to be a screen".into());
@@ -66,26 +91,44 @@ pub fn parse(dump: &str, screen: (u32, u32)) -> Result<Vec<UiNode>, String> {
     let mut reader = Reader::from_str(&dump[start..]);
     let mut out = Vec::new();
     let mut seen = 0;
+    // Elements open around the one being read.
+    let mut depth = 0u32;
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e) | Event::Empty(e)) if e.name().as_ref() == "node" => {
+            Ok(event @ (Event::Start(_) | Event::Empty(_))) => {
+                let (e, opens) = match &event {
+                    Event::Start(e) => (e, true),
+                    Event::Empty(e) => (e, false),
+                    _ => unreachable!(),
+                };
+                if e.name().as_ref() != "node" {
+                    continue;
+                }
+                let at = depth;
+                if opens {
+                    depth += 1;
+                }
                 seen += 1;
                 if seen > MAX_NODES {
                     break;
                 }
                 let node = |area| UiNode {
-                    text: attribute(&e, "text"),
-                    content_desc: attribute(&e, "content-desc"),
-                    resource_id: attribute(&e, "resource-id"),
-                    class: attribute(&e, "class"),
-                    enabled: attribute(&e, "enabled") != "false",
+                    text: attribute(e, "text"),
+                    content_desc: attribute(e, "content-desc"),
+                    resource_id: attribute(e, "resource-id"),
+                    class: attribute(e, "class"),
+                    enabled: attribute(e, "enabled") != "false",
+                    clickable: attribute(e, "clickable") == "true",
+                    depth: at,
                     area,
                 };
-                let area = bounds(&attribute(&e, "bounds")).and_then(|[l, t, r, b]| Area { x: l / width, y: t / height, width: (r - l) / width, height: (b - t) / height }.clamped());
-                if let Some(node) = area.map(node).filter(|n| !(n.text.is_empty() && n.content_desc.is_empty() && n.resource_id.is_empty())) {
+                let area = bounds(&attribute(e, "bounds")).and_then(|[l, t, r, b]| Area { x: l / width, y: t / height, width: (r - l) / width, height: (b - t) / height }.clamped());
+                let named = |n: &UiNode| !(n.text.is_empty() && n.content_desc.is_empty() && n.resource_id.is_empty());
+                if let Some(node) = area.map(node).filter(|n| keep == Keep::Every || named(n)) {
                     out.push(node);
                 }
             }
+            Ok(Event::End(e)) if e.name().as_ref() == "node" => depth = depth.saturating_sub(1),
             Ok(Event::End(e)) if e.name().as_ref() == "hierarchy" => break,
             Ok(Event::Eof) => return Err("the phone's list of elements ends in the middle".into()),
             Ok(_) => {}
@@ -113,8 +156,13 @@ fn why_empty(answer: &str) -> String {
     }
 }
 
-/// The elements on a phone's screen right now.
+/// The elements on a phone's screen right now that a flow can name.
 pub async fn dump(adb: &Path, serial: &str, screen: (u32, u32)) -> Result<Vec<UiNode>, String> {
+    dump_keeping(adb, serial, screen, Keep::Named).await
+}
+
+/// The same, with the elements `keep` asks for.
+pub async fn dump_keeping(adb: &Path, serial: &str, screen: (u32, u32), keep: Keep) -> Result<Vec<UiNode>, String> {
     let ask = |command: &'static str| async move {
         let args = ["-s", serial, "exec-out", command].map(String::from);
         tokio::time::timeout(DUMP_TIMEOUT, crate::device_ops::adb_bytes(adb, &args))
@@ -127,7 +175,7 @@ pub async fn dump(adb: &Path, serial: &str, screen: (u32, u32)) -> Result<Vec<Ui
     if !answer.contains("<hierarchy") && answer.contains("dumped to") {
         answer = ask("f=/data/local/tmp/adboard-ui.xml; uiautomator dump $f >/dev/null 2>&1; cat $f; rm -f $f").await?;
     }
-    tokio::task::spawn_blocking(move || parse(&answer, screen)).await.map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || parse_keeping(&answer, screen, keep)).await.map_err(|e| e.to_string())?
 }
 
 /// Does `spec` name anything?
@@ -209,6 +257,8 @@ pub fn mock() -> Vec<UiNode> {
             content_desc: String::new(),
             class: "android.widget.TextView".into(),
             enabled: true,
+            clickable: true,
+            depth: 1,
             area: line.area,
         })
         .collect()
@@ -221,6 +271,17 @@ mod tests {
     /// As `uiautomator dump /dev/tty` prints it, shortened.
     const LOGIN: &str = r#"<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation="0"><node index="0" text="" resource-id="" class="android.widget.FrameLayout" package="com.example" content-desc="" checkable="false" enabled="true" bounds="[0,0][1080,2400]"><node index="0" text="Terms &amp; privacy &lt;new&gt;" resource-id="com.example:id/terms" class="android.widget.TextView" content-desc="" enabled="true" bounds="[100,300][980,360]" /><node index="1" text="Log in" resource-id="com.example:id/login" class="android.widget.Button" content-desc="" enabled="false" bounds="[100,1200][980,1320]" /><node index="2" text="Log in" resource-id="com.example:id/login_big" class="android.widget.Button" content-desc="" enabled="true" bounds="[100,1400][980,1520]" /><node index="3" text="" resource-id="" class="android.widget.ImageButton" content-desc="Navigate up" enabled="true" bounds="[0,80][140,220]" /><node index="4" text="Code: 4821&#10;valid 5 min" resource-id="" class="android.widget.TextView" content-desc="" enabled="true" bounds="[100,1700][980,1800]" /><node index="5" text="gone" resource-id="" class="x" content-desc="" enabled="true" bounds="[0,0][0,0]" /></node></hierarchy>UI hierchary dumped to: /dev/tty
 "#;
+
+    #[test]
+    fn a_full_tree_keeps_every_element_with_its_depth() {
+        let every = parse_keeping(LOGIN, (1080, 2400), Keep::Every).unwrap();
+        let named = parse(LOGIN, (1080, 2400)).unwrap();
+        // The frame has no name; the element with no size is in neither.
+        assert_eq!((every.len(), named.len()), (6, 5));
+        assert_eq!((every[0].depth, every[0].class.as_str()), (0, "android.widget.FrameLayout"));
+        assert!(every[1..].iter().all(|n| n.depth == 1), "{every:?}");
+        assert_eq!(&every[1..], &named[..]);
+    }
 
     fn spec(change: impl Fn(&mut NodeSpec)) -> NodeSpec {
         let mut spec = NodeSpec::default();

@@ -10,7 +10,7 @@ In ADBoard: **Settings → MCP server** (a Global Admin, with a password set on 
 2. Type your password and **Save changes**. The token is shown **once**, with a ready command for Claude Code. Only its hash is kept; **Replace token** makes a new one and ends the old one.
 3. The card shows the address for clients.
 
-The same card has **Allow control** (input, live macro runs, file transfers, installing apps, saving macros) and **Allow other computers**. Both start off. Changes apply at once, with no restart, and are written to the sign-in log. While the server is off, `/mcp` answers 404.
+The same card has **Allow control** (input, live macro runs, file transfers, installing, changing and removing apps, saving macros) and **Allow other computers**. Both start off. Changes apply at once, with no restart, and are written to the sign-in log. While the server is off, `/mcp` answers 404.
 
 ### Or set it where the agent starts
 
@@ -53,16 +53,58 @@ The token acts as the account chosen on the card (or `ADBOARD_MCP_USER`), with t
 
 | Needs | Tools |
 |---|---|
-| View on the phone | `list_devices`, `get_device`, `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes` |
+| View on the phone | `list_devices`, `get_device`, `read_screen`, `list_macros`, `get_macro`, `get_runs`, `get_events`, `get_crashes`, `locate_text`, `match_template`, `wait_for_text`, `wait_until_gone`, `dump_ui_hierarchy`, `find_elements`, `wait_for_element`, `list_packages`, `get_app_controls` |
 | Control on the phone | `screenshot`, `start_macro` (dry run), `stop_run` |
-| Control on the phone **and** Allow control | `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `start_macro` with `dryRun: false` |
+| Control on the phone **and** Allow control | `tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `tap_text`, `tap_element`, `gesture`, `start_macro` with `dryRun: false` |
 | Full Admin on the phone | `get_logcat` |
-| Global Admin | `validate_flow`, `list_macro_revisions`, `list_files` |
+| Full Admin on the whole phone **and** Allow control | `force_stop_app`, `clear_app_data`, `uninstall_apk`, `set_app_controls` |
+| Global Admin | `validate_flow`, `list_macro_revisions`, `list_files`, `match_template` with `templatePath` |
 | Global Admin **and** Allow control | `push_file`, `pull_file`, `install_apk`, `save_macro` |
+
+Apps belong to the phone, so `list_packages` and `get_app_controls` on a virtual display need View on the phone behind it, and the four tools that change apps need Full Admin on it. Access to the display alone is refused.
 
 `screenshot` needs Control because ADBoard's own screenshot does, and `get_logcat` needs Full Admin because the Logcat tab does. The log is the whole phone's, so naming a virtual display needs Full Admin on its phone as well; so do the command output and crash traces filed under a display.
 
 Resources, filtered the same way: `adboard://devices`, `adboard://macros`, `adboard://runs`, `adboard://health`.
+
+## Finding, waiting and touching
+
+These work on the screen as it is now, with the same text reading, matching, pictures and element lists that flow macros use. Positions and boxes are 0 to 1 across the screen.
+
+| Tool | Arguments | Answers with |
+|---|---|---|
+| `locate_text` | `deviceId`, `texts` (any of them), `mode` (`contains`, `exact`, `regex`, `fuzzy`), `caseSensitive`, `minSimilarity`, `minConfidence`, `roi` | each match with `box`, `center`, `similarity`, `confidence`, and `capturedAtMs` |
+| `match_template` | `deviceId`, `templateBase64` or `templatePath`, `templateScreen` `{width, height}`, `threshold` (0.85), `scaleTolerance` (0.1), `roi`, `maxMatches` (1, at most 5) | each match with `score`, `box`, `center` |
+| `wait_for_text`, `wait_until_gone` | as `locate_text`, plus `timeoutSecs` (10, at most 60), `pollMs` (500, 250 to 5000) | what was found, or `gone`; else `timeout` |
+| `dump_ui_hierarchy` | `deviceId`, `compact`, `maxNodes` (500, at most 2000) | `text`, `contentDesc`, `resourceId`, `class`, `clickable`, `enabled`, `bounds`, `depth` of each element; `truncated` when some were left out |
+| `find_elements` | `deviceId`, `text`, `contentDesc`, `resourceId`, `matchMode` (`contains`, `exact`, `regex`), `caseSensitive`, `clickableOnly`, `roi` | the elements that fit, usable ones first, each with `index` and `center` |
+| `wait_for_element` | as `find_elements`, plus `timeoutSecs`, `pollMs` (350 to 5000) | the elements, or `timeout` |
+| `tap_text` | as `locate_text`, plus `longPress`, `durationMs`, `offsetX`, `offsetY`, `timeoutSecs` (5, 0 to 30), `maxFrameAgeMs` (5000) | what was touched and where |
+| `tap_element` | as `find_elements`, plus `index`, `requireUnique` | the element touched |
+| `gesture` | `deviceId`, `fingers` (1 to 10, each `points`, `durationMs` 10 to 60000, `startDelayMs`), `screen` | how many fingers played |
+
+- **Which phones.** Text and pictures need a screen ADBoard can capture: Android, not a virtual display, and no real iPhone (the same limit as `read_screen`). The element tools are Android only. Elsewhere the answer is `unavailable`. A phone on another computer needs that computer's ADBoard updated for the element tools.
+- **Elements** come from UI Automator. A game drawn on one surface lists nothing useful, and a screen that never holds still lists nothing at all. `clickable` is the element's own flag: the text inside a row that reacts to touch has none.
+- **`tap_text`** looks and touches in one step. A picture older than `maxFrameAgeMs` is taken again and, where it changed, read again before anything is touched. When the text is not there, nothing is touched.
+- **`tap_element`** lists the screen and touches straight after. A disabled element is not touched; with `requireUnique`, neither is one of several.
+- **`match_template`** takes a PNG of at most 48 KB, each side 12 to 400 pixels. `templateScreen` is the size of the screen it was cut from (`screenWidth` and `screenHeight` of `screenshot`), so it is found on a screen of another size. A phone on another computer answers with its best match only.
+- **`gesture`** plays through the same runner as touch macros: every finger is lifted on an error or `stop_run`. More than one finger needs the phone's live screen. A phone on another computer plays a gesture to its end.
+- Touching tools are refused with `deviceBusy` while a macro runs on the phone. A wait ends when the client gives up the request. At most 8 waits run at once.
+
+## Apps
+
+Android only. `packageName` is checked strictly before anything reaches the phone.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `list_packages` | `deviceId`, `scope` (`all`, `user`, `system`), `enabled`, `query`, `limit` (100, at most 500), `offset` | the apps of the main user: `package`, `versionName`, `versionCode`, `enabled`, `system`; `nextOffset` when there are more. Needs Android 8 or newer |
+| `get_app_controls` | `deviceId`, `packageName` | version, permissions, app ops (background restrictions are `RUN_ANY_IN_BACKGROUND` and `RUN_IN_BACKGROUND`), standby bucket, battery and network restrictions |
+| `force_stop_app` | `deviceId`, `packageName` | stops it |
+| `clear_app_data` | `deviceId`, `packageName` | deletes the app's data. There is no undo |
+| `uninstall_apk` | `deviceId`, `packageName`, `keepData` (false) | removes it for the main user |
+| `set_app_controls` | `deviceId`, `packageName`, and exactly one of `permission` `{name, grant}`, `appOp` `{name, mode}`, `standbyBucket`, `batteryExempt`, `networkBlocked`, `state` (`suspend`, `unsuspend`, `disable`, `enable`, `restore`) | that one change |
+
+The four that change an app are refused while a macro runs on the phone or one of its displays. They are written to the sign-in log (without the package name) and to the [event history](monitoring.md), as the same actions from the web pages are.
 
 ## Finding out what happened
 

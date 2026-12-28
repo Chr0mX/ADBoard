@@ -147,10 +147,11 @@ Operations of `/api/device/command`:
 
 | Who | Operations |
 |---|---|
-| View | `info`, `deviceInfo` (`full`), `packages` (`user`), `appDetail`, `activities` |
+| View | `info`, `deviceInfo` (`full`), `packages` (`user`), `packageList`, `appDetail`, `activities` |
 | Control | `launch`, `assistLaunch`, `forceStop`, `text`, `mute` (`on`, `off`, `status`), `rotate`, `screenshot`, `recordStart`, `recordStop`, `tap`, `swipe`, `longPress` |
 | Full Admin | `reconnect`, `restartAdb`, `reboot`, `shutdown`, `stayAwake`, `displaySize`, `shell`, `intent`, `diag`, `files`, `filesDetail`, `mkdir`, `rename`, `copy`, `delete`, `uninstall`, `clearData`, `appState`, `appop`, `permission`, `standby`, `batteryExempt`, `netBlock`, `shizuku`, `tweak`, and anything unknown |
 
+- `packageList` answers with JSON: each app's `package`, `versionName`, `versionCode`, `enabled` and `system`. The MCP tool `list_packages` uses it.
 - `appDetail` to `tweak` (**Apps → Controls**, **Manage → Tweaks**) are described in [phone-controls.md](phone-controls.md). The phone app `/m/` has no Controls tab, so there they are reachable only through this route.
 - `text`, `screenshot`, `recordStart` and `recordStop` have no button on Control; Shell Automation steps use them.
 - Nothing in ADBoard sends `copy`, `tap`, `swipe` or `longPress`. `copy` copies a file on the phone (`arg` to `arg2`); the other three take fractions of the screen (`"0.5,0.5"`, swipe `"0.5,0.8,0.5,0.2"`), and the page uses `/api/input/*` instead. They are kept for scripts.
