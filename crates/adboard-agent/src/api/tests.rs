@@ -149,6 +149,7 @@ async fn events_and_notifications_api() {
 /// without phones: read, match, and a macro that taps found text.
 #[tokio::test]
 async fn ocr_reads_the_mock_screen_and_a_macro_taps_found_text() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
     let state = AppState::new(Role::Controller, "ocr-test".into(), "ocr-test".into(), 0, None);
     let token = state.api_token().to_string();
     // Not the first phone: the flow tests play on that one, and runs are shared by the whole process.

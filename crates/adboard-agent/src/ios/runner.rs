@@ -649,17 +649,19 @@ pub(crate) mod tests {
         let fake = FakePmd3::happy();
         let r = start(fake.clone(), "17.5");
         until(&r.handle, "ready", |s| s.step == Step::Ready).await;
-        assert_eq!(fake.runner_spawns(), 1);
-        let first = fake.spawned.lock().unwrap().iter().find(|(n, _, _)| is_runner(n)).unwrap().2.clone();
-        first.store(false, Ordering::SeqCst);
+        // How many starts it took to get here is not the point: on a busy computer the first one can fail (its local
+        // port can be taken by a test running beside this one). The runner in use is the one started last.
+        let before = fake.runner_spawns();
+        let current = fake.spawned.lock().unwrap().iter().rev().find(|(n, _, _)| is_runner(n)).unwrap().2.clone();
+        current.store(false, Ordering::SeqCst);
         for _ in 0..200 {
-            if fake.runner_spawns() >= 2 {
+            if fake.runner_spawns() > before {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        assert!(fake.runner_spawns() >= 2, "the runner was started again");
-        until(&r.handle, "ready again", |s| s.step == Step::Ready && s.attempts >= 2).await;
+        assert!(fake.runner_spawns() > before, "the runner was started again");
+        until(&r.handle, "ready again", |s| s.step == Step::Ready && s.attempts as usize > before).await;
         r.stop().await;
     }
 }

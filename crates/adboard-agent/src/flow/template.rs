@@ -27,7 +27,8 @@ const CANDIDATES: usize = 12;
 /// Sizes tried on each side of the expected one.
 const SCALE_STEPS: i32 = 2;
 /// A search that takes longer ends with an error.
-const TIME_LIMIT: Duration = Duration::from_secs(8);
+// Longer in tests: they are built unoptimized and run many at once, so one search can pass 8 s there.
+const TIME_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 120 } else { 8 });
 
 /// The picture of a step, checked.
 pub fn decode(spec: &TemplateSpec) -> Result<RgbImage, String> {

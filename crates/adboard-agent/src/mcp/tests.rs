@@ -2704,6 +2704,11 @@ async fn the_log_has_no_arguments_contents_or_secrets() {
     std::fs::write(world.scratch.join("files/Downloads/private-name.txt"), b"FILE-CONTENTS-MARKER").unwrap();
     {
         let _guard = tracing::subscriber::set_default(subscriber);
+        // A log line first met by a test without a subscriber stays switched off for every thread. Meet the call
+        // line here, have `tracing` ask again, and check only what is written from then on.
+        world.ok("list_devices", json!({})).await;
+        tracing::callsite::rebuild_interest_cache();
+        captured.0.lock().unwrap().clear();
         world.ok("read_file", json!({ "path": "Downloads/private-name.txt" })).await;
         world.ok("type_text", json!({ "deviceId": "s24", "text": "TYPED-TEXT-MARKER" })).await;
         world.ok("locate_text", json!({ "deviceId": "s24", "texts": ["SEARCHED-MARKER"] })).await;

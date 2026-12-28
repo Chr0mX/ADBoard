@@ -98,6 +98,7 @@ async fn validate_convert_snapshot_and_preview() {
 
 #[tokio::test]
 async fn flow_runs_start_dry_live_and_stop_over_http() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
     let rig = Rig::new().await;
     let start = format!("/api/macro/devices/{}/start", rig.phone);
 
@@ -135,6 +136,7 @@ async fn flow_runs_start_dry_live_and_stop_over_http() {
 /// A picture cut from the frozen screen is found on it again, the app's elements are listed, and a dry run uses both.
 #[tokio::test]
 async fn pictures_and_elements_work_from_the_studio_to_a_run() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
     let rig = Rig::new().await;
     let (_, shot) = rig.call("POST", "/api/macro/snapshot", serde_json::json!({ "deviceId": rig.phone })).await;
     // Around the bar that stands for "Continue" on the mock phone.

@@ -1289,6 +1289,14 @@ fn record_run_end(s: &RunSnapshot) {
     crate::events::record(event);
 }
 
+/// `runs()` is one registry for the whole test binary, and most mock-phone tests use the same phone. A test that
+/// starts or stops a run through it holds this, so another one's run or stop does not change what it sees.
+#[cfg(test)]
+pub(crate) async fn mock_phone_runs() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    LOCK.lock().await
+}
+
 pub fn runs() -> &'static MacroRuns {
     static RUNS: OnceLock<MacroRuns> = OnceLock::new();
     RUNS.get_or_init(MacroRuns::default)

@@ -212,6 +212,7 @@ async fn view_only_can_watch_but_every_control_is_refused_by_the_server() {
 
 #[tokio::test]
 async fn control_can_operate_but_not_administer_a_phone() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
     let w = world();
     let (alice_id, alice) = w.user("alice", UserRole::Standard);
     w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
@@ -576,6 +577,7 @@ async fn the_macro_library_a_user_reads_names_only_phones_they_may_see() {
 
 #[tokio::test]
 async fn macros_run_only_on_phones_the_user_may_control() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
     let w = world();
     let (alice_id, alice) = w.user("alice", UserRole::Standard);
     w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Control)).unwrap();
@@ -1290,6 +1292,7 @@ async fn revoking_access_ends_the_audio_and_log_streams_too() {
 
 #[tokio::test]
 async fn access_to_a_virtual_display_is_not_access_to_the_phone_behind_it() {
+    let _runs = crate::macro_runner::mock_phone_runs().await;
     let w = world();
     let (display, _) = w.state.create_virtual_display("s24", Default::default(), false).await.expect("a display on the mock phone");
     let id = display.id.clone();
