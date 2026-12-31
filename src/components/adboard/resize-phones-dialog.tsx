@@ -9,7 +9,7 @@ import type { Device } from "@/lib/devices/types";
 import { allFailed, failureText } from "@/lib/ui/op-results";
 
 /**
- * Asks, then changes the screen size of phones. The one path for "Size on all phones" and for a macro's "Set this
+ * Asks, then changes the screen size of phones. The one path for "Phone display size & DPI" and for a macro's "Set this
  * macro's phones to", so both say whose screens change and treat a refusal the same way.
  */
 export function ResizePhonesDialog({

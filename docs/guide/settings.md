@@ -48,53 +48,73 @@ Once ADBoard is running as a Home Screen app, the card just says so. After an AD
 
 ## Stream
 
-These settings control how each phone's live screen is sent to your browser. A line at the top says which phones they apply to: the selected phone, or "N target phones" when several are targeted. The controls are greyed out when there is no phone, and iPhones are left out: they have none of these settings.
+This page holds two things that are easy to mix up, so each has its own card with a label that says whom it changes:
 
-**Quality** sets the picture size, bitrate and frame rate together:
+- **Video stream** is the live video sent to your browser. The phones' own screens and app layouts do not change.
+- **Phone display size & DPI** is the phones' actual resolution and density (`wm size` / `wm density`), for apps, games and macros.
 
-| Choice | What you get |
+Two more cards follow: **Power and Quiet Mode**, and **Clipboard**. The desktop page and the phone app show the same cards.
+
+### Video stream
+
+*Stream only · restarts video · per agent.* The first line names the phones that change now: the selected phone, or all of them when several are targeted. Below it are the ones left out and why: an iPhone (it has none of these settings), a virtual display, an offline phone, or a phone you are not Full Admin of. Each ADBoard computer keeps **one** set of stream settings. It goes to the named phones right away and is used for other phones when their video next starts.
+
+**Stream preset** sets the largest size, bitrate and frame rate together:
+
+| Preset | What you get |
 |---|---|
-| **Low** | 720 px, 1 Mbps, 15 frames per second |
-| **Balanced** | 1280 px, scrcpy's default bitrate and frame rate (the starting choice) |
-| **High** | 1920 px, 8 Mbps, 60 frames per second |
-| **Original** | The phone's own size, 16 Mbps, 60 frames per second |
+| **Low** | at most 720 px, 1 Mbps, 15 FPS |
+| **Balanced** | at most 1280 px, scrcpy's own bitrate (8 Mbps) and no FPS limit (the starting choice) |
+| **High** | at most 1920 px, 8 Mbps, 60 FPS |
+| **Original** | the phone's current display size, 16 Mbps, 60 FPS |
 | **Custom** | You choose the three values yourself (below) |
 
-Lower quality uses less network and less PC power, which helps when you watch many phones at once. When a quality change needs it, the stream restarts and a note says "Stream restarted for the new setting."
+The px value is the long edge of the video. A preset applies as soon as you choose it, and the video of the named phones restarts for a moment. With the keyboard, the arrows only move between the presets; Space or Enter chooses. If no phone takes the change, the choice goes back and a note says why. Lower settings use less network and less PC power, which helps when you watch many phones at once.
 
-With **Custom**, three boxes appear:
+With **Custom**, three fields appear:
 
-- **Max size px**: the longest side of the picture in pixels. 0 keeps the phone's own size. Allowed range 0 to 4096.
-- **Bitrate Mbps**: from 0.25 to 40.
-- **FPS**: frames per second, from 5 to 120.
+- **Max stream resolution**: the long edge of the video, 120 to 4096 px. **0** matches the phone's current size.
+- **Stream bitrate**: from 0.25 to 40 Mbps.
+- **Stream frame rate**: from 5 to 120 FPS.
 
-Press **Apply** to use them. A value outside the range is moved to the nearest allowed value rather than refused. The starting values are 1280, 4 Mbps and 30 fps.
+Nothing is sent while you type. **Unsaved changes** shows until you press **Apply stream settings**, which restarts the streams once, or **Discard stream changes**. A value out of range is marked and cannot be applied. The starting values are 1280, 4 Mbps and 30 FPS.
 
-**Size on all phones** changes the actual screen size of the phones. It applies to **every online Android phone**, not just the targets, and the streams restart on the new size. ADBoard asks first, names the phones that change and says which are left out and why (a virtual display keeps its size, an iPhone's cannot be changed). Choices:
+A line under the presets compares the video with the phone: smaller than its display (scaled down for smoother viewing; apps still run at full resolution), larger (adds no detail), or, for 0, the same.
 
-- **Each phone's own**: puts every phone back to its own screen.
-- **900 × 1600**, **1080 × 1920 (16:9)** and **1080 × 2400 (20:9)**.
+**Stream codec** chooses what the phones' encoders make: **H.264** (the default) or **H.265**, which looks the same at a lower bitrate and so helps over a slow connection or a proxy. If no H.265 picture arrives within 8 seconds, or ffmpeg is missing on the ADBoard computer (**iPhone tools → Download** fetches it), ADBoard uses H.264 and the stream's note says so. The stats line shows `hevc` or `h264`.
+
+**Decode HEVC directly** is for **this browser only** and changes nothing on the phones. On, a browser that can decode H.265 (HEVC) plays the phone's own video, also an iPhone's. Off, the ADBoard computer converts it to H.264 first, which costs it processor time per phone. It is used when a video next opens; reload the page to use it at once. `ADBOARD_IOS_PASSTHROUGH=0` turns it off for every browser.
+
+**Sound and phone screen**:
+
+- **Audio**: plays the phone's sound on your computer, as a second stream; the video does not restart. If it cannot start, a note says why.
+- **Keep phone screen off while mirroring** (**Screen off** in Control): turns the phone's own screen off while the picture in ADBoard stays on. It is not Power off, and not Stay awake.
+
+### Phone display size & DPI
+
+*Changes every online Android phone · wm size / wm density.* This changes the actual display size and density of the phones, not the video. It applies to **every online Android phone**, not just the targets. **Current phones** lists the ones that will change with the size ADBoard read last, and the ones left out and why (a virtual display keeps its size, an iPhone's cannot be changed). ADBoard always asks first and names the phones. The streams then restart on the new size. Choices:
+
+- **900 × 1600**, **1080 × 1920 (16:9)** and **1080 × 2400 (20:9)**. These leave the density alone.
 - **900 × 1600, 320 dpi**: size and density together, for macros that were made on a 900 × 1600 phone at 320 dpi.
+- **Reset to each phone's own display size** puts every phone back to its own size and density.
 
-It is greyed out when no phone can be resized. ADBoard remembers your choice once a phone has taken it.
+It is greyed out when no phone can be resized. A choice shows as chosen while every phone reports the size you last set here; a size changed outside ADBoard shows once ADBoard has read it again.
 
-Two other places set a size, for something else: a macro's **Set this macro's phones to …** changes only that macro's phones ([Macros](macros.md#settings)), and **Size of the new display** belongs to a virtual display and never changes the phone.
+Two other places set a size, for something else: a macro's **Set this macro's phones to …** changes only that macro's phones ([Macros](macros.md#settings)), and **Size of the new display** belongs to a virtual display and never changes the phone. The card links to both.
 
-**Video** chooses what the phones' encoders make: **H.264** (the default) or **H.265**, which looks the same at a lower bitrate and so helps over a slow connection or a proxy. Choosing it restarts the streams of the target phones. A browser that can decode H.265 gets the phone's own video; for any other the ADBoard computer converts it to H.264, which costs it processor time per phone and needs ffmpeg (**iPhone tools → Download** fetches it). Without ffmpeg, or on a phone that cannot make H.265, ADBoard uses H.264 and the stream's note says so. The stats line shows `hevc` or `h264`.
+### Power and Quiet Mode
 
-The row of switches:
-
-- **Audio**: sends the phone's sound to your computer. If it cannot start, a note says why.
-- **Screen off**: turns the phone's own screen off while the picture in ADBoard stays on ("Device screen off. The mirror stays on.").
 - **Stay awake**: keeps the phone awake while it is connected (it does not turn the screen off). This is a setting on the phone itself, read from the phone, not saved in your browser. If a phone refuses the change, the switch goes back and a note says why.
-- **Quiet Mode**: for **every** online Android phone, not just the targets, turns the screens off and mutes the sound. Turning it off puts the screens back on and restores the volume. Phones that are offline are left out.
-- **Quiet Mode Loop** (under Quiet Mode): turn it on and every online phone goes quiet **at once**: the screen goes off and the sound is muted. **Quiet for** (minutes or hours, default 1 hour) is the full time the phones stay quiet. Then the screen comes on for **then screen on for** (1 to 5 seconds, default 3) while the sound stays muted, the screen goes off again, and a completely new quiet time starts. The screen-on time is never counted in the quiet time. It repeats until you turn the loop off; turning it off puts the phones back (each phone's own volume restored, screens on). With 30 minutes and 3 seconds: off and muted 0:00 to 30:00, screen on 30:00 to 30:03, off again 30:03 to 60:03, and so on. The ADBoard agent keeps the times and the settings, so it carries on with the browser closed and continues in the right phase after an agent restart. A phone that connects or reconnects, even for a moment, gets the current phase at once. If the screen or sound change fails for a phone, only that change is retried. Turning Quiet Mode on or off by hand also stops the loop and leaves the phones as they are. Needs the ADBoard agent (not the in-browser demo).
+- **Quiet Mode**: for **every** online Android phone, not just the targets, turns the screens off and mutes the sound. Turning it off puts the screens back on and restores the volume. Phones that are offline are left out. Needs Full Admin on every online phone.
+- **Quiet Mode Loop** (under Quiet Mode): turn it on and every online phone goes quiet **at once**: the screen goes off and the sound is muted. **Quiet for** (minutes or hours, default 1 hour) is the full time the phones stay quiet. Then the screen comes on for **then screen on for** (1 to 5 seconds, default 3) while the sound stays muted, the screen goes off again, and a completely new quiet time starts. The screen-on time is never counted in the quiet time. It repeats until you turn the loop off; turning it off puts the phones back (each phone's own volume restored, screens on). With 30 minutes and 3 seconds: off and muted 0:00 to 30:00, screen on 30:00 to 30:03, off again 30:03 to 60:03, and so on. The ADBoard agent keeps the times and the settings, so it carries on with the browser closed and continues in the right phase after an agent restart. A phone that connects or reconnects, even for a moment, gets the current phase at once. If the screen or sound change fails for a phone, only that change is retried. Turning Quiet Mode on or off by hand also stops the loop and leaves the phones as they are. Needs the ADBoard agent (not the in-browser demo). Only a Global Admin sees it.
 - **When a phone is unplugged**: the agent resets a display size it had changed and tries to turn the screen on (only possible while adb can still reach the phone), then retries `adb reconnect` on a growing delay (10 s, 20 s ... up to 5 minutes, 10 tries) without touching other phones. When the phone is back it gets its configured size and its screen on again, unless the Quiet Mode Loop is running (it then puts the phone into the current phase itself). A small alert at the bottom right tells you once when a phone disconnects and once when it is connected again.
+
+### Clipboard
+
 - **Clipboard** box with **To phone** and **From phone**: type or paste text in the box and press **To phone** to paste it on the target phones. **From phone** reads the first target phone's clipboard into the box and copies it to your computer's clipboard. If the box is empty, **To phone** tries to read your computer's clipboard (your browser may ask permission). On a narrow screen this box and its buttons are hidden.
+- **Sync clipboard**: text a phone copies lands on your computer, and Ctrl/Cmd+V pastes your computer's clipboard on the target phones.
 
-Below the row is **Sync clipboard**: text a phone copies lands on your computer, and Ctrl/Cmd+V pastes your computer's clipboard on the target phones. Under the switches a short note may show the latest result.
-
-**Reset.** A setting that is not on its default says so in a line under it, with **Reset** beside it. This is so in Stream (quality, audio, screen off), Control, Grid view, Appearance, Phone health and for what a new virtual display starts as. Only that one setting goes back.
+**Reset.** A setting that is not on its default says so in a line under it, with **Reset** beside it. This is so in Stream (preset, codec, audio, screen off), Control, Grid view, Appearance, Phone health and for what a new virtual display starts as. Only that one setting goes back.
 
 ## Control
 
@@ -250,7 +270,7 @@ ADBoard saves your choices in the data folder on the ADBoard computer, so they f
 **Shared by every browser** (the newest change wins, whichever browser made it):
 
 - Keyboard injection, Cursor mode and Touch diagnostics
-- Stream: quality (and the custom values), audio, screen off, the Size on all phones choice, Sync clipboard and Quiet Mode
+- Stream: preset (and the custom values), codec, audio, screen off, the last Phone display size & DPI choice, Sync clipboard and Quiet Mode
 - Stats on phones
 - The theme (mode, dark theme and light theme) and the font for technical values
 - Grid arrangement and whether the grid bar is shown

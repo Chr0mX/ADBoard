@@ -154,7 +154,7 @@ export function ToolsRail({ view }: { view: ToolsView }) {
   if (group === "stream") {
     list = (
       <div data-scrcpy-options-float className="flex w-52 flex-col gap-1">
-        <p className="px-2 pt-1 text-xs font-semibold text-[var(--pc-ink)]">Quality</p>
+        <p className="px-2 pt-1 text-xs font-semibold text-[var(--pc-ink)]">Stream resolution</p>
         <QualityPicker stream={stream} list />
         <StreamReadout stream={stream} />
         <div className="border-t border-[var(--pc-line)]" />

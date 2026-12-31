@@ -1,7 +1,7 @@
 /*
  * Screen sizes, in one place for the three controls that set one:
  *
- * - "Size on all phones" (stream options) really changes every online phone: `wm size`, and `wm density` when the
+ * - "Phone display size & DPI" (Settings, Stream, and More tools) really changes every online phone: `wm size`, and `wm density` when the
  *   size names a density;
  * - "Set this macro's phones to …" (a macro's settings) does the same for that macro's phones only;
  * - "Size of the new display" (virtual displays) belongs to the new display and never touches the phone.
@@ -9,6 +9,11 @@
  * Pure module: runs under `node --test`.
  */
 import type { Device } from "@/lib/devices/types";
+
+/** The one name of the control that changes phones, wherever it is. */
+export const PHONE_DISPLAY_LABEL = "Phone display size & DPI";
+/** The way back, in Settings. */
+export const RESET_LABEL = "Reset to each phone's own display size";
 
 /** "900 × 1600", "900 × 1600, 320 dpi". */
 export function sizeText(width: number, height: number, dpi?: number | null): string {
@@ -55,6 +60,19 @@ export function resizeTargets<T extends Target>(devices: readonly T[], mayChange
   return { phones, skipped };
 }
 
+/** Does every one of these phones report this size? The density is not in what a phone reports. */
+export function allReport(size: PhoneSize, phones: ReadonlyArray<Pick<Device, "resolution">>): boolean {
+  const [pixels] = size.arg.split("@");
+  return phones.length > 0 && phones.every(({ resolution }) => pixels === `${resolution.width}x${resolution.height}`);
+}
+
+/** The phones left out, together by reason. */
+export function skippedByReason(skipped: ReadonlyArray<{ name: string; why: string }>): Array<{ why: string; names: string[] }> {
+  const groups = new Map<string, string[]>();
+  for (const { name, why } of skipped) groups.set(why, [...(groups.get(why) ?? []), name]);
+  return [...groups].map(([why, names]) => ({ why, names }));
+}
+
 export type ResizeScope = "all" | "macro";
 
 const LEFT_OUT_SHOWN = 4;
@@ -76,7 +94,7 @@ export function resizeCopy(
       ? "This is every online phone, not only the ones you are controlling. It changes the phones themselves, and their streams restart."
       : "Only the phones ticked for this macro. It changes the phones themselves, and their streams restart.",
   ];
-  if (!back) lines.push(`To undo it, choose “${PHONE_SIZES[0].label}” under Size on all phones (Settings, Stream).`);
+  if (!back) lines.push(`To undo it, use “${RESET_LABEL}” under ${PHONE_DISPLAY_LABEL} (Settings, Stream).`);
   if (skipped.length > 0) {
     const shown = skipped.slice(0, LEFT_OUT_SHOWN).map((device) => `${device.name} (${device.why})`);
     const more = skipped.length - shown.length;

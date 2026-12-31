@@ -58,7 +58,7 @@ An iPhone on iOS 27 sends its screen as HEVC. Converting that to H.264 costs the
 
 WebCodecs needs `https://` or `localhost`. Over plain `http://` in the network, and in browsers without an HEVC decoder, everything is as before. The stats line under the phone shows `hevc` or `h264`.
 
-To turn it off: `ADBOARD_IOS_PASSTHROUGH=0` for every page of an agent, or `localStorage["adboard-video-hevc"] = "off"` in one browser.
+To turn it off: `ADBOARD_IOS_PASSTHROUGH=0` for every page of an agent, or **Settings → Stream → Decode HEVC directly** (`localStorage["adboard-video-hevc"] = "off"`) in one browser.
 
 ## System controls (HID)
 

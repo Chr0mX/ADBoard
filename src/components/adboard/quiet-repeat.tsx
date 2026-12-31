@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 import { Repeat } from "lucide-react";
 import { Toggle } from "@/components/ui/toggle";
-import { TouchHint } from "@/components/ui/touch-hint";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
 import { agentBaseUrl } from "@/lib/api/auth";
 import { startQuietCycle, stopQuietCycle, useQuietCycleState } from "@/lib/api/quiet-cycle";
@@ -83,7 +82,7 @@ export function QuietRepeat({ className }: { className?: string }) {
   };
   const left = status ? secondsLeft(status.phaseEndsAt, status.now, receivedAt, clock || receivedAt) : 0;
   const field =
-    "h-9 w-16 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)]/70 px-2 text-xs text-[var(--pc-ink)] outline-none";
+    "h-9 w-16 rounded-lg pointer-coarse:h-11 border border-[var(--pc-line)] bg-[var(--pc-panel)]/70 px-2 text-xs text-[var(--pc-ink)] outline-none";
 
   return (
     <div data-quiet-repeat className={className ?? "flex w-full flex-col items-start gap-1.5"}>
@@ -92,14 +91,13 @@ export function QuietRepeat({ className }: { className?: string }) {
         onPressedChange={(on) => void run(() => (on ? apply() : stop()))}
         disabled={agentBaseUrl() === null || busy || (!running && !quiet.available)}
         aria-label="Quiet Mode Loop: repeat Quiet Mode at an interval"
-        title={LOOP_HINT}
         data-quiet-repeat-toggle
         size="md"
       >
         <Repeat className="size-4" />
         Quiet Mode Loop
       </Toggle>
-      <TouchHint>{LOOP_HINT}</TouchHint>
+      <p className="text-meta leading-relaxed text-[var(--pc-muted)]">{LOOP_HINT}</p>
       {running && (
         <div data-quiet-repeat-panel className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1 text-meta text-[var(--pc-muted)]">
@@ -129,7 +127,7 @@ export function QuietRepeat({ className }: { className?: string }) {
             }}
             aria-label="Quiet duration unit"
             data-quiet-repeat-unit
-            className="h-9 rounded-lg border border-[var(--pc-line)] bg-[var(--pc-panel)] px-2 text-xs text-[var(--pc-ink)]"
+            className="h-9 rounded-lg border pointer-coarse:h-11 border-[var(--pc-line)] bg-[var(--pc-panel)] px-2 text-xs text-[var(--pc-ink)]"
           >
             <option value="min">minutes</option>
             <option value="h">hours</option>

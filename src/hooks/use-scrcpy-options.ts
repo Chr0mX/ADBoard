@@ -10,24 +10,7 @@ import {
   postScrcpyOptions,
   type ScrcpyOptionsPayload,
 } from "@/lib/scrcpy/client";
-
-export const SCRCPY_QUALITIES = ["low", "balanced", "high", "original", "custom"] as const;
-
-/** What each preset sends to scrcpy-server (agent `video_launch_for`). */
-export const QUALITY_HINTS: Record<string, string> = {
-  low: "720 px · 1 Mbps · 15 fps",
-  balanced: "1280 px · scrcpy default bitrate and fps",
-  high: "1920 px · 8 Mbps · 60 fps",
-  original: "Native size · 16 Mbps · 60 fps",
-};
-
-/** Custom quality defaults and limits (the agent clamps to the same range). */
-export const CUSTOM_DEFAULTS = { maxSize: 1280, videoBitRate: 4_000_000, maxFps: 30 };
-export const CUSTOM_LIMITS = {
-  maxSize: { min: 0, max: 4096 },
-  bitRateMbps: { min: 0.25, max: 40 },
-  maxFps: { min: 5, max: 120 },
-};
+import { CUSTOM_DEFAULTS, SCRCPY_QUALITIES } from "@/lib/scrcpy/stream-settings";
 
 function num(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback;
@@ -138,26 +121,30 @@ export function useScrcpyOptions({
     void postScrcpyOptions(ids.split(","), options).catch(() => {});
   }, [ids, options]);
 
-  const apply = async (next: ScrcpyOptionsPayload) => {
+  /** False when no phone took it, and everything is back as it was. */
+  const apply = async (next: ScrcpyOptionsPayload): Promise<boolean> => {
     const prev = options;
     writeOpts(next);
-    if (androidIds.length === 0) return;
+    if (androidIds.length === 0) return true;
     try {
       const result = await postScrcpyOptions(androidIds, next);
       const error = firstError(result.results);
       if (allFailed(result.results)) {
         // No phone took the change: put the switch back instead of showing a state nothing is in.
         writeOpts(prev);
-        setNote(error ?? "No phone accepted the change");
+        setNote(error || "No phone accepted the change");
+        return false;
       } else if (error) setNote(error);
       else if (result.restarted && result.restarted.length > 0) {
         setNote("Stream restarted for the new setting.");
       } else if (next.screenOff !== prev.screenOff) {
         setNote(next.screenOff ? "Device screen off. The mirror stays on." : "Device screen on.");
       } else setNote(null);
+      return true;
     } catch (err) {
       writeOpts(prev);
       setNote(err instanceof Error ? err.message : "Could not update scrcpy");
+      return false;
     }
   };
 

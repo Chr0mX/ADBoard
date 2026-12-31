@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { OWN_SIZE, PHONE_SIZES, referenceSize, resizeCopy, resizeTargets, sizeText } from "./display-size.ts";
+import { allReport, skippedByReason, PHONE_DISPLAY_LABEL, RESET_LABEL, OWN_SIZE, PHONE_SIZES, referenceSize, resizeCopy, resizeTargets, sizeText } from "./display-size.ts";
 
 const phone = (name: string, extra: Record<string, unknown> = {}) =>
   ({ name, serial: name.toUpperCase(), status: "online", ...extra }) as { name: string; serial: string; status: "online" | "offline"; platform?: "ios" };
@@ -32,6 +32,24 @@ describe("which phones are resized", () => {
   });
 });
 
+describe("what the card shows", () => {
+  const at = (width: number, height: number) => ({ resolution: { width, height } });
+  it("a size counts as in use only while every phone reports it", () => {
+    const size = PHONE_SIZES[4];
+    assert.ok(allReport(size, [at(900, 1600)]));
+    assert.ok(!allReport(size, [at(900, 1600), at(1080, 2400)]), "one phone was changed elsewhere");
+    assert.ok(!allReport(size, []));
+  });
+
+  it("puts the phones left out together by reason", () => {
+    assert.deepEqual(skippedByReason([{ name: "A", why: "x" }, { name: "B", why: "y" }, { name: "C", why: "x" }]), [{ why: "x", names: ["A", "C"] }, { why: "y", names: ["B"] }]);
+  });
+
+  it("the question names the control that undoes it", () => {
+    assert.ok(resizeCopy("all", PHONE_SIZES[1], [phone("S24")], []).lines.some((line) => line.includes(`under ${PHONE_DISPLAY_LABEL} (Settings, Stream)`)));
+  });
+});
+
 describe("the confirmation", () => {
   const two = [phone("S24"), phone("S9")];
   const size = PHONE_SIZES[2];
@@ -51,7 +69,7 @@ describe("the confirmation", () => {
   });
 
   it("names the choice that undoes it, and does not when undoing", () => {
-    assert.ok(resizeCopy("macro", size, two, []).lines.some((line) => line.includes(PHONE_SIZES[0].label)));
+    assert.ok(resizeCopy("macro", size, two, []).lines.some((line) => line.includes(RESET_LABEL)));
     const undo = resizeCopy("all", PHONE_SIZES[0], two, []);
     assert.equal(undo.title, "Put all 2 online phones back to their own screen size?");
     assert.ok(!undo.lines.some((line) => line.startsWith("To undo")));

@@ -10,9 +10,10 @@ import { NotificationsCard } from "@/components/adboard/desk/notifications-card"
 import { HealthBody } from "@/components/adboard/desk/health-limits";
 import { AutoRulesBody } from "@/components/adboard/desk/auto-rules";
 import { TextReadingBody } from "@/components/adboard/desk/text-reading";
+import { StreamSettings } from "@/components/adboard/desk/stream-settings";
 import { VirtualDisplayCard } from "@/components/adboard/desk/virtual-display-card";
 import { IosToolsCard } from "@/components/adboard/desk/ios-tools-card";
-import { AccountBody, AppearanceBody, ControlBody, GridBody, StreamBody } from "@/components/adboard/desk/settings-panel";
+import { AccountBody, AppearanceBody, ControlBody, GridBody } from "@/components/adboard/desk/settings-panel";
 import { TaskbarEditor, TaskbarReset } from "@/components/adboard/taskbar-editor";
 import { AccessBody } from "@/components/adboard/desk/access-settings";
 import { McpBody } from "@/components/adboard/desk/mcp-settings";
@@ -44,7 +45,7 @@ export function SettingsDesktop() {
   const hasAccount = session.authRequired || session.canSetPassword;
 
   const entries: Entry[] = [
-    { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "Quality, audio and screen-off for the target phones. Size on all phones and Quiet Mode change every online Android phone.", body: <StreamBody /> },
+    { id: "stream", label: "Stream", group: "Phones", title: "Stream", blurb: "The live video, the phones' own display, and power. Each card says whom it changes.", body: <StreamSettings bare /> },
     { id: "virtual", label: "Virtual displays", group: "Phones", title: "Virtual displays", blurb: "Extra Android screens that run their own apps.", body: <VirtualDisplayCard bare /> },
     { id: "ios", label: "iPhone tools", group: "Phones", title: "iPhone tools", blurb: "What iPhones need on this computer, with a download for the parts ADBoard can fetch.", body: <IosToolsCard bare /> },
     { id: "text", label: "Text reading", group: "Phones", title: "Text reading", blurb: "The engine that reads text on phone screens for macros and AI clients.", body: <TextReadingBody /> },

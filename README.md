@@ -127,7 +127,7 @@ Each tab has a page in the [user guide](docs/guide/README.md), with screenshots 
 | **Hosts** | The computers that run ADB and their phones; a second PC or an LXC joins as an agent | [hosts.md](docs/guide/hosts.md) |
 | **Events** | History of phones connecting and dropping, macro runs, installs, crashes and failures, with optional notifications (Discord, ntfy, Telegram, webhook, browsers) and automatic actions | [monitoring.md](docs/monitoring.md) |
 | **Storage** | Where your data lives; move it, back it up, export or import the whole library | [storage.md](docs/storage.md) |
-| **Settings** | Stream quality and size, Quiet Mode and the Quiet Mode Loop, keyboard and touch, grid and taskbar options, the account, dark / light / system themes and the technical-value font, and installing ADBoard on an iPhone | [settings.md](docs/guide/settings.md) |
+| **Settings** | The video stream, the phones' display size and DPI, Quiet Mode and the Quiet Mode Loop, keyboard and touch, grid and taskbar options, the account, dark / light / system themes and the technical-value font, and installing ADBoard on an iPhone | [settings.md](docs/guide/settings.md) |
 
 Good to know:
 

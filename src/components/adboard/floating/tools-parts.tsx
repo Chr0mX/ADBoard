@@ -3,7 +3,7 @@
 import { ArrowLeft, Pin } from "lucide-react";
 import type { PinModel, StreamModel, ToolItem, ToolsView } from "@/components/adboard/floating/tools-model";
 import { DESK_SECTIONS } from "@/components/adboard/desk/desk-context";
-import { SCRCPY_QUALITIES } from "@/hooks/use-scrcpy-options";
+import { SCRCPY_QUALITIES } from "@/lib/scrcpy/stream-settings";
 import { TASKBAR_TOOL_LABELS } from "@/lib/ui/taskbar-pins";
 import { TOOL_CAPTIONS } from "@/lib/ui/tools-layout";
 import { ChoiceGroup } from "@/components/ui/choice-group";
@@ -101,7 +101,7 @@ export function QualityPicker({ stream, list = false }: { stream: StreamModel; l
   return (
     // Each change restarts the picture on the phones, so the arrows only move: Space or Enter chooses.
     <ChoiceGroup
-      label="Stream quality"
+      label="Stream resolution, bitrate and FPS"
       confirm
       data-size="sm"
       data-scrcpy-quality={stream.quality}
@@ -143,7 +143,7 @@ export function StreamReadout({ stream }: { stream: StreamModel }) {
         </span>
       ) : (
         <span>
-          <b>native</b> size
+          <b>phone&apos;s</b> size
         </span>
       )}
       <span>
@@ -152,7 +152,7 @@ export function StreamReadout({ stream }: { stream: StreamModel }) {
       <span>
         <b>{custom.fps}</b> fps
       </span>
-      <button type="button" className="pc-readout-edit pc-hit-area" aria-label="Edit custom quality in Settings" onClick={stream.editInSettings}>
+      <button type="button" className="pc-readout-edit pc-hit-area" aria-label="Edit custom stream settings in Settings" onClick={stream.editInSettings}>
         Edit
       </button>
     </div>

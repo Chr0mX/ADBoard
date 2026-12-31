@@ -21,10 +21,8 @@ import { appKey } from "@/lib/ui/app-key";
 import { DENSITY_KEY, parseDensity } from "@/lib/ui/density";
 import { TOOLS_LAYOUT_KEY, TOOLS_PLACE_KEY } from "@/lib/ui/tools-layout";
 import { TaskbarEditor, TaskbarReset } from "@/components/adboard/taskbar-editor";
-import { useDesk } from "@/components/adboard/desk/desk-context";
-import { androidPhones, isIphone } from "@/lib/devices/phone-kind";
 import { PanelFrame } from "@/components/adboard/desk/bits";
-import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
+import { StreamSettings } from "@/components/adboard/desk/stream-settings";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
 import { TOUCH_DIAGNOSTICS_KEY } from "@/components/adboard/touch-diagnostics";
 import { TOUCH_KEY } from "@/lib/prefs-keys";
@@ -48,24 +46,6 @@ import { AuthLogBody, SecurityBody } from "@/components/adboard/desk/security-pa
  */
 const CARD = "flex min-w-0 flex-col gap-2 rounded-xl border border-[var(--pc-line)] bg-[var(--pc-panel)] p-4";
 const CARD_TITLE = "t-heading text-[var(--pc-ink)]";
-
-/** Stream options for the target phones. */
-export function StreamBody() {
-  const desk = useDesk();
-  const targets = androidPhones(desk.targets);
-  const target = (isIphone(desk.activeDevice) ? null : desk.activeDevice) ?? targets[0] ?? null;
-  return (
-    <>
-      <p className="text-xs text-[var(--pc-muted)]">
-        {!target && isIphone(desk.activeDevice)
-          ? `${desk.activeDevice?.name} is an iPhone: it has no quality, audio, screen-off or stay-awake setting.`
-          : `Quality, audio and screen-off for ${targets.length > 1 ? `${targets.length} target phones` : (target?.name ?? "the selected phone")}.`}{" "}
-        Size on all phones and Quiet Mode change every online Android phone.
-      </p>
-      <ScrcpyOptions targetIds={targets.map((d) => d.id)} serial={target?.serial ?? null} disabled={!target} settings />
-    </>
-  );
-}
 
 /** Keyboard, touch diagnostics, phone Tools layout, cursor mode, stats line. */
 export function ControlBody() {
@@ -383,12 +363,12 @@ export function AccountBody() {
 export function SettingsPanel() {
   const session = useAgentSessionInfo();
   return (
-    <PanelFrame title="Settings" panel="settings" clean description="Stream quality, keyboard, grid, notifications, account and taskbar.">
+    <PanelFrame title="Settings" panel="settings" clean description="Video stream, phone display, keyboard, grid, notifications, account and taskbar.">
       <div className="lg:columns-2 lg:gap-3 [&>*]:mb-3 [&>*]:break-inside-avoid" data-settings-cards>
         <InstallOnIphone />
-        <section className={CARD} data-settings-stream>
-          <h3 className={CARD_TITLE}>Stream</h3>
-          <StreamBody />
+        {/* No frame of its own: it is several cards. */}
+        <section data-settings-stream>
+          <StreamSettings />
         </section>
 
         <section className={CARD} data-settings-control>

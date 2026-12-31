@@ -211,9 +211,9 @@ The **^** button at the end of the tool row opens a panel with stream options an
 
 | Control | What it does |
 |---|---|
-| **Quality** | Low, Balanced, High, Original or Custom. A line under the controls shows what the choice means: Low is 720 px, 1 Mbps, 15 fps; Balanced is 1280 px with the default rate; High is 1920 px, 8 Mbps, 60 fps; Original is native size, 16 Mbps, 60 fps. A higher setting looks sharper but uses more bandwidth. |
-| **Custom** fields | When Quality is Custom: **Max size px** (longest side, 0 to 4096, 0 means the phone's own size), **Bitrate Mbps** (0.25 to 40), **FPS** (5 to 120), then **Apply**. Values outside the range are corrected for you. |
-| **Size on all phones** | Changes the screen size of **every online Android phone**, not only the targets: **Each phone's own** (back to normal), **900 × 1600**, **1080 × 1920 (16:9)**, **1080 × 2400 (20:9)**, or **900 × 1600, 320 dpi**. It asks first and names the phones. This really changes the phones themselves, which is useful for matching macros made on one size. Streams restart afterwards. |
+| **Stream resolution** | The live video only: Low, Balanced, High, Original or Custom. A line under the controls shows what the choice means: Low is at most 720 px, 1 Mbps, 15 FPS; Balanced at most 1280 px at scrcpy's default bitrate; High at most 1920 px, 8 Mbps, 60 FPS; Original the phone's current size, 16 Mbps, 60 FPS. A higher setting looks sharper but uses more bandwidth. |
+| **Custom** fields | When it is Custom: **Max stream resolution** (long edge, 120 to 4096 px, or 0 to match the phone's current size), **Stream bitrate** (0.25 to 40 Mbps), **Stream frame rate** (5 to 120 FPS), then **Apply stream settings**. A value out of range is marked and cannot be applied. |
+| **Phone display size & DPI, all phones** | Not the video: changes the actual display size of **every online Android phone**, not only the targets: **Each phone's own** (back to normal), **900 × 1600**, **1080 × 1920 (16:9)**, **1080 × 2400 (20:9)**, or **900 × 1600, 320 dpi**. It asks first and names the phones. This really changes the phones themselves, which is useful for matching macros made on one size. Streams restart afterwards. |
 | **Audio** | Plays the phone's sound on your computer. |
 | **Screen off** | Turns the phone's own screen off while you keep controlling it. |
 | **Stay awake** | Stops the phone from going to sleep while connected. It does not turn the screen off. The switch shows what the phone reports: if it refuses, the switch goes back and a note says why. |
