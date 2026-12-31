@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, Download, GitBranch, MoreHorizontal, Pencil, Play, Plus, Search, Square, Trash2, Undo2 } from "lucide-react";
+import { CalendarClock, CalendarPlus, ChevronDown, ChevronLeft, ChevronRight, Copy, Crosshair, Download, GitBranch, MoreHorizontal, Pencil, Play, Plus, Search, Square, Trash2, Undo2 } from "lucide-react";
 import { FLOW_TAB } from "@/lib/macro/flow-core";
 import { ChoiceGroup } from "@/components/ui/choice-group";
 import { FlowStage } from "@/components/adboard/macros/flow-stage";
@@ -27,8 +27,10 @@ import { BottomSheet } from "@/components/adboard-m/bottom-sheet";
 import { formatMs } from "@/components/adboard/macros/fields";
 import { ImportDialog } from "@/components/adboard/macros/import-dialog";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
-import { QueueCard, ScheduleCard } from "@/components/adboard/macros/automation-cards";
+import { MacroScheduleShortcut, MacroViewBar, useMacroSchedules, useMacroView } from "@/components/adboard/macros/macro-views";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
+import { QueueView } from "@/components/adboard/macros/queue-view";
+import { SchedulesView } from "@/components/adboard/macros/schedules-view";
 import { LivePreview, MacroPreview, type FingerEnd } from "@/components/adboard/macros/preview";
 import { AddStepBar, StepList, makeStep } from "@/components/adboard/macros/step-list";
 import {
@@ -48,9 +50,9 @@ import {
 } from "@/components/adboard/macros/macros-panel";
 
 /*
- * Phone Macros: a searchable list first, one macro at a time after that.
- * A macro opens with its Run controls on top and its sections (Steps, Run,
- * Settings, Queue, Phones) as tabs. "Edit on the phone screen" opens the
+ * Phone Macros: four pages (Macros, Queue, Schedules, Phones) with a searchable
+ * list first. A macro opens with its Run controls on top and its sections
+ * (Steps, Run, Settings) as tabs. "Edit on the phone screen" opens the
  * whole phone as a canvas to place steps. Everything reuses the cards of the
  * desktop and old phone layouts, so runs, queue, schedules, import, export and
  * versions behave as before.
@@ -62,8 +64,6 @@ const SECTIONS = [
   ["steps", "Steps"],
   ["run", "Run"],
   ["settings", "Settings"],
-  ["automation", "Queue and schedule"],
-  ["phones", "Phones"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
 
@@ -86,6 +86,7 @@ export function MacrosMobile() {
   const desk = useDesk();
   const tabs = workspace.tabs;
   const active = tabs.find((t) => t.id === workspace.activeId) ?? tabs[0] ?? null;
+  const [page, setPage] = useMacroView();
   const [view, setView] = useState<"list" | "editor">("list");
   const [query, setQuery] = useState("");
   const [storedSort, setStoredSort] = useStoredString(SORT_KEY);
@@ -113,9 +114,34 @@ export function MacrosMobile() {
     }
   };
 
+  const openMacro = (id: string) => {
+    setActiveTab(id);
+    setView("editor");
+    setPage("macros");
+  };
+  const editorOpen = page === "macros" && view === "editor" && active !== null;
+
   return (
     <section data-desk-panel="macros" data-m-macros className="pc-clean flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-      {view === "editor" && active ? (
+      {/* One macro has the screen to itself: its Back button returns here. */}
+      {!editorOpen && (
+        <MacroViewBar
+          view={page}
+          isGlobalAdmin={!runOnly}
+          onView={(next) => {
+            setView("list");
+            setPage(next);
+          }}
+        />
+      )}
+      {page !== "macros" && (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-2" role="tabpanel" aria-label={page === "queue" ? "Queue" : page === "schedules" ? "Schedules" : "Phones"}>
+          {page === "queue" && <QueueView tabs={tabs} devices={desk.devices} onOpenMacro={openMacro} onSchedules={() => setPage("schedules")} />}
+          {page === "schedules" && <SchedulesView tabs={tabs} devices={desk.devices} Sheet={BottomSheet} onOpenMacro={openMacro} onQueue={() => setPage("queue")} />}
+          {page === "phones" && <PhoneRunsCard tabs={tabs} devices={desk.devices} />}
+        </div>
+      )}
+      {page !== "macros" ? null : view === "editor" && active ? (
         <Editor
           key={active.id}
           tab={active}
@@ -257,7 +283,7 @@ export function MacrosMobile() {
         </div>
       )}
 
-      {view === "list" && running.length > 0 && (
+      {!editorOpen && running.length > 0 && (
         <div className="flex shrink-0 items-center gap-3 rounded-xl border border-[var(--pc-accent)]/40 bg-[var(--pc-accent-soft)] px-3 py-2 text-sm" data-m-macros-running>
           <span aria-hidden className="size-2.5 shrink-0 animate-pulse rounded-full bg-[var(--pc-signal)]" />
           <span className="min-w-0 flex-1">
@@ -266,7 +292,7 @@ export function MacrosMobile() {
               const snapshot = runFor(id);
               if (!tab) return null;
               return (
-                <button key={id} type="button" className="block max-w-full truncate text-left text-[var(--pc-ink)]" onClick={() => { setActiveTab(id); setView("editor"); }}>
+                <button key={id} type="button" className="block max-w-full truncate text-left text-[var(--pc-ink)]" onClick={() => openMacro(id)}>
                   {tab.name}
                   {snapshot && snapshot.stepCount > 0 ? ` · step ${Math.min(snapshot.stepIndex + 1, snapshot.stepCount)}/${snapshot.stepCount}` : ""}
                 </button>
@@ -341,7 +367,7 @@ function Editor({
   onBack: () => void;
   onNotice: (message: string) => void;
   onDelete: () => void;
-  /** Run and stop only: no renaming, editing, queue or schedule. */
+  /** Run and stop only: no renaming, editing or schedule. */
   runOnly: boolean;
 }) {
   useRunVersion();
@@ -463,7 +489,7 @@ function Editor({
       )}
 
       {!runOnly && (
-      <ChoiceGroup kind="tabs" label="Macro sections" className="-mx-3 flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--pc-line)] px-3" data-m-macro-sections="">
+      <ChoiceGroup kind="tabs" label="Macro sections" className="flex shrink-0 gap-1 border-b border-[var(--pc-line)]" data-m-macro-sections="">
         {SECTIONS.map(([id, label]) => (
           <button
             key={id}
@@ -473,7 +499,7 @@ function Editor({
             data-macro-section={id}
             onClick={() => setSection(id)}
             className={cn(
-              "-mb-px min-h-12 shrink-0 border-b-2 px-2 text-sm",
+              "-mb-px min-h-12 shrink-0 border-b-2 px-3 text-sm",
               section === id ? "border-[var(--pc-accent)] font-semibold text-[var(--pc-ink)]" : "border-transparent text-[var(--pc-muted)]",
             )}
           >
@@ -484,7 +510,12 @@ function Editor({
       )}
 
       {section === "steps" && <Steps tab={tab} devices={devices} activeDevice={activeDevice} />}
-      {section === "run" && <RunCard tab={tab} devices={devices} targets={targets} />}
+      {section === "run" && (
+        <>
+          <RunCard tab={tab} devices={devices} targets={targets} />
+          {!runOnly && <MacroScheduleShortcut tab={tab} />}
+        </>
+      )}
       {section === "settings" && (
         <div className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-xs text-[var(--pc-muted)]" data-macro-group-field>
@@ -515,17 +546,10 @@ function Editor({
           <FolderHint folder="macros" store="macros" itemId={tab.id} />
         </div>
       )}
-      {section === "automation" && (
-        <div className="flex flex-col gap-3" data-macro-automation>
-          <QueueCard tabs={tabs} activeTab={tab} />
-          <ScheduleCard tabs={tabs} activeTab={tab} />
-        </div>
-      )}
-      {section === "phones" && <PhoneRunsCard tabs={tabs} devices={devices} />}
-
       {menuOpen && (
         <BottomSheet title={tab.name} dataSheet="macro-actions" onClose={() => setMenuOpen(false)}>
           <div className="flex flex-col">
+            <ScheduleMenuItems tab={tab} onDone={() => setMenuOpen(false)} />
             {menuItems.map((item) => (
               <button
                 key={item.label}
@@ -551,6 +575,24 @@ function Editor({
 
 /* ------------------------------------------------------------------ */
 
+/** First in a macro's menu: what starts it by itself, and a new schedule for it. */
+function ScheduleMenuItems({ tab, onDone }: { tab: MacroTab; onDone: () => void }) {
+  const { count, show, add } = useMacroSchedules(tab);
+  const item = "flex min-h-12 items-center gap-3 border-b border-[var(--pc-line)] px-1 text-left text-[var(--pc-ink)]";
+  return (
+    <>
+      {count > 0 && (
+        <button type="button" className={item} onClick={() => { onDone(); show(); }} data-macro-schedules-menu>
+          <CalendarClock className="size-4 text-[var(--pc-muted)]" aria-hidden /> Schedules ({count})
+        </button>
+      )}
+      <button type="button" className={item} onClick={() => { onDone(); add(); }} data-macro-schedule-menu>
+        <CalendarPlus className="size-4 text-[var(--pc-muted)]" aria-hidden /> Schedule this macro
+      </button>
+    </>
+  );
+}
+
 /** New position of one finger end, as a new steps list. */
 function movedFinger(steps: MacroStep[], stepId: string, fingerId: string, end: FingerEnd, point: { x: number; y: number }): MacroStep[] {
   return steps.map((s) =>
@@ -565,7 +607,7 @@ function movedFinger(steps: MacroStep[], stepId: string, fingerId: string, end: 
 
 function PreviewChips({ devices, previewDevice, activeDevice, tab, onPick }: { devices: Device[]; previewDevice: Device | null; activeDevice: Device | null; tab: MacroTab; onPick: (id: string) => void }) {
   return (
-    <div role="group" aria-label="Show on" className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-1" data-macro-preview-chips>
+    <div role="group" aria-label="Show on" className="flex flex-wrap gap-1.5" data-macro-preview-chips>
       {devices.map((d) => {
         const selected = previewDevice?.id === d.id;
         return (

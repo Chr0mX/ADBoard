@@ -200,16 +200,6 @@ export function normalizeSchedules(raw: unknown): MacroSchedule[] {
   return out;
 }
 
-const span = (secs: number) => (secs % 3600 === 0 && secs > 0 ? `${secs / 3600} h` : secs % 60 === 0 && secs > 0 ? `${secs / 60} min` : `${secs} s`);
-
-/** "when a phone connects · after 10 s · at most every 5 min". */
-export function describeEvent(event: ScheduleEvent): string {
-  const what =
-    event.on === "connected" ? "when a phone connects" : event.on === "crash" ? `when ${event.package || "an app"} crashes` : "when its web address is called";
-  const delay = event.on === "webhook" ? "" : ` · after ${span(event.delaySecs ?? DEFAULT_DELAY_SECS)}`;
-  return `${what}${delay} · at most every ${span(event.cooldownSecs ?? DEFAULT_COOLDOWN_SECS)}`;
-}
-
 export function normalizeQueue(raw: unknown): QueueItem[] {
   if (!Array.isArray(raw)) return [];
   return raw
@@ -269,18 +259,6 @@ export const CRON_SHORTCUTS: Record<string, string> = {
   "@midnight": "0 0 * * *",
   "@hourly": "0 * * * *",
 };
-
-/** Ready-made expressions for the schedule editor. */
-export const CRON_PRESETS: Array<{ label: string; cron: string }> = [
-  { label: "Every 15 minutes", cron: "*/15 * * * *" },
-  { label: "Every hour", cron: "0 * * * *" },
-  { label: "Every day at 08:00", cron: "0 8 * * *" },
-  { label: "Weekdays at 08:00", cron: "0 8 * * 1-5" },
-  { label: "Weekends at 10:00", cron: "0 10 * * 0,6" },
-  { label: "Every 2 hours, 08:00–20:00", cron: "0 8-20/2 * * *" },
-  { label: "Mondays at 09:00", cron: "0 9 * * 1" },
-  { label: "1st of the month at 00:00", cron: "0 0 1 * *" },
-];
 
 export class CronError extends Error {}
 

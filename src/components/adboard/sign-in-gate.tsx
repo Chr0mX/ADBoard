@@ -47,7 +47,7 @@ interface SessionInfo {
   openAccount: () => void;
 }
 
-const SessionContext = createContext<SessionInfo>({
+export const SessionContext = createContext<SessionInfo>({
   authRequired: false,
   username: null,
   displayName: null,

@@ -26,6 +26,7 @@ import { LivePreview } from "@/components/adboard/macros/preview";
 import { stepTitle } from "@/components/adboard/macros/step-list";
 import { textStepSummary } from "@/components/adboard/macros/text-step";
 import { appStepSummary } from "@/components/adboard/macros/app-step";
+import { NextRunPill } from "@/components/adboard/macros/macro-views";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
 import { enabledCount, stepCount } from "@/lib/macro/core";
 import { flowStepSummary, flowStepTitle } from "@/lib/macro/flow-core";
@@ -144,6 +145,7 @@ export function MacroDock({
       />
 
       <MacroSyncNote />
+      {desk && <NextRunPill tab={tab} onOpen={() => desk.open("macros")} />}
 
       <LoopControl tab={tab} disabled={running} />
 

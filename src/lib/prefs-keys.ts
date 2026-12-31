@@ -45,6 +45,8 @@ export const BROWSER_KEYS = [
   "adboard-phone-view",
   "adboard-grid-view",
   "adboard-macro-dock",
+  // The open page of Macros: Macros, Queue, Schedules or Phones.
+  "adboard-macros-tab",
   "adboard-files-path",
   // Background video (Settings → Video / Performance): a property of this browser and machine.
   "adboard-video-bg-pause",
@@ -52,6 +54,7 @@ export const BROWSER_KEYS = [
   // The mobile app (/m) keeps its own layout so the two UIs never move each other.
   "adboard-m-section",
   "adboard-m-macro-dock",
+  "adboard-m-macros-tab",
   "adboard-m-grid-view",
   "adboard-m-tools-place",
   "adboard-m-phone-view",

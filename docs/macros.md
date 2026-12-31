@@ -339,13 +339,15 @@ Exporting back to Auto Clicker writes the same structure. A multi-touch step bec
 
 ## Queue and schedules
 
-The **Queue** plays tabs one after another, each on its own ticked phones. **Schedule** starts a tab (on its ticked phones) or the queue by itself, at a time or when something happens. Both run on the agent, with no browser open.
+Macros has four pages: **Macros**, **Queue**, **Schedules** and **Phones**, on the desktop and in the phone app (`/m/`). The last three are for Global Admins.
+
+The **Queue** plays macros one after another, each on its own ticked phones. A **schedule** starts a macro (on its ticked phones) or the queue by itself, at a time or when something happens. Both run on the agent, with no browser open.
 
 | When | Runs |
 |---|---|
 | Once | At the date and time given |
 | Every… | Every N minutes (1–1440) from a start time |
-| Cron expression | Whenever a cron expression matches, e.g. `0 8 * * 1-5` (weekdays at 08:00). **Preset** fills in common ones |
+| Cron expression | Whenever a cron expression matches, e.g. `0 8 * * 1-5` (weekdays at 08:00). Buttons fill in common ones |
 | A phone connects | On that phone, once it has stayed connected for **Wait first** (10 s unless changed, up to 10 min) |
 | An app crashes | On that phone, after the same wait. **Only this app** takes a package name |
 | A web address is called | When another program sends a POST request to the schedule's own address |
@@ -356,7 +358,8 @@ Cron expressions have five fields: minute (0–59), hour (0–23), day of month 
 - While you type, the editor checks the expression, says what is wrong (*Hour: 25 is out of range (0–23)*) and lists the next three runs. If the ADBoard computer is in another time zone than your browser, it says so; the times shown are in yours.
 - A missed **Once** or **Every** slot runs once when ADBoard is back. A missed **cron** time is skipped unless it was under 5 minutes ago, so a daily 08:00 job doesn't start at 15:00 because ADBoard was off in the morning.
 - A schedule whose tab is already running, or has no online phone, is skipped and says why under it.
-- **Edit** (pencil) loads a schedule into the form; **Save** changes it and starts it over.
+- **Edit** opens a schedule in the form; saving changes it and starts it over. **Duplicate** makes a copy that is paused.
+- The page says cron times in words where it can (*Weekdays at 08:00*) and shows the next run on ADBoard's clock, in your time.
 
 `GET /api/macro/cron?expr=…&count=3` checks an expression and returns its next runs on the agent's clock.
 
@@ -365,12 +368,12 @@ Cron expressions have five fields: minute (0–59), hour (0–23), day of month 
 - **Not again for** (5 minutes unless changed, at least 10 s) keeps a phone with a loose cable, or a game that crashes at every start, from starting a macro over and over. It counts per schedule and, for phone events, per phone. It starts afresh when ADBoard restarts.
 - Phone events play one macro, only on the phone it happened to, and only when that phone is ticked in the macro. A phone that disconnects during the wait is left alone; its return is a new event.
 - Phones of another ADBoard agent count too.
-- A **web address** is shown once, when the schedule is added or when you press the key button for a new one (the old one then stops working). ADBoard keeps only a hash of its key, in `config/macro-hooks.json`. Whoever has the address can start that one schedule and nothing else. Deleting the schedule ends it.
+- A webhook's **key** is shown once, when the schedule is saved or when you ask for a **New key** under **URL and key** (the old one then stops working). ADBoard keeps only a hash of its key, in `config/macro-hooks.json`. Whoever has the key can start that one schedule and nothing else. Deleting the schedule ends it.
 
 ```bash
-curl -X POST "http://192.168.1.20:3848/hooks/macro/g6zjdefg?key=…"
-# or, so that the key does not end up in a proxy's log:
 curl -X POST -H "Authorization: Bearer …" http://192.168.1.20:3848/hooks/macro/g6zjdefg
+# for a program that cannot send headers; the key then ends up in the log of every proxy on the way:
+curl -X POST "http://192.168.1.20:3848/hooks/macro/g6zjdefg?key=…"
 ```
 
 It answers `200` with what was started, `409` with the reason when nothing was (too soon, phone offline, turned off), `404` for an unknown address or a wrong key, and `429` after too many calls or wrong keys. Behind a reverse proxy that asks for its own sign-in, let `/hooks/` through.

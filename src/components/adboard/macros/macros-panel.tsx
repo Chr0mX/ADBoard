@@ -78,7 +78,6 @@ import { AddStepBar, StepList, makeStep } from "@/components/adboard/macros/step
 import { FlowStage } from "@/components/adboard/macros/flow-stage";
 import { FlowSteps } from "@/components/adboard/macros/flow-steps";
 import { ImportDialog } from "@/components/adboard/macros/import-dialog";
-import { QueueCard, ScheduleCard } from "@/components/adboard/macros/automation-cards";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
 import { readBackups, useSyncStatus } from "@/lib/sync/agent-store";
 import { agentBaseUrl, agentFetch } from "@/lib/api/auth";
@@ -158,10 +157,6 @@ export function MacrosPanel() {
       )}
       {active && <TabWorkspace key={active.id} tab={active} devices={desk.devices} activeDevice={desk.activeDevice} />}
       <PhoneRunsCard tabs={workspace.tabs} devices={desk.devices} />
-      <div className="grid gap-3 lg:grid-cols-2" data-macro-automation>
-        <QueueCard tabs={workspace.tabs} activeTab={active} />
-        <ScheduleCard tabs={workspace.tabs} activeTab={active} />
-      </div>
       {pendingImport && (
         <ImportDialog
           fileName={pendingImport.name}

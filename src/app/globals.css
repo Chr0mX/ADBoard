@@ -1469,8 +1469,8 @@ html::-webkit-scrollbar-thumb,
   outline: 2px solid var(--pc-accent);
   outline-offset: 1px;
 }
-.pc-segment:is([aria-checked="true"], [aria-pressed="true"]),
-.pc-segment:is([aria-checked="true"], [aria-pressed="true"]):hover,
+.pc-segment:is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"]),
+.pc-segment:is([aria-checked="true"], [aria-pressed="true"], [aria-selected="true"]):hover,
 .pc-segment:has(input:checked),
 .pc-segment:has(input:checked):hover {
   border-color: var(--pc-accent);
@@ -1482,6 +1482,12 @@ html::-webkit-scrollbar-thumb,
 .pc-segment:has(input:disabled) {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* The pages of Macros: the main switch of the page, so a finger's height everywhere. */
+[data-macro-views] .pc-segment {
+  min-height: 2.75rem;
+  padding-inline: 0.25rem;
 }
 
 /* Touch screens: 44px targets (Apple's minimum). Desktop keeps 32/36px.
@@ -1506,7 +1512,7 @@ html::-webkit-scrollbar-thumb,
   color: var(--pc-ink);
   box-shadow: none;
 }
-.pc-clean .pc-toggle:is([aria-pressed="true"], [data-pressed="true"], [data-pressed=""], [aria-expanded="true"]) {
+.pc-clean .pc-toggle:is([aria-pressed="true"], [data-pressed="true"], [data-pressed=""], [aria-expanded="true"], [aria-checked="true"]) {
   background: var(--pc-accent-soft);
   border-color: var(--pc-accent);
   color: var(--pc-accent);

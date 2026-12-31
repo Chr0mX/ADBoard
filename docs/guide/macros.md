@@ -22,7 +22,7 @@ This page covers the Macros tab: managing macros, placing touches, running them 
 - [Run](#run)
 - [Phones: a macro for each phone](#phones-a-macro-for-each-phone)
 - [Queue](#queue)
-- [Schedule](#schedule)
+- [Schedules](#schedules)
 - [Export](#export)
 - [Import](#import)
 - [Versions](#versions)
@@ -190,7 +190,7 @@ Editing a macro while it runs does not change the run in progress. The change co
 
 ## Phones: a macro for each phone
 
-The **Phones** card lets every phone play its own macro, independently. Use it when different phones have different jobs, for example one phone collects rewards while another farms.
+**Macros → Phones** lets every phone play its own macro, independently. Use it when different phones have different jobs, for example one phone collects rewards while another farms.
 
 For each connected phone you see its name, whether it is online, and:
 
@@ -213,43 +213,48 @@ The rules for sharing phones:
 
 ## Queue
 
-The **Queue** card plays several macros one after another, each on the phones that are ticked in that macro.
+**Macros → Queue** plays several macros one after another, each on the phones that are ticked in that macro. Like Schedules and Phones it is a page of its own at the top of Macros, and only a Global Admin sees it.
 
-- **Add "<name>"** puts the open macro at the end of the queue. You can add the same macro more than once.
-- Each line has **Move up**, **Move down** and **Remove from queue**. **Clear** empties the queue. These are locked while the queue runs.
+- **Macro to add** and **Add to queue** put a macro at the end. You can add the same macro more than once.
+- Each line shows how many phones are ticked and online, and has buttons to move it up, move it down or remove it. Press a macro's name to open it. **Clear queue** asks first, then empties the queue. These are locked while the queue runs.
 - **Run queue** starts at the top. Each macro plays until its own stop condition (its Repeat setting), then the next one starts. When a macro fails, the queue notes it and moves on. A macro that is deleted is skipped. **Stop queue** ends the queue after stopping the run in progress.
-- Each line shows its state: waiting, running, done, stopped, failed or skipped. Hover over the state to see the detail.
+- Each line says how it went: waiting, running, done, stopped, failed or skipped, and why.
 - A macro set to **Loop forever** never ends by itself, so the queue stays on it until you press Stop. Use Cycles or For time for macros you want to queue.
+- **Run this queue automatically** opens a new schedule with the queue already chosen.
 
 The queue runs on the ADBoard agent, so it keeps going when the browser closes.
 
-## Schedule
+## Schedules
 
-The **Schedule** card starts a macro or the queue at a set time or when something happens, even when no browser is open. It runs on the ADBoard agent, so ADBoard itself must be running at that time.
+**Macros → Schedules** starts a macro or the queue at a set time or when something happens, even when no browser is open. It runs on the ADBoard agent, so ADBoard itself must be running at that time.
 
-The card is under the queue, in the macro's **Queue and schedule** tab. In the phone app, open **Macros**, tap a macro, then swipe its row of tabs to **Queue and schedule**. Only a Global Admin sees it.
+In the phone app it is in the same place: tap **Macros**, then **Schedules** at the top. Only a Global Admin sees it.
 
-To add a schedule:
+To add a schedule, press **New schedule**. Or start from the macro: its **Run** section and its **⋯** menu have **Schedule this macro**, which opens the same form with that macro chosen. **Schedules (N)** beside it lists the ones the macro already has.
 
-1. **Play**: pick one of your macros, or "The queue".
-2. **When**: **Once**, **Every...**, a **Cron expression**, or one of the events below.
-3. **At** (for Once) or **Starting** (for Every...): the date and time. It starts five minutes from now.
-4. **Minutes** (only for Every...): the gap between runs, from 1 to 1440 minutes. It starts at 30.
-5. Click **Add**.
+1. **What to run**: a saved macro, or the Macro Queue. A macro with no ticked phones gets a warning, because nothing would start.
+2. **When to run**, at a time: **Once**, **Every N min** (1 to 1440), or a **Cron expression**. Ready-made buttons fill in common cron times, and the next three runs are shown as you type.
+3. Or when something happens:
+   - **Phone connects**: plays on that phone once it has stayed connected for **Wait first**.
+   - **App crashes**: plays on that phone. Name an app's package to react to that one only.
+   - **Webhook URL**: another program, such as Home Assistant, Tasker or a script, starts it. The key is shown once, right after you save.
+4. Press **Add schedule**.
 
-To start a macro when something happens, choose one of these under **When**:
+**Not again for** is the shortest time between two starts. Phone events play only on the phone they happened to, only if it is ticked in the macro, and cannot start the queue. More in [Queue and schedules](../macros.md#when-something-happens).
 
-- **A phone connects**: plays on that phone once it has stayed connected for a moment.
-- **An app crashes**: plays on that phone; name an app to react to that one only.
-- **A web address is called**: ADBoard shows an address for another program, such as Home Assistant, Tasker or a script. Copy it at once, it is not shown again.
+The top of the page counts the active and paused schedules and shows the next run. If ADBoard's computer is in another time zone than your browser, it says so. The buttons under it show only some of the schedules, and a search field appears when there are more than a few.
 
-**Not again for** is the shortest time between two starts. Phone events play only on a phone that is ticked in the macro. More in [Queue and schedules](../macros.md#when-something-happens).
+Each schedule has:
 
-**Once** runs at that moment one time. **Every...** runs at the starting time and then again every N minutes after it.
+- a switch to turn it on or off;
+- what it plays (press the name to open it) and when, in words, with the cron expression beside it;
+- the next run, and how the last one went. A run that was skipped says why;
+- a warning when the macro was deleted, has no ticked phones or none of them is online, or when a webhook has no key;
+- **Edit**, **Duplicate** (the copy is paused, and a webhook's key is not copied) and **Delete**, which asks first. A webhook also has **URL and key**, where **New key** ends the old one.
 
-Each schedule appears in a list with a switch to turn it on or off, the macro it plays, "once" or "every N min", and when it runs next ("Next 14:30"), or "Off" or "Done". After a run it shows the time and result. **Delete schedule** removes it.
+Saving an edited schedule starts it over: its last run is forgotten.
 
-If ADBoard was off at the scheduled time, the missed run happens once when it is back. Missed runs do not pile up.
+A missed **Once** or **Every N min** run happens once when ADBoard is back. A cron time missed by more than 5 minutes is skipped. Missed runs do not pile up.
 
 A scheduled macro plays on the phones ticked in that macro. If a phone is busy or offline, it is skipped.
 

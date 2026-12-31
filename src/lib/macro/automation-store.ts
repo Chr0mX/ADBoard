@@ -16,6 +16,7 @@ import {
   type QueueItem,
   type QueueProgress,
 } from "@/lib/macro/automation";
+import { copyOf } from "@/lib/macro/schedules-view";
 
 /*
  * Macro task queue and scheduler. Only tab ids and times are stored, shared
@@ -172,10 +173,26 @@ export function useQueueProgress() {
   return { progress: queueProgress, running: queueRun !== null };
 }
 
+/** Why the queue last did not start or stop (empty, already playing), until the next try. */
+let queueError: string | null = null;
+export function useQueueError() {
+  useSyncExternalStore(subscribe, () => version, () => 0);
+  return queueError;
+}
+
 async function queueAction(action: "run" | "stop") {
-  const res = await agentFetch(`${agentBaseUrl() ?? ""}/api/macro/queue/${action}`, { method: "POST" });
-  await refreshRuns();
-  return res.ok;
+  try {
+    const res = await agentFetch(`${agentBaseUrl() ?? ""}/api/macro/queue/${action}`, { method: "POST" });
+    const { error } = res.ok ? { error: undefined } : ((await res.json().catch(() => ({}))) as { error?: string });
+    queueError = res.ok ? null : (error ?? `ADBoard said ${res.status}`);
+    await refreshRuns();
+    return res.ok;
+  } catch {
+    queueError = "ADBoard could not be reached.";
+    return false;
+  } finally {
+    notify();
+  }
 }
 
 function tabDevices(tabId: string) {
@@ -239,6 +256,15 @@ export function addSchedule(schedule: Omit<MacroSchedule, "id" | "enabled">): st
   const id = uid();
   write({ schedules: [...read().schedules, { ...schedule, id, enabled: true }] });
   return id;
+}
+/** A copy that is off, to change before it is used. A webhook's key is not copied: the copy has none. */
+export function duplicateSchedule(id: string): string | null {
+  const list = read().schedules;
+  const at = list.findIndex((s) => s.id === id);
+  if (at < 0) return null;
+  const copy = copyOf(list[at], uid(), Date.now());
+  write({ schedules: [...list.slice(0, at + 1), copy, ...list.slice(at + 1)] });
+  return copy.id;
 }
 export function patchSchedule(id: string, patch: Partial<MacroSchedule>) {
   write({ schedules: read().schedules.map((s) => (s.id === id ? { ...s, ...patch } : s)) });

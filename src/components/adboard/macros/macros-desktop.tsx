@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Copy, GitBranch, MoreHorizontal, Play, Plus, Search, Square, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarPlus, ChevronDown, ChevronRight, Copy, GitBranch, MoreHorizontal, Play, Plus, Search, Square, Trash2 } from "lucide-react";
 import { FLOW_TAB } from "@/lib/macro/flow-core";
 import { ChoiceGroup } from "@/components/ui/choice-group";
 import { makeFlowCopy } from "@/components/adboard/macros/flow-draft";
@@ -30,8 +30,11 @@ import { FolderHint } from "@/components/adboard/desk/data-storage";
 import { formatMs } from "@/components/adboard/macros/fields";
 import { ImportDialog } from "@/components/adboard/macros/import-dialog";
 import { useAgentSessionInfo } from "@/components/adboard/sign-in-gate";
-import { QueueCard, ScheduleCard } from "@/components/adboard/macros/automation-cards";
+import { MacroScheduleShortcut, MacroViewBar, useMacroSchedules, useMacroView } from "@/components/adboard/macros/macro-views";
 import { PhoneRunsCard } from "@/components/adboard/macros/phone-runs-card";
+import { QueueView } from "@/components/adboard/macros/queue-view";
+import { SchedulesView } from "@/components/adboard/macros/schedules-view";
+import { SideDrawer } from "@/components/adboard/macros/side-drawer";
 import {
   ExportMenu,
   ImportButton,
@@ -46,11 +49,10 @@ import {
 } from "@/components/adboard/macros/macros-panel";
 
 /*
- * Desktop Macros: a library of macros on the left (search, groups, state dots)
- * and one editor on the right. The editor reuses the same cards the phone
- * layout shows (steps and preview, run, settings, queue, schedules, phones),
- * split into sections so only one is on screen at a time. The phone layout
- * keeps MacrosPanel as it was.
+ * Desktop Macros: four pages (Macros, Queue, Schedules, Phones). Macros is a
+ * library on the left (search, groups, state dots) and one editor on the right.
+ * The editor reuses the same cards the phone layout shows (steps and preview,
+ * run, settings), split into sections so only one is on screen at a time.
  */
 
 const SORT_KEY = "adboard-macro-sort";
@@ -59,8 +61,6 @@ const SECTIONS = [
   ["steps", "Steps"],
   ["run", "Run"],
   ["settings", "Settings"],
-  ["automation", "Queue and schedule"],
-  ["phones", "Phones"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
 
@@ -81,6 +81,7 @@ export function MacrosDesktop() {
   const desk = useDesk();
   const tabs = workspace.tabs;
   const active = tabs.find((t) => t.id === workspace.activeId) ?? tabs[0] ?? null;
+  const [view, setView] = useMacroView();
   const [pendingImport, setPendingImport] = useState<{ name: string; text: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -115,9 +116,23 @@ export function MacrosDesktop() {
 
   const running = runningTabIds();
   const focusName = () => nameRef.current?.focus();
+  const openMacro = (id: string) => {
+    setActiveTab(id);
+    setView("macros");
+  };
 
   return (
     <PanelFrame title="Macros" panel="macros" clean>
+      <MacroViewBar view={view} onView={setView} isGlobalAdmin={!runOnly} />
+      {view === "queue" && <QueueView tabs={tabs} devices={desk.devices} onOpenMacro={openMacro} onSchedules={() => setView("schedules")} />}
+      {view === "schedules" && <SchedulesView tabs={tabs} devices={desk.devices} Sheet={SideDrawer} onOpenMacro={openMacro} onQueue={() => setView("queue")} />}
+      {view === "phones" && (
+        <div className="max-w-4xl">
+          <PhoneRunsCard tabs={tabs} devices={desk.devices} />
+        </div>
+      )}
+      {view === "macros" && (
+      <>
       <div className="flex flex-wrap items-center gap-2" data-macro-tabs data-macro-toolbar>
         <label className="relative min-w-48 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--pc-muted)]" aria-hidden />
@@ -213,6 +228,8 @@ export function MacrosDesktop() {
           )}
         </div>
       </div>
+      </>
+      )}
 
       {running.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[var(--pc-line)] pt-2 text-xs" data-macro-running-strip>
@@ -225,7 +242,7 @@ export function MacrosDesktop() {
               <button
                 key={id}
                 type="button"
-                onClick={() => setActiveTab(id)}
+                onClick={() => openMacro(id)}
                 className="inline-flex items-center gap-1.5 text-[var(--pc-muted)] hover:text-[var(--pc-ink)]"
               >
                 <span aria-hidden className="size-2 animate-pulse rounded-full bg-[var(--pc-signal)]" />
@@ -462,7 +479,7 @@ function Editor({
   onNotice: (message: string) => void;
   onDelete: () => void;
   canReorder: boolean;
-  /** Run and stop only: no renaming, editing, queue or schedule. */
+  /** Run and stop only: no renaming, editing or schedule. */
   runOnly: boolean;
 }) {
   useRunVersion();
@@ -532,6 +549,7 @@ function Editor({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {!runOnly && <SchedulesBadge tab={tab} />}
           {running && <PauseButton tabId={tab.id} />}
           {running ? (
             <button
@@ -563,7 +581,8 @@ function Editor({
             >
               <MoreHorizontal className="size-4" aria-hidden />
             </summary>
-            <div className="absolute right-0 z-30 mt-1 flex w-48 flex-col rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-1 shadow-lg">
+            <div className="absolute right-0 z-30 mt-1 flex w-52 flex-col rounded-xl border border-[var(--pc-line)] bg-[var(--pc-paper)] p-1 shadow-lg">
+              <ScheduleMenuItem tab={tab} />
               {[
                 { label: "Rename", icon: null, disabled: false, run: onFocusName, attr: "data-macro-rename" },
                 { label: "Duplicate", icon: Copy, disabled: tabs.length >= TAB_LIMIT, run: () => duplicateTab(tab.id), attr: "data-macro-duplicate" },
@@ -620,6 +639,11 @@ function Editor({
       {section === "run" && (
         <div className="max-w-2xl">
           <RunCard tab={tab} devices={devices} targets={targets} />
+          {!runOnly && (
+            <div className="mt-3">
+              <MacroScheduleShortcut tab={tab} />
+            </div>
+          )}
         </div>
       )}
       {section === "settings" && (
@@ -651,13 +675,26 @@ function Editor({
           <SettingsCard tab={tab} devices={devices} onChange={(change) => patchTab(tab.id, change)} />
         </div>
       )}
-      {section === "automation" && (
-        <div className="grid gap-3 xl:grid-cols-2" data-macro-automation>
-          <QueueCard tabs={tabs} activeTab={tab} />
-          <ScheduleCard tabs={tabs} activeTab={tab} />
-        </div>
-      )}
-      {section === "phones" && <PhoneRunsCard tabs={tabs} devices={devices} />}
     </div>
+  );
+}
+
+/** In the header, when something starts this macro by itself. */
+function SchedulesBadge({ tab }: { tab: MacroTab }) {
+  const { count, show } = useMacroSchedules(tab);
+  if (count === 0) return null;
+  return (
+    <button type="button" onClick={show} className="pc-toggle pc-toggle-sm" data-macro-schedules-badge>
+      <CalendarClock className="size-3.5" aria-hidden /> Schedules ({count})
+    </button>
+  );
+}
+
+function ScheduleMenuItem({ tab }: { tab: MacroTab }) {
+  const { add } = useMacroSchedules(tab);
+  return (
+    <button type="button" onClick={add} className="flex h-9 items-center gap-2 rounded-lg px-2 text-left text-sm text-[var(--pc-ink)] hover:bg-[var(--pc-accent-soft)]" data-macro-schedule-menu>
+      <CalendarPlus className="size-3.5" aria-hidden /> Schedule this macro
+    </button>
   );
 }
