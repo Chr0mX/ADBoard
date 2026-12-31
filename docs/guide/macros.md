@@ -227,6 +227,8 @@ The queue runs on the ADBoard agent, so it keeps going when the browser closes.
 
 The **Schedule** card starts a macro or the queue at a set time or when something happens, even when no browser is open. It runs on the ADBoard agent, so ADBoard itself must be running at that time.
 
+The card is under the queue, in the macro's **Queue and schedule** tab. In the phone app, open **Macros**, tap a macro, then swipe its row of tabs to **Queue and schedule**. Only a Global Admin sees it.
+
 To add a schedule:
 
 1. **Play**: pick one of your macros, or "The queue".

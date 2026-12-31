@@ -62,7 +62,7 @@ const SECTIONS = [
   ["steps", "Steps"],
   ["run", "Run"],
   ["settings", "Settings"],
-  ["automation", "Queue"],
+  ["automation", "Queue and schedule"],
   ["phones", "Phones"],
 ] as const;
 type Section = (typeof SECTIONS)[number][0];
@@ -473,7 +473,7 @@ function Editor({
             data-macro-section={id}
             onClick={() => setSection(id)}
             className={cn(
-              "-mb-px min-h-12 shrink-0 border-b-2 px-3 text-sm",
+              "-mb-px min-h-12 shrink-0 border-b-2 px-2 text-sm",
               section === id ? "border-[var(--pc-accent)] font-semibold text-[var(--pc-ink)]" : "border-transparent text-[var(--pc-muted)]",
             )}
           >
