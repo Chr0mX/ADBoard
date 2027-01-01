@@ -77,7 +77,7 @@ const one = async (app, theme, as) => {
   for (let i = 0, right = 0; i < 20 && right < 3; i += 1) {
     await page.waitForTimeout(400);
     right = (await isDark()) === (theme === "dark") ? right + 1 : 0;
-    if (right > 1) continue;
+    if (i > 1 && right > 1) continue;
     await page.evaluate((mode) => {
       for (const [key, newValue] of [["adboard-theme-mode", mode], ["adboard-m-grid-view", "0"]]) {
         localStorage.setItem(key, newValue);
@@ -88,23 +88,40 @@ const one = async (app, theme, as) => {
   ok((await page.evaluate(() => document.documentElement.classList.contains("dark"))) === (theme === "dark"), say("the theme is on"));
   ok(!(await page.locator("[data-touch-screen-tile]").count()), say("one big picture"));
   if (!phone) await page.locator("[data-more-tools]:visible").click();
-  const button = page.locator(phone ? "[data-pop-out-button]" : "#pc-more-tools [data-pip-toggle]");
+  // In the phone app it is in Tools, a rail or a bottom panel, which fold to a key at the side.
+  const where = phone ? ":is([data-tools-layout], [data-tools-list]) [data-pip-toggle]" : "#pc-more-tools [data-pip-toggle]";
+  const button = page.locator(where);
+  const hideTools = () => page.evaluate(() => dispatchEvent(new Event("pc-float-minimize")));
+  const showTools = async () => {
+    if (!phone) return;
+    await page.waitForTimeout(300); // Tools fold by themselves once the window is open
+    if (await button.count()) return;
+    const key = page.locator("[data-tools-side-key]");
+    if (await key.count()) await key.tap();
+    await page.waitForTimeout(200);
+    const view = page.locator("[data-tools-group=view]"); // the rail; the bottom panel shows every tool
+    if (!(await button.count()) && (await view.count())) await view.tap();
+  };
+  if (phone) await page.locator("[data-tools-side-key], [data-tools-layout]").first().waitFor();
+  await showTools();
   await button.waitFor();
   // A finger on the phone: a mouse would hover over the picture on its way, and that goes to the phone.
   const press = async (l) => {
+    if (l === button) await showTools();
     if (!phone && l === button && !(await button.isVisible())) await page.locator("[data-more-tools]:visible").click();
     await (phone ? l.tap() : l.click());
   };
   const text = async (l) => (await l.innerText()).replace(/\s+/g, " ");
   const shot = (name) => args.shots && page.screenshot({ path: `${args.shots}/${app}-${theme}-${as}-${name}.png` });
-  ok((await button.isDisabled()) && /no picture yet/i.test(await text(button)), say("waits for the first picture and says so"), await text(button));
+  ok((await button.isDisabled()) && /no picture yet/i.test(await button.getAttribute("aria-label")), say("waits for the first picture and says so"), await button.getAttribute("aria-label"));
+  ok((await page.locator("[data-pip-toggle], [data-taskbar-tool=pip]").count()) === 1, say("there is one of it"));
   await shot("waiting");
   hold = false;
-  await page.waitForFunction((s) => !document.querySelector(s)?.disabled, phone ? "[data-pop-out-button]" : "#pc-more-tools [data-pip-toggle]");
+  await page.waitForFunction((s) => !document.querySelector(s)?.disabled, where);
   const box = await button.boundingBox();
   if (phone) ok(box.height >= 44 && box.width >= 44, say("44 px"), box);
   ok(/^Pop out .*: \S/.test(await button.getAttribute("aria-label")), say("its name has the phone's"), await button.getAttribute("aria-label"));
-  const flat = async (when) => ok((await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("[data-pop-out-button], [data-pop-out-notice], [data-pop-out-notice] *")].every((e) => e.getBoundingClientRect().right <= innerWidth + 1))), say(`nothing past the edge, ${when}`));
+  const flat = async (when) => ok((await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll("[data-pip-toggle], [data-pop-out-notice], [data-pop-out-notice] *")].every((e) => e.getBoundingClientRect().right <= innerWidth + 1))), say(`nothing past the edge, ${when}`));
   await flat("before");
   input.length = 0;
   await page.waitForTimeout(600);
@@ -121,7 +138,12 @@ const one = async (app, theme, as) => {
   ok(state === "active", say("it floats"), await text(notice));
   await shot("active");
   if (state === "active") {
-    ok((await button.getAttribute("aria-pressed")) === "true" && /Exit pop out/.test(await text(button)), say("the button now ends it"));
+    if (phone) {
+      const seen = await notice.evaluate((e) => { const b = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(b.left + b.width / 3, b.top + b.height / 2)); });
+      ok(seen, say("nothing lies over the message"));
+      await showTools();
+    }
+    ok((await button.getAttribute("aria-pressed")) === "true" && /^Exit pop out/.test(await button.getAttribute("aria-label")), say("the button now ends it"));
     const said = await text(notice);
     ok(/View-only window/.test(said) && /may pause/.test(said) === (as === "webkit"), say("says what the window is"), said);
     const video = () => page.evaluate(() => { const v = document.querySelector("[data-pip-video]"); const c = document.createElement("canvas"); [c.width, c.height] = [8, 8]; const x = c.getContext("2d"); x.drawImage(v, 0, 0, 8, 8); return { w: v.videoWidth, h: v.videoHeight, lit: x.getImageData(0, 0, 8, 8).data.some((n, i) => i % 4 < 3 && n > 40), at: v.currentTime }; });
@@ -132,8 +154,10 @@ const one = async (app, theme, as) => {
     await flat("while it floats");
     const size = await notice.locator("button").evaluateAll((all) => all.map((e) => e.getBoundingClientRect().height));
     if (phone) ok(size.every((h) => h >= 44), say("the message's buttons are 44 px"), size);
+    await hideTools();
     await press(notice.getByRole("button", { name: /^Exit pop out/ }));
     await notice.waitFor({ state: "detached" });
+    await showTools();
     ok((await button.getAttribute("aria-pressed")) === "false", say("Exit closes it"));
     await press(button);
     await notice.waitFor();
@@ -144,14 +168,17 @@ const one = async (app, theme, as) => {
     if (phone) {
       await press(button);
       await notice.waitFor();
+      await showTools();
       const other = /: S24/.test(await button.getAttribute("aria-label")) ? "s23" : "s24";
       await press(page.locator(`[data-m-strip-phone=${other}]`));
       await notice.waitFor({ state: "detached" });
       ok((await page.locator("[data-pip-video]").count()) <= 1, say("another phone closes it"));
-      await page.waitForFunction((name) => document.querySelector("[data-pop-out-button]")?.getAttribute("aria-label")?.includes(name), other.toUpperCase());
+      await showTools();
+      await page.waitForFunction((name) => document.querySelector("[data-pip-toggle]")?.getAttribute("aria-label")?.includes(name), other.toUpperCase());
       await page.evaluate(() => { localStorage.setItem("adboard-m-grid-view", "1"); dispatchEvent(new StorageEvent("storage", { key: "adboard-m-grid-view", newValue: "1" })); });
       await page.locator("[data-touch-screen-tile]").first().waitFor();
-      await page.waitForFunction(() => !document.querySelector("[data-pop-out-button]")?.disabled);
+      await showTools();
+      await page.waitForFunction(() => !document.querySelector("[data-pip-toggle]")?.disabled);
       await page.waitForTimeout(700);
       await press(button);
       await notice.waitFor();

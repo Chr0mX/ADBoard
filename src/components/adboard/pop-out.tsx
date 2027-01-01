@@ -1,10 +1,9 @@
 "use client";
 
-import { PictureInPicture2 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
-/** Pop out, as every control that has it shows it: the pinned tool, Tools, More tools and the phone app's top row. */
+/** Pop out, as every control that has it shows it: the pinned tool, Tools and More tools. */
 export interface PopOutModel {
   /** A window floats now. */
   active: boolean;
@@ -20,29 +19,7 @@ export interface PopOutModel {
 export function popOutModel(input: { name: string; active: boolean; ready: boolean; offline: boolean; toggle: () => void }): PopOutModel {
   const { name, active, ready, offline, toggle } = input;
   const waiting = active ? "" : offline ? "Offline" : ready ? "" : "No picture yet";
-  return { active, disabled: waiting !== "", waiting, label: `${active ? "Exit pop out" : "Pop out (always on top)"}${name ? `: ${name}` : ""}`, toggle };
-}
-
-/** The phone app's button, in the row above the phone. */
-export function PopOutButton({ popOut }: { popOut: PopOutModel }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={popOut.active}
-      aria-label={popOut.waiting ? `${popOut.label}. ${popOut.waiting}` : popOut.label}
-      disabled={popOut.disabled}
-      onClick={popOut.toggle}
-      data-active={popOut.active}
-      className="pc-toggle pc-toggle-md min-h-11 shrink-0 gap-1.5 px-2.5 text-xs"
-      data-pop-out-button
-    >
-      <PictureInPicture2 className="size-4 shrink-0" aria-hidden />
-      <span className="flex flex-col items-start leading-tight">
-        {popOut.active ? "Exit pop out" : "Pop out"}
-        {popOut.waiting && <span className="text-meta">{popOut.waiting}</span>}
-      </span>
-    </button>
-  );
+  return { active, disabled: waiting !== "", waiting, label: `${active ? "Exit pop out" : "Pop out (always on top)"}${name ? `: ${name}` : ""}${waiting ? `. ${waiting}` : ""}`, toggle };
 }
 
 export const VIEW_ONLY_NOTICE = "View-only window — taps and swipes stay inside ADBoard.";

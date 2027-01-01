@@ -17,24 +17,24 @@ ADBoard serves two apps from one origin:
 
 ## Pop out
 
-**Pop out** puts the live picture in the system's floating picture-in-picture window, above other apps. It is in the row above the phone. With that row hidden, or with one phone only, it is an icon on the taskbar; it is always in **Tools → View** too. It works for the big picture and, in the grid, for the chosen phone's tile; for Android phones, iPhones and virtual displays alike.
+**Pop out** puts the live picture in the system's floating picture-in-picture window, above other apps. It is in **Tools** (under **View** in the side rail), and can be pinned to the taskbar like every tool. It works for the big picture and, in the grid, for the chosen phone's tile; for Android phones, iPhones and virtual displays alike.
 
 - **View only.** Taps and swipes stay inside ADBoard, and there is no sound in the window. Whoever may watch a phone may pop it out.
 - The button waits for the first picture. If the browser refuses, or has no picture-in-picture, a line says so.
 - Choosing another phone closes the window. So does leaving Control, and a phone that stays offline for 10 seconds. A short reconnect keeps the window, with the last picture until the new one comes.
 - On iPhone and iPad the page keeps the picture captured while it is on screen, because iOS opens the window only within the tap itself. That costs some battery.
-- On iPhone, switching to another app may pause the picture: iOS can stop the page that draws it. Keep ADBoard open in Safari if it freezes. Some iOS versions may not allow picture-in-picture from the Home Screen app; then use a Safari tab.
+- On iPhone, switching to another app may pause the picture: iOS can stop the page that draws it. Keep ADBoard open in Safari if it freezes.
+- **Not in the iPhone's Home Screen app.** iOS refuses picture-in-picture to every web app opened from the Home Screen ([WebKit bug 303885](https://bugs.webkit.org/show_bug.cgi?id=303885), still open). Use a Safari tab.
 
-The first version never opened on a real iPhone (Safari tab and Home Screen app): it asked Safari what it can do with an empty video, and WebKit says no to that on every device. It now asks once the picture is loaded.
+Confirmed on an iPhone: it opens from a Safari tab, and does not from the Home Screen app.
 
-To try on real devices (not confirmed yet):
+Still to try on real devices:
 
-1. iPhone, in a Safari tab and then in the Home Screen app: tap Pop out on a live Android phone. The window should play, not stay black.
-2. Go to the Home Screen or another app for 15 to 30 seconds. Note whether the picture goes on or stops, and whether it goes on after coming back.
-3. Leave the phone's screen still for a minute, then change something on it: the window should follow.
-4. Turn the Android phone to landscape and back. Close the window with its own button: ADBoard's button should go back to Pop out. Open it again and use Exit pop out.
-5. Turn the phone's Wi-Fi off for a few seconds while it is popped out, then for longer than 10 seconds.
-6. The same in Chrome on Android, and in the installed app.
-7. On a computer: Chrome or Edge (taps in the window still control the phone) and Safari on a Mac.
+1. iPhone, in a Safari tab: go to the Home Screen or another app for 15 to 30 seconds. Note whether the picture goes on or stops, and whether it goes on after coming back.
+2. Leave the phone's screen still for a minute, then change something on it: the window should follow.
+3. Turn the Android phone to landscape and back. Close the window with its own button: ADBoard's button should go back to Pop out. Open it again and use Exit pop out.
+4. Turn the phone's Wi-Fi off for a few seconds while it is popped out, then for longer than 10 seconds.
+5. The same in Chrome on Android, and in the installed app.
+6. On a computer: Chrome or Edge (taps in the window still control the phone) and Safari on a Mac.
 
 Not yet done: `/` still contains the old phone layout below 1024 px (kept until the mobile app is confirmed on real phones), and real-phone installs on iOS and Android are untested.

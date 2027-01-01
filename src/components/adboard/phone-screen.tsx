@@ -3,7 +3,6 @@
 import { countRender } from "@/lib/video/perf-core";
 import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import {
   ChevronDown,
   ChevronUp,
@@ -61,7 +60,7 @@ import { useMacroTouches } from "@/lib/macro/runs";
 import { TouchRipples } from "@/components/adboard/macros/preview";
 import { fitVideoBox } from "@/lib/video/fit-box";
 import { postVideoRefresh } from "@/lib/scrcpy/client";
-import { PopOutButton, PopOutNotice, popOutModel } from "@/components/adboard/pop-out";
+import { PopOutNotice, popOutModel } from "@/components/adboard/pop-out";
 import { RotateHint } from "@/components/adboard/force-portrait";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { AppShortcuts } from "@/components/adboard/app-shortcuts";
@@ -127,8 +126,6 @@ interface PhoneScreenProps {
   controlsDock?: "bottom" | "left" | "right";
   /** Long press on the phone taskbar. Without it the Settings page opens. */
   onEditTaskbar?: () => void;
-  /** Where the phone app wants its Pop out button. Without a place it goes on the taskbar. */
-  popOutSlot?: HTMLElement | null;
   onNav: (action: NavAction["type"]) => void;
   onInstall: (file: File) => Promise<string>;
   lastTap: TapBroadcast | null;
@@ -161,7 +158,6 @@ export function PhoneScreen({
   onPointer,
   controlsDock = "bottom",
   onEditTaskbar,
-  popOutSlot,
   controlMode,
   onControlModeChange,
   selectedIds,
@@ -488,12 +484,16 @@ export function PhoneScreen({
       setPipError(null);
       const serial = device?.serial ?? "";
       // Straight from the tap: an iPhone opens the window for nothing later.
-      void pip.toggle().then((text) => text && setPipError({ serial, text }));
+      const opening = !pip.active;
+      void pip.toggle().then((text) => {
+        if (text) setPipError({ serial, text });
+        // The phone app's Tools lie over the line that says what happened.
+        if (opening && floatingChrome) minimizeFloatingPanels();
+      });
     },
   });
-  // A browser without it shows no such tool; the phone app's own button then says why.
+  // A browser without it shows no such tool.
   const offeredPopOut = docPip.supported || videoPip.supported ? popOut : undefined;
-  const barTools = popOutSlot || taskbarPins.includes("pip") ? taskbarPins : [...taskbarPins, "pip" as const];
   const popOutNotice = (
     <PopOutNotice
       key={device?.id ?? ""}
@@ -1437,7 +1437,7 @@ export function PhoneScreen({
               className="mx-auto"
               safeBottom={false}
               compact
-              pinnedTools={barTools.filter((tool) => (tool === "rotate" ? canRotate : !isIos || (tool !== "apk" && tool !== "restart")))}
+              pinnedTools={taskbarPins.filter((tool) => (tool === "rotate" ? canRotate : !isIos || (tool !== "apk" && tool !== "restart")))}
               hiddenNav={taskbarHiddenNav}
               onEditTaskbar={onEditTaskbar ?? (() => desk?.open("settings"))}
               toolHandlers={{
@@ -1551,7 +1551,6 @@ export function PhoneScreen({
         />
       )}
       {!floatingChrome && popOutNotice}
-      {popOutSlot && createPortal(<PopOutButton popOut={popOut} />, popOutSlot)}
       {actions.dialog}
       {quickAnchor && (
         <QuickActionsMenu

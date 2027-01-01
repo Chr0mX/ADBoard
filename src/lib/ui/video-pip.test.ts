@@ -1,5 +1,6 @@
 import "../testing/tsx-loader.mjs";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 
 /* A stand-in for the few parts of a browser the pop-out uses. It shows what is asked of a browser and how answers are
@@ -146,7 +147,7 @@ beforeEach(() => {
 const { CanvasPip, NO_PICTURE, isIosWebkit, pipErrorText, pipSupport, videoPoppedOut } = await import("./video-pip");
 const { createElement: h } = await import("react");
 const { renderToStaticMarkup: draw } = await import("react-dom/server");
-const { PopOutButton, PopOutNotice, popOutModel } = await import("@/components/adboard/pop-out");
+const { PopOutNotice, popOutModel } = await import("@/components/adboard/pop-out");
 
 const open: Array<{ destroy(): void }> = [];
 const player = (canvas: any) => {
@@ -326,21 +327,19 @@ test("another phone, or leaving the page, closes the window and frees everything
 });
 
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-test("the button names the phone and waits for its first picture; watching is enough to press it", () => {
-  let pressed = 0;
-  const model = (extra: object) => popOutModel({ name: "S24", active: false, ready: true, offline: false, toggle: () => (pressed += 1), ...extra });
-  const button = (extra: object) => draw(h(PopOutButton, { popOut: model(extra) }));
+test("the tool names the phone and waits for its first picture; watching is enough to press it", () => {
+  const model = (extra: object) => popOutModel({ name: "S24", active: false, ready: true, offline: false, toggle() {}, ...extra });
   // Nothing about a person's level goes in, so View Only can press it.
-  assert.doesNotMatch(button({}), / disabled=""/);
-  assert.match(button({}), /aria-label="Pop out \(always on top\): S24"/);
-  assert.match(button({ ready: false }), / disabled=""/);
-  assert.match(text(button({ ready: false })), /No picture yet/);
-  assert.match(text(button({ offline: true })), /Offline/);
-  const active = button({ active: true, ready: false });
-  assert.match(active, /aria-pressed="true"/);
-  assert.match(text(active), /Exit pop out/);
-  assert.doesNotMatch(active, / disabled=""/);
-  assert.equal(pressed, 0);
+  assert.deepEqual([model({}).disabled, model({}).label], [false, "Pop out (always on top): S24"]);
+  assert.deepEqual([model({ ready: false }).disabled, model({ ready: false }).label], [true, "Pop out (always on top): S24. No picture yet"]);
+  assert.equal(model({ offline: true }).waiting, "Offline");
+  assert.deepEqual([model({ active: true, ready: false }).disabled, model({ active: true }).label], [false, "Exit pop out: S24"]);
+});
+
+test("the phone app has one Pop out, in Tools, and not a second one above the phone", () => {
+  const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+  assert.doesNotMatch(read("../../components/adboard-m/mobile-app.tsx"), /pop.?out/i);
+  assert.match(read("../../components/adboard/floating/tools-model.tsx"), /id: "pip"/);
 });
 
 test("the message says it only shows, what an iPhone may do, and why it did not open", () => {
