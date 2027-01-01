@@ -25,7 +25,9 @@ ADBoard serves two apps from one origin:
 - On iPhone and iPad the page keeps the picture captured while it is on screen, because iOS opens the window only within the tap itself. That costs some battery.
 - On iPhone, switching to another app may pause the picture: iOS can stop the page that draws it. Keep ADBoard open in Safari if it freezes. Some iOS versions may not allow picture-in-picture from the Home Screen app; then use a Safari tab.
 
-To try on real devices (none of this has been done yet):
+The first version never opened on a real iPhone (Safari tab and Home Screen app): it asked Safari what it can do with an empty video, and WebKit says no to that on every device. It now asks once the picture is loaded.
+
+To try on real devices (not confirmed yet):
 
 1. iPhone, in a Safari tab and then in the Home Screen app: tap Pop out on a live Android phone. The window should play, not stay black.
 2. Go to the Home Screen or another app for 15 to 30 seconds. Note whether the picture goes on or stops, and whether it goes on after coming back.

@@ -29,7 +29,8 @@ const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebK
 const safari = () => {
   const mode = new WeakMap();
   Object.assign(HTMLVideoElement.prototype, {
-    webkitSupportsPresentationMode: (wanted) => wanted === "picture-in-picture",
+    // As WebKit does: no for a video with nothing loaded.
+    webkitSupportsPresentationMode(wanted) { return this.readyState >= 1 && wanted === "picture-in-picture"; },
     webkitSetPresentationMode(wanted) {
       if (wanted !== "inline" && !navigator.userActivation.isActive) throw new DOMException("no tap", "NotAllowedError");
       if (this.readyState < 1) throw new DOMException("no metadata", "InvalidStateError");

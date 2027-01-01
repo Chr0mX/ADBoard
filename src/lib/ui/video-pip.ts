@@ -33,6 +33,7 @@ const STANDARD_READY_MS = 3000;
 const CONFIRM_MS = 2000;
 
 export const NO_PICTURE = "No live picture to pop out yet. Wait until the phone's screen shows, then try again.";
+const WEBKIT_NO = "This device does not allow picture-in-picture for this picture. Check Settings, General, Picture in Picture, and that ADBoard is opened in Safari.";
 const TAP_AGAIN = "The pop-out was getting ready. Tap Pop out once more.";
 
 export function pipSupport(video: HTMLVideoElement, doc: Document = document): { mode: PipMode; reason: string } {
@@ -41,9 +42,9 @@ export function pipSupport(video: HTMLVideoElement, doc: Document = document): {
     return { mode: "unsupported", reason: "This browser cannot pop out live video. Use Safari, Chrome or Edge, kept up to date." };
   }
   if (typeof webkit.webkitSupportsPresentationMode === "function" && typeof webkit.webkitSetPresentationMode === "function") {
-    return webkit.webkitSupportsPresentationMode(PIP)
-      ? { mode: "webkit", reason: "" }
-      : { mode: "unsupported", reason: "This device does not allow picture-in-picture here. Open ADBoard in a Safari tab, and check that Picture in Picture is on in the device's settings." };
+    // Not asked here: WebKit says no for every video that has nothing loaded (`if (!player) return false` in its
+    // HTMLVideoElement::supportsFullscreen). `request` asks once there is a picture.
+    return { mode: "webkit", reason: "" };
   }
   if (typeof video.requestPictureInPicture !== "function") {
     return { mode: "unsupported", reason: "This browser has no picture-in-picture for web pages. Use Safari, Chrome or Edge." };
@@ -276,6 +277,7 @@ export class CanvasPip {
   private request(mode: PipMode): Promise<string | null> {
     const video = this.video!;
     if (mode === "standard") return video.requestPictureInPicture().then(() => null);
+    if (!video.webkitSupportsPresentationMode!(PIP)) return Promise.resolve(WEBKIT_NO);
     video.webkitSetPresentationMode!(PIP);
     // This call says nothing about how it went.
     return this.confirmed();

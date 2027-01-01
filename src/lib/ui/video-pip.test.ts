@@ -111,11 +111,13 @@ function make(): FakeVideo {
   if (kind.startsWith("webkit")) {
     standard(); // iPhones have both.
     video.webkitPresentationMode = "inline";
-    video.webkitSupportsPresentationMode = (mode: string) => kind === "webkit" && mode === "picture-in-picture";
+    // As in WebKit: no for a video with nothing loaded, whatever the device can do.
+    const can = () => kind === "webkit" && video.readyState >= 1;
+    video.webkitSupportsPresentationMode = (mode: string) => can() && mode === "picture-in-picture";
     video.webkitSetPresentationMode = (mode: string) => {
       video.log.push(`webkit ${mode}`);
       if (refuse) throw refuse;
-      if (silent) return;
+      if (silent || (mode !== "inline" && !can())) return;
       video.webkitPresentationMode = mode;
       video.dispatchEvent(new Event("webkitpresentationmodechanged"));
     };
@@ -167,8 +169,7 @@ test("each browser gets the way that works there", () => {
   };
   assert.equal(mode("chromium").mode, "standard");
   assert.equal(mode("webkit").mode, "webkit", "both are there on an iPhone: WebKit's own is used");
-  assert.equal(mode("webkit-off").mode, "unsupported");
-  assert.match(mode("webkit-off").reason, /Safari tab/);
+  assert.equal(mode("webkit-off").mode, "webkit", "an empty video cannot tell yet");
   assert.match(mode("none").reason, /no picture-in-picture/);
   assert.match(mode("chromium", false).reason, /switched off/);
   (globalThis as any).HTMLCanvasElement = class {};
@@ -271,6 +272,8 @@ test("every refusal is told, and leaves nothing running", async () => {
   }
   [kind, silent] = ["webkit", true];
   assert.match((await player(phone()).pip.open())!, /did not open/, "WebKit can also just do nothing");
+  [kind, silent] = ["webkit-off", false];
+  assert.match((await player(phone()).pip.open())!, /does not allow picture-in-picture/, "asked with a picture loaded");
   kind = "none";
   assert.match((await player(phone()).pip.open())!, /no picture-in-picture/);
   assert.match(pipErrorText({ name: "InvalidStateError" }), /not ready/);
