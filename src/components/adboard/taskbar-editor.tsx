@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { usePipSupport } from "@/hooks/use-picture-in-picture";
 import { Switch } from "@/components/ui/switch";
 import { useTaskbarHidden } from "@/hooks/use-taskbar-hidden";
 import { useTaskbarPins } from "@/hooks/use-taskbar-pins";
@@ -93,10 +94,11 @@ export function TaskbarEditor() {
 /** What this browser can do. Read without a setState effect; safe during static prerender. */
 const noSubscribe = () => () => {};
 const readFullscreen = () => document.fullscreenEnabled === true;
-const readPip = () => "pictureInPictureEnabled" in document && document.pictureInPictureEnabled === true;
 
 function useBrowserSupport() {
   const fullscreen = useSyncExternalStore(noSubscribe, readFullscreen, () => true);
-  const pip = useSyncExternalStore(noSubscribe, readPip, () => true);
+  const mounted = useSyncExternalStore(noSubscribe, () => true, () => false);
+  const video = usePipSupport().mode !== "unsupported";
+  const pip = !mounted || video || "documentPictureInPicture" in window;
   return { fullscreen, pip };
 }

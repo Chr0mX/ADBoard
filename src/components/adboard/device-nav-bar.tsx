@@ -1,5 +1,6 @@
 "use client";
 
+import type { PopOutModel } from "@/components/adboard/pop-out";
 import {
   ChevronLeft,
   Circle,
@@ -81,8 +82,7 @@ export interface TaskbarToolHandlers {
   fullscreen?: boolean;
   onFullscreen?: () => void;
   /** Picture-in-picture pop-out; omitted where unsupported. */
-  pip?: boolean;
-  onPip?: () => void;
+  popOut?: PopOutModel;
   /** Quiet mode: every online phone's screen off and muted. */
   quiet?: boolean;
   onQuietChange?: (on: boolean) => void;
@@ -525,12 +525,12 @@ function PinnedToolButton({
         </Toggle>
       ) : null;
     case "pip":
-      return handlers.onPip ? (
+      return handlers.popOut ? (
         <Toggle
-          pressed={Boolean(handlers.pip)}
-          onPressedChange={() => handlers.onPip?.()}
-          disabled={offline}
-          aria-label="Pop out (always on top)"
+          pressed={handlers.popOut.active}
+          onPressedChange={handlers.popOut.toggle}
+          disabled={handlers.popOut.disabled}
+          aria-label={handlers.popOut.label}
           data-taskbar-tool="pip"
           size="none"
           className={hit}

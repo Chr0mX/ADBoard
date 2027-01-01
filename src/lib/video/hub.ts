@@ -13,6 +13,7 @@ import {
 } from "@/lib/video/h264";
 import { MseH264Player, type MsePlaybackHealth } from "@/lib/video/mse-player";
 import { withTimeout } from "@/lib/api/timeout";
+import { videoPoppedOut } from "@/lib/ui/video-pip";
 import { nextVideoSize, type TrackedVideoSize } from "@/lib/video/fit-box";
 import { RESUME_QUEUE, admitFrame, newDecodeGate } from "@/lib/video/backpressure";
 import { postVideoRefresh } from "@/lib/scrcpy/client";
@@ -201,7 +202,7 @@ function mseSupported(): boolean {
 /** A picture-in-picture window shows the stream even while the page itself is hidden. */
 function pipActive() {
   if (typeof document === "undefined") return false;
-  if (document.pictureInPictureElement) return true;
+  if (document.pictureInPictureElement || videoPoppedOut()) return true;
   const docPip = (window as unknown as { documentPictureInPicture?: { window?: unknown } }).documentPictureInPicture;
   return Boolean(docPip?.window);
 }

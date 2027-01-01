@@ -116,6 +116,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
   const phones = usePhonePrefs();
   const feedback = useFeedback();
   const [taskbarOpen, setTaskbarOpen] = useState(false);
+  const [popOutSlot, setPopOutSlot] = useState<HTMLElement | null>(null);
   const [stripOn, setStripOn] = useStoredFlag("adboard-m-strip", true);
   const pickPhone = (deviceId: string) => {
     feedback.tap();
@@ -210,7 +211,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     <DeskProvider
       value={{ section, focusTool, openedFor, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
-      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v81">
+      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v82">
         <div className="pc-atmosphere" aria-hidden />
         <div data-m-top-cap aria-hidden />
         {showHeader && (
@@ -311,15 +312,20 @@ export function MobileApp({ children }: { children?: ReactNode }) {
           <FollowNotices />
           {!loading && control && (
             <>
-              {stripOn && (
-              <PhoneStrip
-                devices={devices}
-                activeId={activeId}
-                favs={phones.favs}
-                notes={phones.notes}
-                onPick={pickPhone}
-                onSelectAllOnline={selectAllOnline}
-              />
+              {/* One phone alone has no strip to pick from, and then Pop out is on the taskbar. */}
+              {stripOn && devices.length > 1 && (
+                <div className="flex shrink-0 items-center gap-1 pr-2">
+                  <PhoneStrip
+                    devices={devices}
+                    activeId={activeId}
+                    favs={phones.favs}
+                    notes={phones.notes}
+                    onPick={pickPhone}
+                    onSelectAllOnline={selectAllOnline}
+                    className="min-w-0 flex-1"
+                  />
+                  <div ref={setPopOutSlot} className="contents" />
+                </div>
               )}
               <PhoneScreen
                 device={activeDevice}
@@ -341,6 +347,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
                 showDevicesButton
                 onOpenDevices={() => go("/m/devices/")}
                 onEditTaskbar={() => setTaskbarOpen(true)}
+                popOutSlot={popOutSlot}
                 onKeyboardChange={setKeyboardOn}
                 onMouseChange={setMouseOn}
                 cursorMode={cursorMode}

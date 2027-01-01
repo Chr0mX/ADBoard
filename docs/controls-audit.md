@@ -43,7 +43,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | Screenshot, Screen Recording | Existing (no button on Control any more) | Shell Automation steps, and the operations `screenshot`, `recordStart` and `recordStop` ([reference](reference.md#device-operations-and-files)) |
 | Quality Settings | Existing presets + **Custom added** | Now **Stream preset** in Settings → Stream, apart from the phones' display. Each preset shows its long edge, bitrate and FPS. Custom sends max stream resolution (120–4096, or 0 = the phone's current size), bitrate (0.25–40 Mbps) and FPS (5–120) to scrcpy-server, and the stream restarts. (**device**) |
 | Clipboard Sync | Manual existing + **auto added** | "Sync clipboard" switch:<br>• Phone copies go to the PC clipboard.<br>• Ctrl/Cmd+V pastes the PC clipboard on the targets (scrcpy `SET_CLIPBOARD` with paste).<br>The browser must allow clipboard access (HTTPS or localhost); otherwise it says so and Ctrl+V goes through as a key. |
-| Always on Top | **Added (touch control in Chrome and Edge)** | "Pop out": the live screen in the browser's picture-in-picture window, which stays on top. A page can't pin its own window, and the pop-out can't send input. |
+| Always on Top | **Added (touch control in Chrome and Edge on a computer)** | "Pop out", on the desktop page and in the phone app (`/m/`). Chrome and Edge on a computer open their own window for the big picture, which takes taps and drags. Everywhere else the live canvas goes into the system's view-only picture-in-picture window: `requestPictureInPicture` in Chrome on Android and from the grid, `webkitSetPresentationMode` in Safari on iPhone, iPad and Mac. Sound is not part of it. (**device**: not yet tried on a real iPhone, iPad, Mac or Android phone; see [the list](mobile-app.md#pop-out)) |
 
 ## 4. Automation and macros (one engine, running on the agent)
 
@@ -83,7 +83,7 @@ In the phone Tools, Rotate, Fullscreen and Pop out sit with the other view tools
 ## Not verifiable here
 
 - Real-phone behaviour of rotate, Force portrait (above all Strict, which phone makers may change), stay awake, custom bitrate / FPS and clipboard. The mock fleet returns mock results.
-- Pop out of live video. Headless Chromium doesn't decode the H264 stream. The picture-in-picture method (canvas → video → PiP) was checked in Chromium on a drawn canvas.
+- Pop out on real devices. `scripts/pop-out-check.mjs` presses it in headless Chromium with the live test pattern, in Chromium's own way and with Safari's calls made up. That shows ADBoard's side only, not that iOS opens the window or keeps it running.
 - Fullscreen on iOS (hidden there).
 - A real cable unplug during a run. Tests simulate it with a phone going offline and with failing gestures.
 - Macro runs after ADBoard (the agent) has closed: they stop with it, and nothing runs until it is started again.

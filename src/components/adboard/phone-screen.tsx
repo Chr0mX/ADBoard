@@ -3,6 +3,7 @@
 import { countRender } from "@/lib/video/perf-core";
 import { phoneWallpaper } from "@/lib/ui/phone-wallpaper";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ChevronDown,
   ChevronUp,
@@ -60,6 +61,7 @@ import { useMacroTouches } from "@/lib/macro/runs";
 import { TouchRipples } from "@/components/adboard/macros/preview";
 import { fitVideoBox } from "@/lib/video/fit-box";
 import { postVideoRefresh } from "@/lib/scrcpy/client";
+import { PopOutButton, PopOutNotice, popOutModel } from "@/components/adboard/pop-out";
 import { RotateHint } from "@/components/adboard/force-portrait";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { AppShortcuts } from "@/components/adboard/app-shortcuts";
@@ -125,6 +127,8 @@ interface PhoneScreenProps {
   controlsDock?: "bottom" | "left" | "right";
   /** Long press on the phone taskbar. Without it the Settings page opens. */
   onEditTaskbar?: () => void;
+  /** Where the phone app wants its Pop out button. Without a place it goes on the taskbar. */
+  popOutSlot?: HTMLElement | null;
   onNav: (action: NavAction["type"]) => void;
   onInstall: (file: File) => Promise<string>;
   lastTap: TapBroadcast | null;
@@ -157,6 +161,7 @@ export function PhoneScreen({
   onPointer,
   controlsDock = "bottom",
   onEditTaskbar,
+  popOutSlot,
   controlMode,
   onControlModeChange,
   selectedIds,
@@ -460,26 +465,46 @@ export function PhoneScreen({
     dragRef.current = null;
     emitPointer(phase, event.clientX, event.clientY, drag.tool, rect);
   };
-  const videoPip = usePictureInPicture(canvasRef);
+  const videoPip = usePictureInPicture(device?.serial ?? null, offline);
   const docPip = useDocumentPip(canvasRef, pipPointer);
-  const pip = docPip.supported ? docPip : videoPip;
+  // Chrome and Edge on a computer have a window that takes input too, for the big picture. Whichever is open counts first.
+  const inDocument = docPip.active || (docPip.supported && !gridView && !videoPip.active);
+  const pip = inDocument ? docPip : videoPip;
+  const [pipError, setPipError] = useState<{ serial: string; text: string } | null>(null);
   const toggleFullscreen = fullscreen.supported
     ? () => void fullscreen.toggle().then((error) => error && actions.setNote(error))
-    : undefined;
-  const togglePip = pip.supported
-    ? () => {
-        if (!pip.active && !showingVideo) {
-          actions.setNote("No live picture to pop out yet");
-          return;
-        }
-        void pip.toggle().then((error) => error && actions.setNote(error));
-      }
     : undefined;
   const showingVideo =
     !offline &&
     configured &&
     decodeState === "decoding" &&
     (status?.stream === "streaming" || session?.stream === "streaming");
+  const popOut = popOutModel({
+    name: device?.name ?? "",
+    active: pip.active,
+    ready: inDocument ? showingVideo : videoPip.ready,
+    offline,
+    toggle: () => {
+      setPipError(null);
+      const serial = device?.serial ?? "";
+      // Straight from the tap: an iPhone opens the window for nothing later.
+      void pip.toggle().then((text) => text && setPipError({ serial, text }));
+    },
+  });
+  // A browser without it shows no such tool; the phone app's own button then says why.
+  const offeredPopOut = docPip.supported || videoPip.supported ? popOut : undefined;
+  const barTools = popOutSlot || taskbarPins.includes("pip") ? taskbarPins : [...taskbarPins, "pip" as const];
+  const popOutNotice = (
+    <PopOutNotice
+      key={device?.id ?? ""}
+      name={device?.name ?? "The phone"}
+      active={videoPip.active}
+      ios={videoPip.ios}
+      error={pipError && pipError.serial === device?.serial ? pipError.text : null}
+      onExit={popOut.toggle}
+      onClearError={() => setPipError(null)}
+    />
+  );
 
   const awaitingPicture =
     !showingVideo &&
@@ -1083,18 +1108,19 @@ export function PhoneScreen({
               Fullscreen
             </Toggle>
           )}
-          {togglePip && (
+          {offeredPopOut && (
             <Toggle
               size="md"
-              pressed={pip.active}
-              onPressedChange={togglePip}
-              disabled={offline}
-              aria-label="Pop out (always on top)"
+              pressed={popOut.active}
+              onPressedChange={popOut.toggle}
+              disabled={popOut.disabled}
+              aria-label={popOut.label}
               title="Window that stays on top. In Chrome and Edge you can tap and drag the picture in it to control the phone."
               data-pip-toggle
             >
               <PictureInPicture2 className="size-4" />
-              Pop out
+              {popOut.active ? "Exit pop out" : "Pop out"}
+              {popOut.waiting && <span className="text-meta">({popOut.waiting.toLowerCase()})</span>}
             </Toggle>
           )}
  <span className={cn("text-meta text-[var(--pc-muted)]", sideDock ? "mt-1 px-0.5" : "mx-1")}>Device actions</span>
@@ -1393,6 +1419,7 @@ export function PhoneScreen({
           {!sideDock && navRowEl}
         </div>
         )}
+        {floatingChrome && <div className="shrink-0 px-2 [&:not(:has(*))]:hidden">{popOutNotice}</div>}
         {floatingChrome && (
           <div
             data-mobile-bottom-chrome
@@ -1410,7 +1437,7 @@ export function PhoneScreen({
               className="mx-auto"
               safeBottom={false}
               compact
-              pinnedTools={taskbarPins.filter((tool) => (tool === "rotate" ? canRotate : !isIos || (tool !== "apk" && tool !== "restart")))}
+              pinnedTools={barTools.filter((tool) => (tool === "rotate" ? canRotate : !isIos || (tool !== "apk" && tool !== "restart")))}
               hiddenNav={taskbarHiddenNav}
               onEditTaskbar={onEditTaskbar ?? (() => desk?.open("settings"))}
               toolHandlers={{
@@ -1449,8 +1476,7 @@ export function PhoneScreen({
                 onRotate: actions.rotate,
                 fullscreen: fullscreen.active,
                 onFullscreen: toggleFullscreen,
-                pip: pip.active,
-                onPip: togglePip,
+                popOut: offeredPopOut,
                 quiet: quiet.on,
                 onQuietChange: quiet.toggle,
                 onOpenMacros: onMacroDockChange ? () => onMacroDockChange(true) : undefined,
@@ -1519,12 +1545,13 @@ export function PhoneScreen({
           onRotate={canRotate ? actions.rotate : undefined}
           fullscreen={fullscreen.active}
           onFullscreen={toggleFullscreen}
-          pip={pip.active}
-          onPip={togglePip}
+          popOut={offeredPopOut}
           onToggleGrid={() => onToggleGrid?.()}
           onOpenDesk={(section) => desk?.open(section)}
         />
       )}
+      {!floatingChrome && popOutNotice}
+      {popOutSlot && createPortal(<PopOutButton popOut={popOut} />, popOutSlot)}
       {actions.dialog}
       {quickAnchor && (
         <QuickActionsMenu

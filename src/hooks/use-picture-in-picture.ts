@@ -1,109 +1,70 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { CanvasPip, NO_PICTURE, isIosWebkit, pipSupport, type PipMode } from "@/lib/ui/video-pip";
+import { videoCanvas } from "@/lib/video/hub";
 
 /*
- * "Pop out (always on top)": the live screen in the browser's
- * picture-in-picture window, which the OS keeps above other windows. It is
- * view-only: taps and keys still go through the main page. The canvas the
- * decoder paints into is captured as a stream into a hidden video.
+ * "Pop out" in the system's picture-in-picture window, for the phone on screen: its big picture or its tile in the grid,
+ * whichever is shown (see `@/lib/ui/video-pip`).
  */
-export function pictureInPictureSupported() {
-  return (
-    typeof document !== "undefined" &&
-    document.pictureInPictureEnabled === true &&
-    typeof HTMLCanvasElement !== "undefined" &&
-    typeof HTMLCanvasElement.prototype.captureStream === "function"
-  );
+
+/** A phone that drops out comes back within seconds, and on an iPhone a closed window needs another tap. */
+const OFFLINE_CLOSE_MS = 10_000;
+
+let known: { mode: PipMode; reason: string; ios: boolean } | null = null;
+function support() {
+  known ??= { ...pipSupport(document.createElement("video")), ios: isIosWebkit() };
+  return known;
+}
+const UNKNOWN = { mode: "unsupported" as PipMode, reason: "", ios: false };
+const never = () => () => {};
+
+/** What this browser can do; "unsupported" while the page is made ready. */
+export function usePipSupport() {
+  return useSyncExternalStore(never, support, () => UNKNOWN);
 }
 
-/** The hidden video the PiP window shows. */
-function createPipVideo(setActive: (on: boolean) => void) {
-  const video = document.createElement("video");
-  video.muted = true;
-  video.playsInline = true;
-  video.dataset.pipVideo = "1";
-  video.style.cssText = "position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none";
-  video.addEventListener("enterpictureinpicture", () => setActive(true));
-  video.addEventListener("leavepictureinpicture", () => {
-    setActive(false);
-    // The capture keeps copying the canvas 30 times a second until stopped.
-    (video.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop());
-    video.srcObject = null;
-    video.pause();
-  });
-  document.body.appendChild(video);
-  return video;
+function everyHalfSecond(onChange: () => void) {
+  const timer = setInterval(onChange, 500);
+  return () => clearInterval(timer);
 }
 
-/** Feed the canvas into the hidden video and wait until it has a size. */
-async function attachCanvas(video: HTMLVideoElement, canvas: HTMLCanvasElement) {
-  (video.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop());
-  video.srcObject = canvas.captureStream(30);
-  // PiP needs the stream's size; play() itself can stay pending on a hidden
-  // video, so it is not awaited.
-  void video.play().catch(() => {});
-  if (video.readyState >= HTMLMediaElement.HAVE_METADATA) return;
-  await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error("The live picture did not start")), 3000);
-    video.addEventListener(
-      "loadedmetadata",
-      () => {
-        window.clearTimeout(timer);
-        resolve();
-      },
-      { once: true },
-    );
-  });
-}
+export function usePictureInPicture(serial: string | null, offline: boolean) {
+  const { mode, reason, ios } = usePipSupport();
+  const source = useCallback(() => (serial ? videoCanvas(serial) : null), [serial]);
+  // One for each phone: another phone closes the window instead of changing what is in it.
+  const [held, setHeld] = useState(() => ({ source, pip: new CanvasPip(source) }));
+  let pip = held.pip;
+  if (held.source !== source) {
+    pip = new CanvasPip(source);
+    setHeld({ source, pip });
+  }
+  useEffect(() => () => pip.destroy(), [pip]);
 
-export function usePictureInPicture(canvasRef: RefObject<HTMLCanvasElement | null>) {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [active, setActive] = useState(false);
-  const [supported, setSupported] = useState(false);
+  const active = useSyncExternalStore(pip.subscribe, pip.isActive, () => false);
+  // A canvas counts only once a picture was drawn into it.
+  const ready = useSyncExternalStore(everyHalfSecond, () => !offline && source() !== null, () => false);
 
   useEffect(() => {
-    // Read after mount so server and first client render agree.
-    const id = window.setTimeout(() => setSupported(pictureInPictureSupported()), 0);
-    return () => window.clearTimeout(id);
-  }, []);
+    if (mode !== "webkit") return;
+    pip.keepReady(ready);
+  }, [mode, pip, ready]);
 
-  const stop = useCallback(async () => {
-    const video = videoRef.current;
-    if (document.pictureInPictureElement === video && video) {
-      await document.exitPictureInPicture().catch(() => {});
+  useEffect(() => {
+    if (!offline || !active) return;
+    const timer = setTimeout(() => pip.close(), OFFLINE_CLOSE_MS);
+    return () => clearTimeout(timer);
+  }, [active, offline, pip]);
+
+  /** Call it from the tap itself. Resolves to null, or to what to tell the person. */
+  const toggle = useCallback((): Promise<string | null> => {
+    if (pip.isActive()) {
+      pip.close();
+      return Promise.resolve(null);
     }
-  }, []);
+    return mode === "unsupported" ? Promise.resolve(reason || NO_PICTURE) : pip.open();
+  }, [mode, pip, reason]);
 
-  useEffect(
-    () => () => {
-      const video = videoRef.current;
-      if (!video) return;
-      if (document.pictureInPictureElement === video) void document.exitPictureInPicture().catch(() => {});
-      (video.srcObject as MediaStream | null)?.getTracks().forEach((track) => track.stop());
-      video.remove();
-      videoRef.current = null;
-    },
-    [],
-  );
-
-  const toggle = useCallback(async (): Promise<string | null> => {
-    if (active) {
-      await stop();
-      return null;
-    }
-    const canvas = canvasRef.current;
-    if (!canvas || canvas.width === 0) return "No live picture to pop out yet";
-    const video = videoRef.current ?? createPipVideo(setActive);
-    videoRef.current = video;
-    try {
-      await attachCanvas(video, canvas);
-      await video.requestPictureInPicture();
-      return null;
-    } catch (error) {
-      return error instanceof Error ? error.message : "Picture-in-picture was refused";
-    }
-  }, [active, canvasRef, stop]);
-
-  return { active, supported, toggle };
+  return { active, ready, supported: mode !== "unsupported", mode, ios, toggle };
 }

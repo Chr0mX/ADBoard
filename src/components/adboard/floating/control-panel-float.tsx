@@ -1,5 +1,6 @@
 "use client";
 
+import type { PopOutModel } from "@/components/adboard/pop-out";
 import { useCallback, useEffect, useState } from "react";
 import { useForcePortrait } from "@/hooks/use-force-portrait";
 import { useStayAwake } from "@/hooks/use-stay-awake";
@@ -49,8 +50,7 @@ interface ControlPanelFloatProps {
   onRotate?: () => void;
   fullscreen?: boolean;
   onFullscreen?: () => void;
-  pip?: boolean;
-  onPip?: () => void;
+  popOut?: PopOutModel;
   onToggleGrid: () => void;
   onOpenDesk: (section: DeskSection) => void;
 }
@@ -69,7 +69,7 @@ export function ControlPanelFloat({
   streamOptions,
   cursorMode = false,
   fullscreen = false,
-  pip = false,
+  popOut,
   onOpenDesk,
   ...handlers
 }: ControlPanelFloatProps) {
@@ -128,7 +128,7 @@ export function ControlPanelFloat({
       gridView,
       cursorMode,
       fullscreen,
-      pip,
+      popOut,
       quiet: { on: quiet.on, disabled: quietDisabled, toggle: setQuiet },
       pagesOpen,
       onPages: setPagesOpen,

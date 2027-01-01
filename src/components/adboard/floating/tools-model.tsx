@@ -1,5 +1,6 @@
 "use client";
 
+import type { PopOutModel } from "@/components/adboard/pop-out";
 import type { ForcePortraitModel } from "@/hooks/use-force-portrait";
 import type { ReactNode } from "react";
 import {
@@ -80,8 +81,7 @@ export interface ToolHandlers {
   onRotate?: () => void;
   fullscreen: boolean;
   onFullscreen?: () => void;
-  pip: boolean;
-  onPip?: () => void;
+  popOut?: PopOutModel;
   quiet: { on: boolean; disabled: boolean; toggle: (on: boolean) => void };
   pagesOpen: boolean;
   onPages: (open: boolean) => void;
@@ -179,7 +179,7 @@ export function buildToolItems(h: ToolHandlers): ToolItems {
       run: () => h.quiet.toggle(!h.quiet.on),
     },
   ];
-  const { onInstallFile, onCursorModeChange, onRestart, onOpenInfo, onQuickActions, onRotate, onFullscreen, onPip, onOpenMacros } = h;
+  const { onInstallFile, onCursorModeChange, onRestart, onOpenInfo, onQuickActions, onRotate, onFullscreen, popOut, onOpenMacros } = h;
   if (onInstallFile) {
     items.push({
       id: "apk",
@@ -254,15 +254,15 @@ export function buildToolItems(h: ToolHandlers): ToolItems {
       run: onFullscreen,
     });
   }
-  if (onPip) {
+  if (popOut) {
     items.push({
       id: "pip",
-      label: "Pop out (always on top)",
+      label: popOut.label,
       icon: <PictureInPicture2 className={ICON} />,
-      pressed: h.pip,
-      disabled: h.offline,
+      pressed: popOut.active,
+      disabled: popOut.disabled,
       data: { "data-pip-toggle": "" },
-      run: onPip,
+      run: popOut.toggle,
     });
   }
   if (onOpenMacros) {

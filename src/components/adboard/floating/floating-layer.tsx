@@ -1,5 +1,6 @@
 "use client";
 
+import type { PopOutModel } from "@/components/adboard/pop-out";
 import { createPortal } from "react-dom";
 import { useEffect, useState } from "react";
 import { ControlPanelFloat } from "@/components/adboard/floating/control-panel-float";
@@ -39,8 +40,7 @@ export interface FloatingLayerProps {
   onRotate?: () => void;
   fullscreen?: boolean;
   onFullscreen?: () => void;
-  pip?: boolean;
-  onPip?: () => void;
+  popOut?: PopOutModel;
   onToggleGrid: () => void;
   onOpenDesk: (section: DeskSection) => void;
 }
@@ -90,8 +90,7 @@ export function FloatingLayer(props: FloatingLayerProps) {
         onRotate={props.onRotate}
         fullscreen={props.fullscreen}
         onFullscreen={props.onFullscreen}
-        pip={props.pip}
-        onPip={props.onPip}
+        popOut={props.popOut}
         onToggleGrid={props.onToggleGrid}
         onOpenDesk={props.onOpenDesk}
       />
