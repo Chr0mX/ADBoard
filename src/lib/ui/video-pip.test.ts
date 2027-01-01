@@ -147,7 +147,7 @@ beforeEach(() => {
 const { CanvasPip, NO_PICTURE, isIosWebkit, pipErrorText, pipSupport, videoPoppedOut } = await import("./video-pip");
 const { createElement: h } = await import("react");
 const { renderToStaticMarkup: draw } = await import("react-dom/server");
-const { PopOutNotice, popOutModel } = await import("@/components/adboard/pop-out");
+const { PopOutNotice, PopOutPrompt, continueInSafari, popOutModel } = await import("@/components/adboard/pop-out");
 
 const open: Array<{ destroy(): void }> = [];
 const player = (canvas: any) => {
@@ -326,6 +326,8 @@ test("another phone, or leaving the page, closes the window and frees everything
   assert.equal(pip.isActive(), false);
 });
 
+const { inSafari, popOutAddress, readPopOutAsk } = await import("./pop-out-link");
+const { safeNext } = await import("@/lib/api/next-url");
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 test("the tool names the phone and waits for its first picture; watching is enough to press it", () => {
   const model = (extra: object) => popOutModel({ name: "S24", active: false, ready: true, offline: false, toggle() {}, ...extra });
@@ -338,7 +340,7 @@ test("the tool names the phone and waits for its first picture; watching is enou
 
 test("the phone app has one Pop out, in Tools, and not a second one above the phone", () => {
   const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
-  assert.doesNotMatch(read("../../components/adboard-m/mobile-app.tsx"), /pop.?out/i);
+  assert.doesNotMatch(read("../../components/adboard-m/mobile-app.tsx"), /PopOutButton|data-pip-toggle/);
   assert.match(read("../../components/adboard/floating/tools-model.tsx"), /id: "pip"/);
 });
 
@@ -349,4 +351,54 @@ test("the message says it only shows, what an iPhone may do, and why it did not 
   assert.match(notice({ ios: true }), /may pause live canvas frames/);
   assert.match(notice({ active: false, error: "The browser refused the pop-out." }), /refused/);
   assert.equal(notice({ active: false }), "");
+});
+
+test("WebKit is asked about the picture that is there, and an empty video is not a yes", async () => {
+  kind = "webkit";
+  const { pip } = player(phone());
+  assert.equal(pip.allowed(), false);
+  pip.keepReady(true);
+  assert.equal(pip.allowed(), true);
+  kind = "webkit-off"; // the Home Screen app, with the picture loaded
+  assert.equal(pip.allowed(), false);
+  kind = "chromium";
+  assert.equal(player(phone()).pip.allowed(), false);
+});
+
+test("the address for Safari carries the phone there, through sign-in, and only once", () => {
+  for (const id of ["s24", "192.168.1.5:5555", "R5#vd1", "a b&c=d?"]) {
+    const address = popOutAddress("https://adboard.example", id);
+    assert.match(address, /^https:\/\/adboard\.example\/m\/control\/\?popout=/);
+    assert.equal(inSafari(address), `x-safari-${address}`);
+    assert.deepEqual(readPopOutAsk(address), { deviceId: id, rest: "/m/control/" });
+    const path = address.slice("https://adboard.example".length);
+    assert.equal(safeNext(path), path);
+  }
+  assert.equal(inSafari("http://192.168.1.2:3847/m/control/?popout=a"), null, "Safari has no such address for http");
+  assert.equal(readPopOutAsk("https://x/m/control/"), null);
+  assert.deepEqual(readPopOutAsk("https://x/m/control/?a=1&popout=s24"), { deviceId: "s24", rest: "/m/control/?a=1" });
+});
+
+test("the large button waits for the picture, and says when the phone is not there", () => {
+  const prompt = (model: object | null, error: string | null = null) => draw(h(PopOutPrompt, { popOut: model && popOutModel({ name: "S24", active: false, ready: true, offline: false, toggle() {}, ...model }), name: "S24", error, onClose() {} }));
+  assert.match(text(prompt({})), /Tap to pop out S24 floats above your other apps\. Keep this tab open\. Not now/);
+  assert.doesNotMatch(prompt({}), / disabled=""/);
+  assert.match(text(prompt({ ready: false })), /Waiting for the picture/);
+  assert.match(prompt({ ready: false }), / disabled=""/);
+  assert.match(text(prompt({ offline: true })), /S24 is offline/);
+  assert.match(text(prompt({}, "The browser refused the pop-out.")), /refused/);
+  assert.match(text(prompt(null)), /not here.*Close/);
+});
+
+test("Safari is opened by the tap itself, and the address stays for when it did not open", () => {
+  const went: string[] = [];
+  const link = { href: "", click: () => void went.push(link.href), remove() {} };
+  Object.assign(globalThis, { document: { createElement: () => link, body: { appendChild() {} } }, window: { location: { origin: "https://adboard.example" } } });
+  const said = continueInSafari("s24");
+  assert.deepEqual(went, ["x-safari-https://adboard.example/m/control/?popout=s24"]);
+  assert.match(said.text, /does not allow Pop out in installed apps/);
+  assert.equal(said.address, "https://adboard.example/m/control/?popout=s24");
+  Object.assign(globalThis, { window: { location: { origin: "http://192.168.1.2:3847" } } });
+  assert.match(continueInSafari("s24").text, /Open this address in Safari/);
+  assert.equal(went.length, 1);
 });

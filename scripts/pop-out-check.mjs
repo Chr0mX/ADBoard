@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /*
  * Presses Pop out in headless Chromium, on the desktop page and in the phone app at 390 px, in a light and a dark theme:
- * in Chromium's own way, and with Safari's own calls made up, as an iPhone has them.
+ * in Chromium's own way, and with Safari's own calls made up, as an iPhone has them. Also the way from the Home Screen app to
+ * Safari, over plain http, where only the address is given.
  *
  *   ADBOARD_FORCE_MOCK=1 ADBOARD_MOCK_IOS=1 ADBOARD_VIDEO_SOURCE=testpattern ADBOARD_DATA_DIR=<temp folder> cargo run -p adboard-agent
  *   NEXT_PUBLIC_AGENT_URL=http://127.0.0.1:3848 npm run dev -- --webpack
@@ -26,6 +27,11 @@ const ok = (good, what, seen = "") => {
   console.log(`${good ? "ok  " : "FAIL"} ${what}${good || seen === "" ? "" : ` (${typeof seen === "string" ? seen : JSON.stringify(seen)})`}`);
 };
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+const homeScreen = () => {
+  // What iOS does in a Home Screen app: the calls are there, and the answer is no.
+  Object.defineProperty(navigator, "standalone", { value: true });
+  HTMLVideoElement.prototype.webkitSupportsPresentationMode = () => false;
+};
 const safari = () => {
   const mode = new WeakMap();
   Object.assign(HTMLVideoElement.prototype, {
@@ -190,6 +196,65 @@ const one = async (app, theme, as) => {
   ok(!input.length, say("nothing was sent to a phone"), input);
   await context.close();
 };
+/** From the Home Screen app to Safari: the address it gives, then the large button there. */
+const handover = async (theme) => {
+  const say = (text) => `[home screen ${theme}] ${text}`;
+  const fresh = async (installed) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: theme, userAgent: IPHONE, deviceScaleFactor: args.shots ? 2 : 1 });
+    await context.addInitScript(() => delete window.documentPictureInPicture);
+    await context.addInitScript(safari);
+    if (installed) await context.addInitScript(homeScreen);
+    const page = await context.newPage();
+    page.setDefaultTimeout(20_000);
+    page.on("pageerror", (error) => errors.push(say(error.message)));
+    // A browser of its own: nothing saved on the agent, only this theme.
+    await page.route("**/api/store/**", (route) => route.fulfill({ json: route.request().method() === "PUT" ? { rev: 1 } : { rev: 0, value: null }, headers: { "access-control-allow-origin": URL_, "access-control-allow-credentials": "true" } }));
+    await context.addInitScript((mode) => localStorage.setItem("adboard-theme-mode", mode), theme);
+    return page;
+  };
+  const shot = (page, name) => args.shots && page.screenshot({ path: `${args.shots}/handover-${theme}-${name}.png` });
+  const app = await fresh(true);
+  await app.goto(`${URL_}/m/control/`, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  await app.locator("[data-m-strip-phone=s23]").tap();
+  await app.waitForTimeout(1500);
+  const tool = app.locator(":is([data-tools-layout], [data-tools-list]) [data-pip-toggle]");
+  if (!(await tool.count())) {
+    const key = app.locator("[data-tools-side-key]");
+    if (await key.count()) await key.tap();
+    await app.waitForTimeout(200);
+    const view = app.locator("[data-tools-group=view]");
+    if (!(await tool.count()) && (await view.count())) await view.tap();
+  }
+  await tool.tap();
+  const notice = app.locator("[data-pop-out-notice=error]");
+  await notice.waitFor();
+  const said = (await notice.innerText()).replace(/\s+/g, " ");
+  const address = /https?:\S+popout=\S+/.exec(said)?.[0] ?? "";
+  ok(/does not allow Pop out in installed apps/.test(said) && address.endsWith("popout=s23"), say("says why and gives the address"), said);
+  ok(await app.evaluate(() => document.documentElement.scrollWidth <= innerWidth), say("nothing past the edge"));
+  await shot(app, "app");
+  await app.context().close();
+
+  const tab = await fresh(false);
+  await tab.goto(address, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  const prompt = tab.locator("[data-pop-out-prompt=ready]");
+  await prompt.waitFor();
+  ok((await tab.evaluate(() => document.documentElement.classList.contains("dark"))) === (theme === "dark"), say("the theme is on"));
+  await shot(tab, "safari");
+  const big = prompt.getByRole("button", { name: /^Pop out .*: S23$/ });
+  const box = await big.boundingBox();
+  ok(box.width > 300 && box.height > 170, say("Safari shows one large button for the same phone"), box);
+  ok(!(await tab.evaluate(() => location.search)), say("a reload does not ask again"));
+  await big.tap();
+  await tab.locator("[data-pop-out-notice=active]").waitFor();
+  ok(!(await tab.locator("[data-pop-out-prompt]").count()), say("one tap floats it and the button goes"));
+  await tab.goto(`${URL_}/m/control/?popout=nobody`, { waitUntil: "domcontentloaded" });
+  await tab.locator("[data-pop-out-prompt=missing]").waitFor();
+  await tab.getByRole("button", { name: "Close", exact: true }).tap();
+  ok(!(await tab.locator("[data-pop-out-prompt]").count()), say("a phone that is not there is said, and closes"));
+  await tab.context().close();
+};
+await Promise.all(["dark", "light"].map((theme) => handover(theme).catch((error) => ok(false, `[home screen ${theme}]`, error.message.slice(0, 500)))));
 await one("desktop", "dark", "document").catch((error) => ok(false, "[desktop document]", error.message.slice(0, 400)));
 for (const as of ["chromium", "webkit"]) await Promise.all(["desktop", "phone"].flatMap((app) => ["dark", "light"].map((theme) => one(app, theme, as).catch((error) => ok(false, `[${app} ${theme} ${as}]`, error.message.slice(0, 400))))));
 ok(!errors.length, "no errors in the page", errors);

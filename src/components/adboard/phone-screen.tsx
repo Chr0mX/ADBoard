@@ -60,7 +60,7 @@ import { useMacroTouches } from "@/lib/macro/runs";
 import { TouchRipples } from "@/components/adboard/macros/preview";
 import { fitVideoBox } from "@/lib/video/fit-box";
 import { postVideoRefresh } from "@/lib/scrcpy/client";
-import { PopOutNotice, popOutModel } from "@/components/adboard/pop-out";
+import { PopOutNotice, PopOutPrompt, continueInSafari, popOutModel } from "@/components/adboard/pop-out";
 import { RotateHint } from "@/components/adboard/force-portrait";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { AppShortcuts } from "@/components/adboard/app-shortcuts";
@@ -126,6 +126,9 @@ interface PhoneScreenProps {
   controlsDock?: "bottom" | "left" | "right";
   /** Long press on the phone taskbar. Without it the Settings page opens. */
   onEditTaskbar?: () => void;
+  /** The address asked to pop this phone out: show the large button. */
+  popOutAsked?: boolean;
+  onPopOutAnswered?: () => void;
   onNav: (action: NavAction["type"]) => void;
   onInstall: (file: File) => Promise<string>;
   lastTap: TapBroadcast | null;
@@ -158,6 +161,8 @@ export function PhoneScreen({
   onPointer,
   controlsDock = "bottom",
   onEditTaskbar,
+  popOutAsked = false,
+  onPopOutAnswered,
   controlMode,
   onControlModeChange,
   selectedIds,
@@ -466,7 +471,7 @@ export function PhoneScreen({
   // Chrome and Edge on a computer have a window that takes input too, for the big picture. Whichever is open counts first.
   const inDocument = docPip.active || (docPip.supported && !gridView && !videoPip.active);
   const pip = inDocument ? docPip : videoPip;
-  const [pipError, setPipError] = useState<{ serial: string; text: string } | null>(null);
+  const [pipError, setPipError] = useState<{ serial: string; text: string; address?: string } | null>(null);
   const toggleFullscreen = fullscreen.supported
     ? () => void fullscreen.toggle().then((error) => error && actions.setNote(error))
     : undefined;
@@ -485,8 +490,14 @@ export function PhoneScreen({
       const serial = device?.serial ?? "";
       // Straight from the tap: an iPhone opens the window for nothing later.
       const opening = !pip.active;
+      if (device && !inDocument && videoPip.needsSafari()) {
+        setPipError({ serial, ...continueInSafari(device.id) });
+        if (floatingChrome) minimizeFloatingPanels();
+        return;
+      }
       void pip.toggle().then((text) => {
         if (text) setPipError({ serial, text });
+        else if (opening) onPopOutAnswered?.();
         // The phone app's Tools lie over the line that says what happened.
         if (opening && floatingChrome) minimizeFloatingPanels();
       });
@@ -501,6 +512,7 @@ export function PhoneScreen({
       active={videoPip.active}
       ios={videoPip.ios}
       error={pipError && pipError.serial === device?.serial ? pipError.text : null}
+      address={pipError?.address}
       onExit={popOut.toggle}
       onClearError={() => setPipError(null)}
     />
@@ -1551,6 +1563,14 @@ export function PhoneScreen({
         />
       )}
       {!floatingChrome && popOutNotice}
+      {popOutAsked && device && (
+        <PopOutPrompt
+          popOut={popOut}
+          name={device.name}
+          error={pipError?.serial === device.serial ? pipError.text : null}
+          onClose={() => onPopOutAnswered?.()}
+        />
+      )}
       {actions.dialog}
       {quickAnchor && (
         <QuickActionsMenu

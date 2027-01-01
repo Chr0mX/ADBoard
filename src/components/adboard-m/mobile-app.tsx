@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { PopOutPrompt } from "@/components/adboard/pop-out";
+import { readPopOutAsk } from "@/lib/ui/pop-out-link";
 import { usePathname, useRouter } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { ControlModes } from "@/components/adboard/control-modes";
@@ -62,7 +64,7 @@ const ALL_MORE_SECTIONS = DESK_SECTIONS.filter((item) => (MORE_SECTION_IDS as re
 
 /**
  * ADBoard Mobile: one phone-first UI for the browser and the installed app
- * (it never checks whether it is installed). Control is the full-screen phone; every
+ * (only Pop out checks whether it is installed). Control is the full-screen phone; every
  * other section sits between a slim header and the bottom navigation. All
  * device state, video and macro logic is the same code the desktop uses.
  */
@@ -122,6 +124,22 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     selectDevice({ deviceId, ctrlKey: false, shiftKey: false, metaKey: false });
     clearSelected(); // the phone you pick is the one you control
   };
+  // The Home Screen app sent the person here to pop a phone out (see `@/lib/ui/pop-out-link`).
+  const [askedPhone, setAskedPhone] = useState<string | null>(null);
+  useEffect(() => {
+    const ask = readPopOutAsk(window.location.href);
+    if (!ask) return;
+    window.history.replaceState(window.history.state, "", ask.rest);
+    setTimeout(() => setAskedPhone(ask.deviceId), 0);
+  }, []);
+  const askedIsHere = askedPhone !== null && devices.some((device) => device.id === askedPhone);
+  useEffect(() => {
+    if (!askedPhone || !askedIsHere) return;
+    selectDevice({ deviceId: askedPhone, ctrlKey: false, shiftKey: false, metaKey: false });
+    clearSelected();
+    // Once for each ask: picking another phone afterwards is the person's choice.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedPhone, askedIsHere]);
   // The ticks show who gets your touches: the viewed phone in Selected, the ticked ones in Multi, every online phone in All.
   const controlledIds = new Set(
     controlMode === "all"
@@ -210,7 +228,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
     <DeskProvider
       value={{ section, focusTool, openedFor, devices, activeDevice, targets: broadcastTargets, sessions, lastSeen, open, selectDevice }}
     >
-      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v84">
+      <div className="pc-shell fixed flex flex-col overflow-hidden" data-m-app data-ui-build="adboard-m-v85">
         <div className="pc-atmosphere" aria-hidden />
         <div data-m-top-cap aria-hidden />
         {showHeader && (
@@ -341,6 +359,8 @@ export function MobileApp({ children }: { children?: ReactNode }) {
                 showDevicesButton
                 onOpenDevices={() => go("/m/devices/")}
                 onEditTaskbar={() => setTaskbarOpen(true)}
+                popOutAsked={askedPhone !== null && askedPhone === activeId}
+                onPopOutAnswered={() => setAskedPhone(null)}
                 onKeyboardChange={setKeyboardOn}
                 onMouseChange={setMouseOn}
                 cursorMode={cursorMode}
@@ -365,6 +385,7 @@ export function MobileApp({ children }: { children?: ReactNode }) {
                   setStoredMacroDock(next ? "open" : "closed");
                 }}
               />
+              {askedPhone && !askedIsHere && <PopOutPrompt popOut={null} name="" error={null} onClose={() => setAskedPhone(null)} />}
               {keyboardOn && !gridView && (
                 <TypeOnPhone
                   onType={typeOnPhone}

@@ -121,6 +121,11 @@ export class CanvasPip {
   };
   isActive = () => this.on;
 
+  /** Would WebKit open the window now? Only a video with a picture can tell, so "no" can also mean "not yet". */
+  allowed(): boolean {
+    return this.sized() && this.video?.webkitSupportsPresentationMode?.(PIP) === true;
+  }
+
   /** WebKit only: have the video loaded before anybody taps. */
   keepReady(on: boolean) {
     this.ready = on;

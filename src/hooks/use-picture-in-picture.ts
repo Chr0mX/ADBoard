@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { CanvasPip, NO_PICTURE, isIosWebkit, pipSupport, type PipMode } from "@/lib/ui/video-pip";
+import { readStandalone } from "@/lib/pwa/standalone";
 import { videoCanvas } from "@/lib/video/hub";
 
 /*
@@ -66,5 +67,8 @@ export function usePictureInPicture(serial: string | null, offline: boolean) {
     return mode === "unsupported" ? Promise.resolve(reason || NO_PICTURE) : pip.open();
   }, [mode, pip, reason]);
 
-  return { active, ready, supported: mode !== "unsupported", mode, ios, toggle };
+  /** In the Home Screen app of an iPhone or iPad, which iOS gives no window. Asked each time, for the day it does. */
+  const needsSafari = useCallback(() => ios && readStandalone() && !pip.isActive() && !pip.allowed(), [ios, pip]);
+
+  return { active, ready, needsSafari, supported: mode !== "unsupported", mode, ios, toggle };
 }
