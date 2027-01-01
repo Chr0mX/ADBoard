@@ -72,9 +72,11 @@ One dialog covers finding an app, naming it and filing it under a category. **Ed
 
 | Control | What it does |
 |---|---|
-| Drop box ("Drag an APK into the UI") | Drag an APK file onto it, or click it to choose a file. After you choose, it shows the file name. Only files ending in .apk are accepted. |
+| **Upload a file** / **This PC (Files)** | Where the APK comes from: the computer or phone you are browsing with, or the [Files](files.md) area on the ADBoard computer. Only a Global Admin sees this choice, as with Files itself; everyone else uploads. |
+| List of APKs (This PC) | Opens in the **APKs** folder. Press a folder to open it, a name in the path to go back, and an APK to choose it. Only folders and files ending in .apk are listed (not .apks or .xapk). The line below the list says what is chosen, also after you open another folder. The round arrow reads the folder again. |
+| Drop box ("Drag an APK into the UI", Upload a file) | Drag an APK file onto it, or click it to choose a file. After you choose, it shows the file name. Only files ending in .apk are accepted. |
 | Target devices | Tick the phones to install on. |
-| Install | Installs the APK on every ticked phone. It is greyed out until a file is chosen and at least one phone is ticked. |
+| Install | Installs the APK on every ticked phone. An APK from This PC is read by ADBoard itself, so it is not uploaded again. The button is greyed out until a file is chosen and at least one phone is ticked. |
 
 The result list shows "Installed" with a tick for each success, or the reason for a failure. If the app is already on the phone it is updated in place and keeps its data. Phones you did not tick show "Skipped".
 
@@ -144,7 +146,7 @@ Each change shows a result line per phone, then the app is read again. The comma
 
 ### Install an APK on several phones
 
-1. Open **Install APK** and drop the file onto the box.
+1. Open **Install APK** and drop the file onto the box, or press **This PC (Files)** and pick one you uploaded earlier.
 2. Tick the phones.
 3. Press **Install** and read the result list.
 

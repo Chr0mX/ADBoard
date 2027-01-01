@@ -111,7 +111,7 @@ All `POST`, with `{mode, targetIds, …}` (`mode` is `selected`, `multi` or `all
 | `/api/input/clipboard` | Control | `text`, and `paste: true` to paste it as well |
 | `/api/input/clipboard/pull` | Control | Answers with each phone's clipboard |
 | `/api/input/refresh` | View | Asks for a new keyframe; optional `reason` for the log (see [Keyframe requests](#keyframe-requests-retries-and-the-storm-brake)) |
-| `/api/input/install` | Full Admin | The APK as the request body, or a staged upload (below). Headers: `x-adboard-filename`, `x-adboard-targets` (comma-separated ids), `x-adboard-mode` |
+| `/api/input/install` | Full Admin | The APK as the request body, a staged upload (below), or a file already in Files: `x-adboard-host-file` with its percent-encoded path and no body (Global Admin only, up to 256 MB). Headers: `x-adboard-filename` (not with a file in Files), `x-adboard-targets` (comma-separated ids), `x-adboard-mode` |
 
 ### Leader and followers
 

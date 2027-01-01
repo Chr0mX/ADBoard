@@ -10,6 +10,7 @@ import { categoriesOf } from "@/lib/desk/apps";
 import { AppEditor } from "@/components/adboard/desk/app-editor";
 import { AppControls } from "@/components/adboard/desk/app-controls";
 import { useDesk } from "@/components/adboard/desk/desk-context";
+import { InstallBox } from "@/components/adboard/desk/install-box";
 import {
   ConfirmDialog,
   PanelFrame,
@@ -196,7 +197,7 @@ export function AppsPanel() {
       )}
 
       {tab === "install" && (
-        <InstallBox devices={desk.devices} checked={checked} onChange={setChecked} onDone={setRows} rows={rows} />
+        <InstallBox devices={desk.devices} checked={checked} onChange={setChecked} onDone={setRows} rows={rows} prompt="Drag an APK into the UI" />
       )}
 
       {tab === "packages" && (
@@ -233,87 +234,6 @@ function Mini({ label, name, onClick }: { label: string; name: string; onClick: 
     <button type="button" className="pc-toggle pc-toggle-sm h-9 px-3 text-xs" aria-label={name} onClick={onClick}>
       {label}
     </button>
-  );
-}
-
-function InstallBox({
-  devices,
-  checked,
-  onChange,
-  onDone,
-  rows,
-}: {
-  devices: Device[];
-  checked: Set<string>;
-  onChange: (next: Set<string>) => void;
-  onDone: (rows: ResultRow[]) => void;
-  rows: ResultRow[];
-}) {
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const targets = picked(devices, checked);
-
-  return (
-    <div className="flex flex-col gap-3">
-      <label
-        data-apk-drop
-        className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[var(--pc-line)] p-4 text-sm"
-        onDragOver={(event) => event.preventDefault()}
-        onDrop={(event) => {
-          event.preventDefault();
-          const next = event.dataTransfer.files[0];
-          if (next) setFile(next);
-        }}
-      >
-        {file ? file.name : "Drag an APK into the UI"}
-        <input
-          type="file"
-          accept=".apk"
-          className="sr-only"
-          onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-        />
-      </label>
-      <TargetChecks devices={devices} checked={checked} onChange={onChange} />
-      <PrimaryButton
-        disabled={!file || busy || targets.length === 0}
-        onClick={() => {
-          if (!file) return;
-          setBusy(true);
-          void devicesClient
-            .installApk(targets.length > 1 ? "multi" : "selected", targets, file)
-            .then((result) => {
-              const fromInstall: ResultRow[] = devices.map((device) => {
-                if (!checked.has(device.id)) {
-                  return { deviceId: device.id, deviceName: device.name, state: "skipped", detail: "Skipped" };
-                }
-                const row = result.targets.find((target) => target.deviceId === device.id);
-                const ok = row?.inject === "ok" || row?.inject === "stub";
-                return {
-                  deviceId: device.id,
-                  deviceName: device.name,
-                  state: ok ? "ok" : "error",
-                  detail: ok ? "Installed" : row?.detail || "Failed",
-                };
-              });
-              onDone(fromInstall);
-            })
-            .catch((error: unknown) => {
-              onDone([
-                {
-                  deviceId: "install",
-                  deviceName: "Install",
-                  state: "error",
-                  detail: error instanceof Error ? error.message : "Failed",
-                },
-              ]);
-            })
-            .finally(() => setBusy(false));
-        }}
-      >
-        INSTALL
-      </PrimaryButton>
-      <ResultList rows={rows} />
-    </div>
   );
 }
 

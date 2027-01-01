@@ -80,7 +80,7 @@ const TOKEN_HEADER: &str = "x-adboard-token";
 /// older UIs and agents keep working; never sent by this UI.
 pub const LEGACY_HEADER_PREFIX: &str = "x-phonecontrol-";
 pub const LEGACY_TOKEN_HEADER: &str = "x-phonecontrol-token";
-const HEADER_SUFFIXES: [&str; 10] = ["token", "mode", "targets", "filename", "dest", "dir", "upload", "offset", "conflict", "csrf"];
+const HEADER_SUFFIXES: [&str; 11] = ["token", "mode", "targets", "filename", "host-file", "dest", "dir", "upload", "offset", "conflict", "csrf"];
 /// Ping browser sockets this often. Cloudflare drops a WebSocket after 100 s
 /// without traffic and nginx (Nginx Proxy Manager) after 60 s by default; a
 /// still phone screen sends no video frames at all.

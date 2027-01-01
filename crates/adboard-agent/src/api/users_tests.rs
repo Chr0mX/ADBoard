@@ -1412,3 +1412,33 @@ async fn a_follower_with_a_shorter_screen_than_the_leader_is_still_matched() {
     }
     assert_eq!((follower["done"].as_u64(), follower["unchecked"].as_u64()), (Some(1), Some(0)), "{follower}");
 }
+
+#[tokio::test]
+async fn an_apk_in_files_installs_without_an_upload_for_a_global_admin_only() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    let (_, root_user) = w.user("boss", UserRole::GlobalAdmin);
+    let folder = format!("host-apk-{}", uuid::Uuid::new_v4().simple());
+    let dir = crate::device_ops::files_root().join("APKs").join(&folder);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("my g\u{e4}me+1.apk"), b"PK\x03\x04fake-apk").unwrap();
+    std::fs::write(dir.join("fake.apk"), b"not a zip").unwrap();
+    std::fs::write(dir.join("notes.txt"), b"PK\x03\x04text").unwrap();
+    let apk = format!("APKs/{folder}/my%20g%C3%A4me%2B1.apk");
+    let install = |who: &str, path: String| {
+        let (w, who) = (&w, who.to_string());
+        async move { w.send("POST", "/api/input/install", &who, &[("x-adboard-targets", "s24"), ("x-adboard-host-file", path.as_str())], None).await }
+    };
+
+    // Full Admin on the phone is not enough: Files is the server's.
+    assert_eq!(install(&alice, apk.clone()).await.status(), StatusCode::FORBIDDEN);
+    let done = install(&root_user, apk).await;
+    assert_eq!(done.status(), StatusCode::OK);
+    assert_eq!(json(done).await["targets"][0]["deviceId"], "s24");
+    for path in ["fake.apk", "notes.txt", "gone.apk", "../../../etc/passwd", ""] {
+        let refused = install(&root_user, format!("APKs/{folder}/{path}")).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{path}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -96,15 +96,43 @@ pub(super) async fn clipboard_pull(
         .map_err(|e| (StatusCode::BAD_REQUEST, e))
 }
 
-/// Raw APK body. Headers name the file, the control mode, and the same target ids nav uses.
+/// Names an APK that is already in the Files folder (percent-encoded path); the request then has no body.
+const HOST_FILE_HEADER: &str = "x-adboard-host-file";
+
+/// The APK named by `x-adboard-host-file`: its file name and bytes. Files is a Global Admin's, so this is too.
+async fn host_apk(ctx: &Ctx, path: &str) -> Result<(String, Bytes), (StatusCode, String)> {
+    if ctx.require_admin("install from Files").is_err() {
+        return Err((StatusCode::FORBIDDEN, "Installing from Files needs a Global Admin.".into()));
+    }
+    let bad = |why: String| (StatusCode::BAD_REQUEST, why);
+    let path = crate::device_ops::host_path(&crate::device_ops::files_root(), &percent_decode(path)).map_err(bad)?;
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
+    let meta = tokio::fs::metadata(&path).await.map_err(|_| bad(format!("{name} is not in Files any more")))?;
+    if !meta.is_file() {
+        return Err(bad("only .apk files can be installed".into()));
+    }
+    if meta.len() > crate::uploads::MAX_UPLOAD_BYTES {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "the APK is larger than 256 MB".into()));
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(|e| bad(e.to_string()))?;
+    Ok((name, Bytes::from(bytes)))
+}
+
+/// Raw APK body, a staged upload, or a file in Files. Headers name the file, the control mode, and the same target ids nav uses.
 pub(super) async fn input_install(
     State(state): State<AppState>,
     ctx: Ctx,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Json<InstallBroadcast>, (StatusCode, String)> {
-    let body = crate::uploads::request_body(&ctx.owner_key(), &headers, body).await?;
-    let filename = header_str(&headers, "x-adboard-filename").unwrap_or("");
+    let (filename, body) = match header_str(&headers, HOST_FILE_HEADER) {
+        Some(path) => host_apk(&ctx, path).await?,
+        None => (
+            header_str(&headers, "x-adboard-filename").unwrap_or("").to_string(),
+            crate::uploads::request_body(&ctx.owner_key(), &headers, body).await?,
+        ),
+    };
+    let filename = filename.as_str();
     let mode = header_str(&headers, "x-adboard-mode").unwrap_or("selected");
     let targets = header_str(&headers, "x-adboard-targets").unwrap_or("");
     validate_apk_upload(filename, &body).map_err(|e| (StatusCode::BAD_REQUEST, e))?;

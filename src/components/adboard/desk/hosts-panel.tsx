@@ -85,17 +85,17 @@ export function HostsPanel({ desktop = false }: { desktop?: boolean } = {}) {
                   <table className="w-full table-fixed border-collapse text-left text-sm">
                     <thead>
                       <tr className="text-xs text-[var(--pc-muted)]">
-                        <th scope="col" className="w-[38%] py-1.5 font-medium">Phone</th>
-                        <th scope="col" className="w-[26%] py-1.5 font-medium">Model</th>
-                        <th scope="col" className="w-[22%] py-1.5 font-medium">Screen</th>
+                        <th scope="col" className="w-[27%] py-1.5 font-medium">Phone</th>
+                        <th scope="col" className="w-[43%] py-1.5 font-medium">Model</th>
+                        <th scope="col" className="w-[16%] py-1.5 font-medium">Screen</th>
                         <th scope="col" className="py-1.5 text-right font-medium">Status</th>
                       </tr>
                     </thead>
                     <tbody>
                       {devices.map((device) => (
                         <tr key={device.id} className="border-t border-[var(--pc-line)]" data-host-device={device.id}>
-                          <td className="truncate py-2 pr-3 text-[var(--pc-ink)]">{device.name}</td>
-                          <td className="truncate py-2 pr-3 font-mono text-xs text-[var(--pc-muted)]" title={device.modelName ? `${device.modelName} (${device.model})` : device.model}>
+                          <td className="[overflow-wrap:anywhere] py-2 pr-3 text-[var(--pc-ink)]">{device.name}</td>
+                          <td className="[overflow-wrap:anywhere] py-2 pr-3 font-mono text-xs text-[var(--pc-muted)]" title={device.modelName ? `${device.modelName} (${device.model})` : device.model}>
                             {device.modelName ?? device.model}
                           </td>
                           <td className="py-2 pr-3 font-mono text-xs text-[var(--pc-muted)]">
@@ -139,8 +139,8 @@ export function HostsPanel({ desktop = false }: { desktop?: boolean } = {}) {
               {devices.map((device) => (
                 <div key={device.id} className="flex items-center justify-between gap-3 border-b border-[var(--pc-line)] py-2 last:border-b-0">
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate text-sm">{device.modelName ?? device.model}</span>
-                    {device.modelName && <span className="truncate font-mono text-meta text-[var(--pc-muted)]">{device.model}</span>}
+                    <span className="[overflow-wrap:anywhere] text-sm">{device.modelName ?? device.model}</span>
+                    {device.modelName && <span className="[overflow-wrap:anywhere] font-mono text-meta text-[var(--pc-muted)]">{device.model}</span>}
                   </span>
                   <span
                     className={`shrink-0 text-meta ${device.status === "online" ? "text-[var(--pc-signal)]" : "text-[var(--pc-muted)]"}`}

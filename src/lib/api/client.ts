@@ -81,6 +81,8 @@ export interface DevicesClient {
     targets: Device[],
     file: File,
   ): Promise<InstallBroadcast>;
+  /** Install an APK that is already in Files (its path there); the agent reads it itself, so nothing is uploaded. */
+  installHostApk(mode: ControlMode, targets: Device[], path: string): Promise<InstallBroadcast>;
   runCommand(
     targets: Device[],
     op: string,
@@ -353,6 +355,10 @@ export function createMockDevicesClient(): DevicesClient {
       };
     },
 
+    async installHostApk(mode, targets, path) {
+      return this.installApk(mode, targets, new File([], path.split("/").pop() ?? ""));
+    },
+
     async runCommand(targets, op, arg, arg2) {
       return {
         id: `cmd-${Date.now()}`,
@@ -370,10 +376,12 @@ export function createMockDevicesClient(): DevicesClient {
       };
     },
 
-    async listHostFiles() {
+    async listHostFiles(path = "") {
+      if (path) return [];
       return [
         { name: "Screenshots", path: "Screenshots", dir: true, size: 0 },
         { name: "Downloads", path: "Downloads", dir: true, size: 0 },
+        { name: "APKs", path: "APKs", dir: true, size: 0 },
       ];
     },
 
@@ -584,6 +592,19 @@ export function createAgentDevicesClient(baseUrl: string): DevicesClient {
       if (!res.ok) {
         throw await responseError(res, "agent install failed");
       }
+      return (await res.json()) as InstallBroadcast;
+    },
+
+    async installHostApk(mode, targets, path) {
+      const res = await agentFetch(`${base}/api/input/install`, {
+        method: "POST",
+        headers: {
+          "X-Adboard-Mode": mode,
+          "X-Adboard-Targets": targets.map((t) => t.id).join(","),
+          "X-Adboard-Host-File": encodeURIComponent(path),
+        },
+      });
+      if (!res.ok) throw await responseError(res, "agent install failed");
       return (await res.json()) as InstallBroadcast;
     },
 

@@ -61,6 +61,15 @@ export function sortItems(items: FileItem[], key: SortKey, desc = false): FileIt
   });
 }
 
+/** Where the picker opens: the folder of Files made for them. */
+export const APK_FOLDER = "APKs";
+
+/** What an install can use from a folder of Files: its folders, then its .apk files, by name. */
+export function apkItems(entries: Omit<FileItem, "mtime">[]): FileItem[] {
+  const usable = entries.filter((entry) => entry.dir || entry.name.toLowerCase().endsWith(".apk"));
+  return sortItems(usable.map((entry) => ({ name: entry.name, path: entry.path, dir: entry.dir, size: entry.size, mtime: 0 })), "name");
+}
+
 export function parentPath(path: string): string {
   const parts = path.split("/").filter(Boolean);
   parts.pop();
