@@ -1442,3 +1442,30 @@ async fn an_apk_in_files_installs_without_an_upload_for_a_global_admin_only() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[tokio::test]
+async fn force_portrait_needs_full_admin_and_only_changes_are_logged() {
+    let w = world();
+    let (alice_id, alice) = w.user("alice", UserRole::Standard);
+    let ask = |arg: &'static str, arg2: Option<&'static str>| {
+        let (w, alice) = (&w, alice.clone());
+        async move { w.send("POST", "/api/device/command", &alice, &[], Some(serde_json::json!({ "targetIds": ["s24"], "op": "forcePortrait", "arg": arg, "arg2": arg2 }))).await }
+    };
+    for level in [Level::View, Level::Control] {
+        w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(level)).unwrap();
+        for arg in ["on", "off", "status"] {
+            assert_eq!(ask(arg, None).await.status(), StatusCode::FORBIDDEN, "{level:?} {arg}");
+        }
+    }
+    w.auth.access.set_grant(&alice_id, Target::Phone("s24".into()), Some(Level::Admin)).unwrap();
+    for (arg, arg2) in [("status", None), ("on", Some("strict")), ("off", None)] {
+        let r = ask(arg, arg2).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(json(r).await["results"][0]["ok"], true, "{arg}");
+    }
+    let log = std::fs::read_to_string(&w.log).unwrap();
+    let logged: Vec<serde_json::Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).filter(|e: &serde_json::Value| e["event"] == auth_log::DEVICE_ACTION && e.to_string().contains("forcePortrait")).collect();
+    let text = logged.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    assert_eq!(logged.len(), 2, "{text}");
+    assert!(text.contains("on strict: ok") && text.contains("off: ok") && text.contains("s24") && text.contains("alice"), "{text}");
+}

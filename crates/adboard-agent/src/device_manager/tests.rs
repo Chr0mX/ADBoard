@@ -1476,3 +1476,39 @@ async fn a_phone_and_its_displays_do_phone_wide_work_once() {
     let _ = state.pull_file("fake-0#vd1", "/sdcard/a.txt").await;
     assert!(calls(&log).starts_with("-s PHONE pull /sdcard/a.txt"), "{}", calls(&log));
 }
+
+/// Force portrait on the mock fleet: a round trip, a display standing for its phone, a refusal, and no iPhones.
+#[tokio::test]
+async fn force_portrait_round_trips_on_the_mock_fleet_and_reports_a_refusal() {
+    let state = AppState::new(Role::Controller, "portrait".into(), "portrait".into(), 0, None);
+    // S23, which no other test locks: the mock phones are shared by all of them.
+    let ids = vec!["s23".to_string(), "pixel".to_string()];
+    let (android, iphone) = (ids[0].clone(), ids[1].clone());
+    let phone = state.list_devices().await.into_iter().find(|d| d.id == android).unwrap();
+    for device in state.inner.devices.write().await.iter_mut().filter(|d| d.id == iphone) {
+        device.platform = adboard_protocol::Platform::Ios;
+    }
+    let ask = |arg: &'static str, arg2: Option<&'static str>| {
+        let (state, ids) = (state.clone(), ids.clone());
+        async move {
+            let request = DeviceCommandRequest { target_ids: ids, op: "forcePortrait".into(), arg: Some(arg.into()), arg2: arg2.map(Into::into) };
+            state.run_command(request).await.unwrap().results
+        }
+    };
+    let of = |results: &[DeviceOpResult], id: &str| results.iter().find(|r| r.device_id == id).unwrap().clone();
+
+    let on = ask("on", Some("strict")).await;
+    assert!(of(&on, &android).output.unwrap().starts_with("on\nmode: strict"));
+    assert_eq!(of(&on, &iphone).error.as_deref(), Some(crate::force_portrait::ANDROID_ONLY));
+    assert!(of(&ask("status", None).await, &android).output.unwrap().starts_with("on\nmode: strict"));
+
+    // Its virtual display asks the phone, never `<serial>#vd1`.
+    let display = Device { serial: format!("{}#vd1", phone.serial), ..phone.clone() };
+    assert!(state.command_one(&display, "forcePortrait", Some("status"), None).await.output.unwrap().starts_with("on\nmode: strict"));
+
+    assert!(of(&ask("off", None).await, &android).output.unwrap().starts_with("off"));
+    crate::force_portrait::mock::phone(&phone.serial, "14").lock().unwrap().refuses = true;
+    let refused = of(&ask("on", None).await, &android);
+    assert!(!refused.ok && refused.error.unwrap().contains("refused accelerometer_rotation"));
+    assert!(of(&ask("status", None).await, &android).output.unwrap().starts_with("off"));
+}

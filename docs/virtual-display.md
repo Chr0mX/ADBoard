@@ -33,7 +33,7 @@ A virtual display is a screen, not a phone: the power button, the settings, the 
 |---|---|
 | Touch, keys, typing, clipboard, Rotate, Reconnect video, Refresh | On the display, over its own scrcpy session |
 | Open an app (`launch`), type (`text`), start an activity (`intent start`), `input …` and `am start …` in a shell line | adb runs it on the phone **and names the display** (`input -d`, `am start --display`). When the display's number is not known yet it is an error, never a fallback to the phone's own screen |
-| Reboot, Shutdown, Restart ADB, Stay awake, mute, tweaks, Shizuku, install, uninstall, force stop, clear data, app controls, files, push and pull, any other shell line, logcat, app icons, device information, and everything in Diagnostics but the stream | On its phone (`adb -s <real serial>`). When the phone and its displays are all targets, the phone does it once and the result is given for each |
+| Reboot, Shutdown, Restart ADB, Stay awake, Force portrait (`forcePortrait`), mute, tweaks, Shizuku, install, uninstall, force stop, clear data, app controls, files, push and pull, any other shell line, logcat, app icons, device information, and everything in Diagnostics but the stream | On its phone (`adb -s <real serial>`). When the phone and its displays are all targets, the phone does it once and the result is given for each |
 | Screenshot, screen recording, screen text (OCR, text steps, flows) | Refused: adb can only picture the phone's own screen |
 | Display size | Refused: a display keeps the size it was added with |
 | Open hidden screen (`assistLaunch`) | Refused: the assist key always opens on the phone's own screen |

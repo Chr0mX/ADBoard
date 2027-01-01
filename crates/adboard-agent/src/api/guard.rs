@@ -642,7 +642,7 @@ mod tests {
         for op in ["screenshot", "recordStart", "recordStop", "launch", "forceStop", "text", "mute", "tap", "swipe", "longPress"] {
             assert_eq!(op_level(op), Level::Control, "{op}");
         }
-        for op in ["shell", "uninstall", "clearData", "files", "mkdir", "delete", "rename", "displaySize", "push", "reboot", "shutdown", "restartAdb", "tweak", "intent", "stayAwake", "anythingNew"] {
+        for op in ["shell", "uninstall", "clearData", "files", "mkdir", "delete", "rename", "displaySize", "push", "reboot", "shutdown", "restartAdb", "tweak", "intent", "stayAwake", "forcePortrait", "anythingNew"] {
             assert_eq!(op_level(op), Level::Admin, "{op}");
         }
         // Apps, Controls: each of these changes an app on the phone. `appState` reads like a question and is not one: it

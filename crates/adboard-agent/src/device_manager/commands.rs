@@ -185,6 +185,7 @@ impl AppState {
                 }
                 // The mock iPhone (no adb, no real phone) answers like the mock Android phones.
                 "screenshot" | "recordStart" | "recordStop" | "rotate" if self.inner.adb_path.is_none() => {}
+                "forcePortrait" => return op_error(device, crate::force_portrait::ANDROID_ONLY),
                 _ => return op_error(device, format!("\"{op}\" is not available for iPhones")),
             }
         }
@@ -252,6 +253,10 @@ impl AppState {
                         let on = map.get(&device.serial).copied().unwrap_or(false);
                         op_ok(device, if on { "on".into() } else { "off".into() })
                     }
+                    Err(error) => op_error(device, error),
+                },
+                "forcePortrait" => match crate::force_portrait::mock::run(&device.serial, &device.android_version, arg, arg2).await {
+                    Ok(output) => op_ok(device, output),
                     Err(error) => op_error(device, error),
                 },
                 "stayAwake" => match crate::device_ops::stay_awake_arg(arg) {

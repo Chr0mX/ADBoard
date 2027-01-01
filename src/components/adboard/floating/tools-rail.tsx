@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { SwitchRow } from "@/components/ui/switch";
+import { ForcePortraitControl, RotateHint } from "@/components/adboard/force-portrait";
 import type { ToolItem, ToolsView } from "@/components/adboard/floating/tools-model";
 import { PageList, PinSummary, QualityPicker, StreamReadout, ToolKey } from "@/components/adboard/floating/tools-parts";
 import { useMovable } from "@/components/adboard/floating/use-movable";
@@ -180,6 +181,7 @@ export function ToolsRail({ view }: { view: ToolsView }) {
           onChange={(event) => stream.stayAwake.set(event.target.checked)}
           data-scrcpy-stay-awake
         />
+        <ForcePortraitControl portrait={view.portrait} disabled={stream.offline} look="switches" icon />
       </div>
     );
   } else if (group === "view" && pages.open) {
@@ -189,7 +191,12 @@ export function ToolsRail({ view }: { view: ToolsView }) {
       </div>
     );
   } else if (group === "view") {
-    list = keys(TOOL_GROUP_ORDER.view, "grid w-60 grid-cols-2 gap-0.5");
+    list = (
+      <div className="w-60">
+        {keys(TOOL_GROUP_ORDER.view, "grid grid-cols-2 gap-0.5")}
+        {tools.rotate && <RotateHint ids={view.targetIds} className="px-2 py-1" />}
+      </div>
+    );
   } else if (group === "capture") {
     list = keys(TOOL_GROUP_ORDER.capture, "flex w-40 flex-col gap-0.5");
   } else if (group === "device") {

@@ -10,6 +10,7 @@ import { androidPhones, canDo, isIphone, leftOutLine } from "@/lib/devices/phone
 import type { Device } from "@/lib/devices/types";
 import { displayWarning, phoneCount } from "@/lib/devices/virtual-display";
 import { DeviceInformation } from "@/components/adboard/desk/device-information";
+import { ForcePortraitBatch } from "@/components/adboard/force-portrait";
 import { useDesk } from "@/components/adboard/desk/desk-context";
 import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
 import { RECOVERY, type RecoveryOp } from "@/lib/ui/phone-recovery";
@@ -137,6 +138,7 @@ export function ManagePanel() {
               )}
             </div>
           )}
+          {tab === "actions" && !onlyIphones && <ForcePortraitBatch chosen={ticked} onRows={setRows} />}
           {tab === "info" && (
             <DeviceInformation devices={desk.devices} inspectedId={inspectId} onPick={setInspectId} onShizuku={() => setTab("tweaks")} />
           )}

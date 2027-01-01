@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useForcePortrait } from "@/hooks/use-force-portrait";
 import { useStayAwake } from "@/hooks/use-stay-awake";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
 import { useScrcpyOptions } from "@/hooks/use-scrcpy-options";
@@ -79,7 +80,9 @@ export function ControlPanelFloat({
   const [, setSettingsCategory] = useStoredString(SETTINGS_CATEGORY_KEY);
   const desk = useDeskOptional();
   const quiet = useQuietMode();
-  const stayAwake = useStayAwake((desk?.devices ?? []).filter((d) => targetIds.includes(d.id)));
+  const targetDevices = (desk?.devices ?? []).filter((d) => targetIds.includes(d.id));
+  const stayAwake = useStayAwake(targetDevices);
+  const portrait = useForcePortrait(targetDevices);
   const { pins, togglePin, resetPins, atLimit, maxPins } = useTaskbarPins();
   // Called here, not in a layout: phone audio plays from this hook and must survive folding.
   const { options, apply, note, setNote, audioNote, audioError } = useScrcpyOptions({
@@ -161,6 +164,8 @@ export function ControlPanelFloat({
         onOpenDesk("settings");
       },
     },
+    portrait,
+    targetIds,
     pin: {
       editing: pinEditing,
       pins,

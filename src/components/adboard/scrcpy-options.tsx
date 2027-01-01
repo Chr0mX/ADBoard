@@ -9,6 +9,8 @@ import { PHONE_DISPLAY_LABEL, PHONE_SIZES } from "@/lib/devices/display-size";
 import { CUSTOM_DEFAULTS, STREAM_PRESETS, edgeText, presetText } from "@/lib/scrcpy/stream-settings";
 import { usePhoneDisplaySize } from "@/hooks/use-phone-display-size";
 import { useScrcpyOptions } from "@/hooks/use-scrcpy-options";
+import { ForcePortraitControl } from "@/components/adboard/force-portrait";
+import { useForcePortrait } from "@/hooks/use-force-portrait";
 import { useStayAwake } from "@/hooks/use-stay-awake";
 import { useQuietMode } from "@/hooks/use-quiet-mode";
 import { Moon } from "lucide-react";
@@ -41,6 +43,7 @@ export function ScrcpyOptions({
   const desk = useDesk();
   const targetDevices = desk.devices.filter((device) => targetIds.includes(device.id));
   const stayAwake = useStayAwake(targetDevices);
+  const portrait = useForcePortrait(targetDevices);
   const quiet = useQuietMode();
   const [clipboardSync] = useStoredFlag(CLIPBOARD_SYNC_KEY, false);
   const clipboardStatus = useClipboardSyncStatus();
@@ -192,6 +195,7 @@ export function ScrcpyOptions({
           Stay awake keeps the phone awake while it is connected and does not turn its screen off. Quiet Mode turns the screen off and mutes every
           online phone, not only the targets.
         </TouchHint>
+        <ForcePortraitControl portrait={portrait} disabled={disabled} look="toggles" />
         <ClipboardFields targetIds={targetIds} serial={serial} disabled={disabled} start={start} setNote={setNote} />
       </div>
       {custom ? (

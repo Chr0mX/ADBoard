@@ -210,6 +210,7 @@ pub(super) async fn device_command(
     let read_only = match op.as_str() {
         "shizuku" => !matches!(body.arg.as_deref(), Some("start" | "install" | "reinstall")),
         "diag" | "deviceInfo" => true,
+        "forcePortrait" => crate::force_portrait::only_reads(body.arg.as_deref()),
         "tweak" => matches!(body.arg2.as_deref(), None | Some("status")),
         _ => false,
     };
@@ -221,6 +222,8 @@ pub(super) async fn device_command(
         // Paths and package names are worth keeping; typed text, shell commands and clipboard are not.
         let detail = match op.trim() {
             "delete" | "rename" | "mkdir" | "copy" | "uninstall" | "launch" | "forceStop" | "clearData" => arg.unwrap_or_default(),
+            // on strict, on, off
+            "forcePortrait" => [arg, arg2].into_iter().flatten().collect::<Vec<_>>().join(" "),
             // The second argument says what was done to the app: suspend, disable, uninstallUser, ...
             "appState" => format!("{} {}", arg2.unwrap_or_default(), arg.unwrap_or_default()),
             _ => String::new(),

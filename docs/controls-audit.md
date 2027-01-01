@@ -35,6 +35,7 @@ Testing used the mock fleet (`ADBOARD_FORCE_MOCK=1`) in Chromium at desktop and 
 | --- | --- | --- |
 | Keyboard, Mouse / Cursor, Touch | Existing | Tools, toolbar, taskbar pins |
 | Screen Rotation | **Added** | scrcpy `ROTATE_DEVICE` control message, op `rotate`. In More tools, the phone Tools, and as a pin. Needs the live screen to be running. (**device**) |
+| Force portrait | **Added** | Op `forcePortrait`, Full Admin. Standard: `accelerometer_rotation 0` and `user_rotation 0`. Strict adds `wm fixed-to-user-rotation -d 0 enabled` (Android 12+) or `wm set-fix-to-user-rotation -d 0 enabled` (Android 10 and 11). Off puts back what the phone had. In the phone Tools, More tools and Manage → Actions; not a taskbar pin, like Stay awake. Android phones only, not virtual displays. (**device**) |
 | Fullscreen | **Added** | Browser fullscreen; Esc leaves. Separate from Fill window, which is unchanged. Hidden where the browser has no element fullscreen (iPhone Safari). |
 | Stay Awake | **Added** | `svc power stayon true/false`. The state is read back from `stay_on_while_plugged_in`. It does not change Screen off. (**device**) |
 | Screen Off | Existing | scrcpy `SET_DISPLAY_POWER`. Different from Power off (`reboot -p`). |
@@ -81,7 +82,7 @@ In the phone Tools, Rotate, Fullscreen and Pop out sit with the other view tools
 
 ## Not verifiable here
 
-- Real-phone behaviour of rotate, stay awake, custom bitrate / FPS and clipboard. The mock fleet returns mock results.
+- Real-phone behaviour of rotate, Force portrait (above all Strict, which phone makers may change), stay awake, custom bitrate / FPS and clipboard. The mock fleet returns mock results.
 - Pop out of live video. Headless Chromium doesn't decode the H264 stream. The picture-in-picture method (canvas → video → PiP) was checked in Chromium on a drawn canvas.
 - Fullscreen on iOS (hidden there).
 - A real cable unplug during a run. Tests simulate it with a phone going offline and with failing gestures.

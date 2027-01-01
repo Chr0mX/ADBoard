@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { androidPhones, canDo, isIphone, isOlderIphone, leftOutLine, type PhoneAction } from "./phone-kind.ts";
+import "../testing/tsx-loader.mjs";
+import type { PhoneAction } from "./phone-kind.ts";
+
+const { androidPhones, canDo, isIphone, isOlderIphone, leftOutLine, portraitPhones } = await import("./phone-kind.ts");
 
 const s24 = { name: "S24" };
 const iphone = { name: "iPhone 15", platform: "ios" as const };
@@ -39,4 +42,9 @@ test("which iPhone it is comes from the agent, not from the phone's name or vers
 test("a question names the phones it leaves out", () => {
   assert.equal(leftOutLine([]), null);
   assert.equal(leftOutLine([iphone, { name: "Lab iPhone" }]), "Not on iPhone 15, Lab iPhone: an iPhone cannot do this.");
+});
+
+test("only a phone's own screen can be kept upright: no iPhone and no virtual display", () => {
+  const phones = [{ id: "a", serial: "R5" }, { id: "b", serial: "R5#vd1" }, { id: "c", serial: "192.168.1.5:5555", platform: "android" as const }, { id: "d", serial: "UDID", platform: "ios" as const }];
+  assert.deepEqual(portraitPhones(phones).map((phone) => phone.id), ["a", "c"]);
 });

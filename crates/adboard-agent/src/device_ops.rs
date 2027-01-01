@@ -317,6 +317,10 @@ pub async fn run_adb_op(
             Ok("shutting down".into())
         }
         "mute" => mute_media(adb, serial, arg).await,
+        "forcePortrait" => {
+            let phone = crate::force_portrait::AdbShell { adb, serial };
+            crate::force_portrait::run(&phone, crate::force_portrait::store(), serial, arg, arg2).await
+        }
         "stayAwake" => {
             // `svc power stayon` keeps the phone awake; it does not touch the
             // screen-off (display power) state used by "Screen off".

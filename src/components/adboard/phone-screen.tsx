@@ -60,6 +60,7 @@ import { useMacroTouches } from "@/lib/macro/runs";
 import { TouchRipples } from "@/components/adboard/macros/preview";
 import { fitVideoBox } from "@/lib/video/fit-box";
 import { postVideoRefresh } from "@/lib/scrcpy/client";
+import { RotateHint } from "@/components/adboard/force-portrait";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { AppShortcuts } from "@/components/adboard/app-shortcuts";
 import { DeviceNavBar } from "@/components/adboard/device-nav-bar";
@@ -1068,6 +1069,7 @@ export function PhoneScreen({
               Rotate
             </button>
           )}
+          {canRotate && <RotateHint ids={targetIds} />}
           {toggleFullscreen && (
             <Toggle
               size="md"

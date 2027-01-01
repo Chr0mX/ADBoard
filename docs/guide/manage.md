@@ -41,6 +41,13 @@ The list starts with the phones Control drives, or the phone you opened Manage f
 
 All four ask first, name the phones and say what is interrupted. An iPhone can only do **Reconnect video**; for the other three the box says which iPhones are left out. If a [virtual display](control.md#virtual-displays) is ticked, the box says that the whole phone is affected.
 
+Under these buttons is **Force portrait**, for the ticked Android phones:
+
+| Control | What it does |
+|---|---|
+| Standard / Strict | Standard turns auto-rotate off and keeps the phone upright. Strict also holds apps and games that ask for landscape upright, where Android supports it. |
+| Turn on / Turn off | With more than one phone ticked it asks first, names the phones and counts what it skips (iPhones, virtual displays, offline phones). Off gives each phone back the rotation setting it had before; a phone ADBoard has no earlier setting for gets auto-rotate switched on. |
+
 Reboot and Shutdown ask a little more:
 
 - With one phone ticked, the box is titled "Reboot Device?" or "Shut down device?" and lists the phone's name. Press **Reboot** or **Shutdown** in the box to go ahead, or **Cancel** (or the Escape key) to back out.

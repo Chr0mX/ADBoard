@@ -1,5 +1,6 @@
 "use client";
 
+import type { ForcePortraitModel } from "@/hooks/use-force-portrait";
 import type { ReactNode } from "react";
 import {
   Circle,
@@ -314,6 +315,9 @@ export interface StreamModel {
 export interface ToolsView {
   tools: ToolItems;
   stream: StreamModel;
+  portrait: ForcePortraitModel;
+  /** The phones Rotate turns. */
+  targetIds: readonly string[];
   pin: PinModel;
   pages: { open: boolean; setOpen: (open: boolean) => void; go: (section: DeskSection) => void };
   hide: () => void;

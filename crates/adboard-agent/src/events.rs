@@ -1040,6 +1040,7 @@ fn command_label(op: &str) -> Option<(&'static str, &'static str)> {
         "recordStart" => ("device", "Start recording"),
         "recordStop" => ("device", "Stop recording"),
         "displaySize" => ("device", "Screen size"),
+        "forcePortrait" => ("device", "Force portrait"),
         "appop" => ("app", "App op"),
         "permission" => ("app", "Permission"),
         "standby" => ("app", "Standby bucket"),
@@ -1058,7 +1059,7 @@ fn command_label(op: &str) -> Option<(&'static str, &'static str)> {
 /// successes (a screenshot, an app launch) are only recorded when they fail.
 pub fn record_command(op: &str, arg: Option<&str>, results: &[adboard_protocol::DeviceOpResult]) {
     let Some((category, label)) = command_label(op) else { return };
-    let routine = matches!(op, "screenshot" | "launch" | "forceStop" | "recordStart" | "recordStop");
+    let routine = matches!(op, "screenshot" | "launch" | "forceStop" | "recordStart" | "recordStop" | "forcePortrait");
     for result in results {
         let what = match (op, arg) {
             ("uninstall" | "launch" | "forceStop" | "clearData" | "appop" | "permission" | "standby" | "batteryExempt" | "netBlock" | "appState" | "assistLaunch", Some(package)) => {

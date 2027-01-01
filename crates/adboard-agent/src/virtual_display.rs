@@ -693,7 +693,7 @@ mod tests {
         }
         // Power, settings, apps and files belong to the phone.
         for op in [
-            "reboot", "shutdown", "restartAdb", "mute", "stayAwake", "info", "deviceInfo", "packages", "uninstall", "forceStop",
+            "reboot", "shutdown", "restartAdb", "mute", "stayAwake", "forcePortrait", "info", "deviceInfo", "packages", "uninstall", "forceStop",
             "clearData", "files", "filesDetail", "mkdir", "delete", "rename", "copy", "appDetail", "appop", "permission", "standby",
             "batteryExempt", "netBlock", "appState", "activities", "shizuku", "tweak", "push", "anythingNew",
         ] {

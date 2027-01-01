@@ -217,6 +217,8 @@ The **^** button at the end of the tool row opens a panel with stream options an
 | **Audio** | Plays the phone's sound on your computer. |
 | **Screen off** | Turns the phone's own screen off while you keep controlling it. |
 | **Stay awake** | Stops the phone from going to sleep while connected. It does not turn the screen off. The switch shows what the phone reports: if it refuses, the switch goes back and a note says why. |
+| **Force portrait** | Keeps the phone itself upright: auto-rotate off, portrait on. It stays on the phone until you turn it off, and then the phone gets back the rotation setting it had before. Needs Full Admin on the phone; not for iPhones and virtual displays. |
+| **Force landscape apps too (Strict)** | Shown while Force portrait is on. Also holds apps and games that ask for landscape upright, where Android supports it (Android 10 and newer; some phone makers leave it out). Such an app may be squeezed or get black bars. If the phone cannot do it, the standard lock stays on and a note says why. |
 | **Quiet Mode** | Turns the screen off and mutes the sound on every online Android phone, not only the targets. |
 | **Clipboard** box, **To phone**, **From phone** | Type or paste text in the box and press **To phone** to paste it on the phone. **From phone** copies the phone's clipboard into the box (and your computer's clipboard). |
 | **Sync clipboard** | When on, anything copied on the phone lands on your computer, and Ctrl/Cmd+V on your computer pastes your computer's clipboard on the target phones. |
@@ -231,7 +233,7 @@ A short note appears at the bottom when something fails or finishes.
 | **Restart device** | Reboots the target phones. A confirmation box lists them first; for more than one phone you must type "restart" to confirm. |
 | **Device info** | Opens the Manage tab's info page for the current phone. |
 | **Arrangement** | Opens Grid view with the Arrangement strip showing. |
-| **Rotate** | Turns the phone a quarter turn. Needs the live screen. |
+| **Rotate** | Turns the phone a quarter turn. Needs the live screen. With Force portrait on, it turns the phone out of it until you switch Force portrait on again. |
 | **Fullscreen** | Makes your browser go fullscreen (Esc leaves). This is different from Fill, which only resizes inside the page. |
 | **Pop out** | Opens a small always-on-top window of the phone. In Chrome and Edge you can tap and drag the picture in that window to control the phone. Other browsers get a view-only picture-in-picture window. It needs a live picture. |
 
@@ -415,6 +417,7 @@ Stream settings are at the top of the bottom panel, or under **Stream** on the r
 | **Audio** | Sound from the phone on or off. |
 | **Screen off** | Turns the phone's screen off while you keep control. |
 | **Stay awake** | Keeps the phone awake. |
+| **Force portrait** | Keeps the phone upright, with **Force landscape apps too (Strict)** under it while it is on. |
 
 The tools are keys in the bottom panel and lists on the rail. A tool that is on has the accent colour and a dot.
 

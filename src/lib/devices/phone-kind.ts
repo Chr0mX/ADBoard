@@ -3,6 +3,7 @@
  * Android phones only; the agent refuses it too. Pure: runs under `node --test`.
  */
 import type { Device } from "@/lib/devices/types";
+import { isVirtualKey } from "@/lib/devices/virtual-display";
 
 type Phone = Pick<Device, "platform">;
 
@@ -19,6 +20,11 @@ export function isIphone(phone: Phone | null | undefined): boolean {
 /** The phones that have apps, files, a shell and stream options here. */
 export function androidPhones<T extends Phone>(phones: readonly T[]): T[] {
   return phones.filter((phone) => !isIphone(phone));
+}
+
+/** The phones whose own screen can be kept upright: no iPhones, and no virtual displays, which are not a phone's screen. */
+export function portraitPhones<T extends Pick<Device, "platform" | "serial">>(phones: readonly T[]): T[] {
+  return androidPhones(phones).filter((phone) => !isVirtualKey(phone.serial));
 }
 
 /** An iPhone that WebDriverAgent drives: it cannot be turned, muted or woken from here. */

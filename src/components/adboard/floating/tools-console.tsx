@@ -3,6 +3,7 @@
 import { Check, ChevronDown, PanelRight, Pin } from "lucide-react";
 import { useRef } from "react";
 import { SwitchRow } from "@/components/ui/switch";
+import { ForcePortraitControl, RotateHint } from "@/components/adboard/force-portrait";
 import type { ToolsView } from "@/components/adboard/floating/tools-model";
 import { PageList, PinSummary, QualityPicker, StreamReadout, ToolKey } from "@/components/adboard/floating/tools-parts";
 import { panelKeys } from "@/lib/ui/tools-layout";
@@ -65,6 +66,12 @@ export function ToolsConsole({ view }: { view: ToolsView }) {
                   <StreamReadout stream={stream} />
                 </div>
               )
+            )}
+            {stream.available && !pin.editing && (
+              <div className="border-b border-[var(--pc-line)] pb-1">
+                <ForcePortraitControl portrait={view.portrait} disabled={stream.offline} look="switches" />
+                <RotateHint ids={view.targetIds} className="px-1" />
+              </div>
             )}
             <div className="pc-console-body">
               {stream.available && (

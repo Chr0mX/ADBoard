@@ -21,6 +21,7 @@ mod env;
 mod events;
 mod flow;
 mod follow;
+mod force_portrait;
 mod logcat;
 mod gesture;
 mod hardware_model;
@@ -152,6 +153,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     virtual_display_store::spawn(state.clone());
     // The repeating Quiet / normal cycle also runs here, and survives a restart.
     quiet_cycle::init();
+    force_portrait::store().open(data_dir::config_dir().join("portrait-state.json"));
     quiet_cycle::spawn(state.clone());
     // Record phone and stream changes; send chosen events to Discord.
     notify::start(host_name.clone());

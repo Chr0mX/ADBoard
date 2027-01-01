@@ -6,6 +6,7 @@ import { devicesClient } from "@/lib/api/client";
 import { canDo, leftOutLine, type PhoneAction } from "@/lib/devices/phone-kind";
 import type { Device } from "@/lib/devices/types";
 import { displayWarning, phoneCount } from "@/lib/devices/virtual-display";
+import { portraitOf, readPortrait } from "@/hooks/use-force-portrait";
 import { ConfirmDialog } from "@/components/adboard/desk/bits";
 import { useDeskOptional } from "@/components/adboard/desk/desk-context";
 import { RecoveryDialog } from "@/components/adboard/recovery-dialog";
@@ -132,8 +133,11 @@ export function useDeviceActions({
     void (async () => {
       setBusy(true);
       try {
+        const forced = phones.filter((phone) => (portraitOf(phone.id)?.mode ?? "off") !== "off");
         const response = await devicesClient.runCommand(phones, "rotate");
         setNote(summarize(response.results));
+        // Rotate turns a locked phone too, and it stays turned. The phone does it a moment after it answers.
+        if (forced.length > 0) window.setTimeout(() => void readPortrait(forced), 800);
       } catch (error) {
         setNote(error instanceof Error ? error.message : "Rotate failed");
       } finally {

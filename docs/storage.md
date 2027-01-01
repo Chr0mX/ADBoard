@@ -41,6 +41,7 @@ ADBoard\
 │                    virtual-display.json         virtual displays allowed per phone, once set in Settings, and the displays to open again after a reconnect
 │                    quiet-cycle.json             the Quiet Mode Loop: its times and the phase it is in
 │                    quiet-volumes.json           each phone's volume from before it was muted, to put it back
+│                    portrait-state.json          each phone's rotation from before Force portrait, to put it back when it is turned off (not in the Full backup: it only fits the phones as they are now)
 │                    mcp.settings.json            the MCP server's switches, account and token hash
 │                    auth.json                    the single account of versions before users (read once, then left untouched)
 │                    auth.users.json              accounts: name, role, status, Argon2id hash, last sign-in
