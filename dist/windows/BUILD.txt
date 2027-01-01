@@ -1,8 +1,8 @@
 ADBoard Windows pack
-built:      2027-01-01T05:34:10Z
-commit:     a885980
+built:      2027-01-01T06:18:32Z
+commit:     e8b5b3a
 rustc:      rustc 1.101.0 (4fe83d837 2026-12-22)
 node:       v22.24.0
-ui cache:   pc-shell-v151
-ui/m cache:  adboard-m-v82
-exe sha256: bedd7b178fdb9f3771813c412d83681f6286755bc255e5aed6ad28e80df7a14f
+ui cache:   pc-shell-v152
+ui/m cache:  adboard-m-v83
+exe sha256: 906bd77e6e6a534554088c7cf4d8c906e54c821de1b1cddc0c9ea5222ed28807
