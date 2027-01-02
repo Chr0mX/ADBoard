@@ -35,8 +35,6 @@ const ROTATE_DEVICE: u8 = 11;
 const RESET_VIDEO: u8 = 17;
 /// `AMOTION_EVENT_ACTION_HOVER_MOVE`
 const ACTION_HOVER_MOVE: u8 = 7;
-/// `AMOTION_EVENT_ACTION_HOVER_EXIT`
-const ACTION_HOVER_EXIT: u8 = 10;
 /// `AMOTION_EVENT_BUTTON_PRIMARY`
 const BUTTON_PRIMARY: u32 = 1;
 /// `SC_POINTER_ID_MOUSE` (`-1`). Hover and clicks from a PC mouse use this id.
@@ -165,8 +163,20 @@ impl ControlSender {
         width: u32,
         height: u32,
     ) -> Result<(), String> {
+        // Scrcpy forgets a pointer only on `ACTION_UP`, or on a mouse hover with no button. It files any
+        // other mouse action, `ACTION_HOVER_EXIT` too, as a finger that stays down, and Android then drops
+        // every later touch as an impossible second finger. Its own client sends nothing here either.
+        if phase == PointerPhase::Leave {
+            return Ok(());
+        }
         let msg = encode_pointer(phase, tool, x, y, width, height)?.to_vec();
-        self.send_pointer(phase, msg).await
+        self.send_pointer(phase, msg).await?;
+        if phase == PointerPhase::Cancel {
+            // The cancel ends the touch for the app; this makes scrcpy forget the pointer.
+            let up = encode_pointer(PointerPhase::Up, tool, x, y, width, height)?.to_vec();
+            self.send_pointer(PointerPhase::Up, up).await?;
+        }
+        Ok(())
     }
 
     /// A finger on slot `slot` (0–9). Scrcpy tracks each id separately and
@@ -460,11 +470,10 @@ pub fn encode_pointer(
         }
         PointerTool::Mouse => match phase {
             PointerPhase::Hover => (ACTION_HOVER_MOVE, 0, 0, 0, POINTER_ID_MOUSE),
-            PointerPhase::Leave => (ACTION_HOVER_EXIT, 0, 0, 0, POINTER_ID_MOUSE),
             PointerPhase::Down => (0, 0xffff, BUTTON_PRIMARY, BUTTON_PRIMARY, POINTER_ID_MOUSE),
             PointerPhase::Move => (2, 0xffff, 0, BUTTON_PRIMARY, POINTER_ID_MOUSE),
             PointerPhase::Up => (1, 0, BUTTON_PRIMARY, 0, POINTER_ID_MOUSE),
-            PointerPhase::Cancel => (3, 0, 0, 0, POINTER_ID_MOUSE),
+            PointerPhase::Cancel | PointerPhase::Leave => (3, 0, 0, 0, POINTER_ID_MOUSE),
         },
     };
 
@@ -623,10 +632,40 @@ mod tests {
         assert_eq!(&down[24..28], &1u32.to_be_bytes());
         assert_eq!(&down[28..32], &1u32.to_be_bytes());
 
-        let leave =
-            encode_pointer(PointerPhase::Leave, PointerTool::Mouse, 4, 8, 1080, 2400).unwrap();
-        assert_eq!(leave[1], 10);
-        assert_eq!(&leave[2..10], &u64::MAX.to_be_bytes());
+    }
+
+    /// Scrcpy 3.3.4 keeps a pointer until `ACTION_UP` (or a mouse hover): one left behind blocked every
+    /// later touch on that phone.
+    #[tokio::test]
+    async fn a_mouse_that_leaves_or_a_cancelled_touch_leaves_no_finger_behind() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let reader = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut all = Vec::new();
+            sock.read_to_end(&mut all).await.unwrap();
+            all
+        });
+        let sender = ControlSender::spawn(TcpStream::connect(addr).await.unwrap());
+        for (phase, tool) in [
+            (PointerPhase::Hover, PointerTool::Mouse),
+            (PointerPhase::Leave, PointerTool::Mouse),
+            (PointerPhase::Down, PointerTool::Mouse),
+            (PointerPhase::Cancel, PointerTool::Mouse),
+            (PointerPhase::Down, PointerTool::Finger),
+            (PointerPhase::Cancel, PointerTool::Finger),
+            (PointerPhase::Leave, PointerTool::Finger),
+        ] {
+            sender.touch(phase, tool, 241, 0, 900, 1600).await.unwrap();
+        }
+        drop(sender);
+        let all = tokio::time::timeout(Duration::from_secs(5), reader).await.unwrap().unwrap();
+        let sent: Vec<(u8, u64)> = all
+            .chunks(32)
+            .map(|m| (m[1], u64::from_be_bytes(m[2..10].try_into().unwrap())))
+            .collect();
+        let (mouse, finger) = (POINTER_ID_MOUSE, POINTER_ID_FINGER);
+        assert_eq!(sent, [(7, mouse), (0, mouse), (3, mouse), (1, mouse), (0, finger), (3, finger), (1, finger)]);
     }
 
     #[test]

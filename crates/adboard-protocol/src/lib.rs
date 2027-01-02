@@ -249,7 +249,7 @@ pub enum PointerPhase {
     Cancel,
     /// Mouse moved over the picture with no button down. Scrcpy `ACTION_HOVER_MOVE`.
     Hover,
-    /// Mouse left the picture. Scrcpy `ACTION_HOVER_EXIT`.
+    /// Mouse left the picture. Nothing is sent to an Android phone for it.
     Leave,
 }
 
