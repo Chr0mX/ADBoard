@@ -330,6 +330,8 @@ What your touches do depends on the mode:
 | **Multi** | A touch on a ticked (highlighted) tile goes to all ticked phones. A touch on an unticked tile goes only to that phone. |
 | **All** | A touch on any online tile goes to every online phone. |
 
+**On a computer, the other phones are shown too.** With Multi or All, small live screens of the other phones you control stand left and right of the big one, as many as there is room for; the rest is counted ("3 more in Grid"). Click one to bring it to the middle; that only changes which phone is large and taps nothing. Each is a live picture of its own, so many phones at once use more network and processor.
+
 Hover over the mode switch to see this explained for your current state, such as "Touch on a highlighted tile goes to 2 phones" or "No phones checked - tick Include on a tile". Ticking **Include** in Multi adds or removes a phone from the group. In All mode, unticking a tile means "all except this one": the other online phones are ticked and the mode switches to Multi.
 
 ## Folding the Devices column

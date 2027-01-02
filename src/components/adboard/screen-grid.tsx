@@ -90,13 +90,15 @@ export function ScreenChips({ devices, activeId, onSelect }: Omit<ScreenGridProp
   );
 }
 
-function ScreenTile({
+export function ScreenTile({
   device,
   isActive,
+  label = `Show ${device.name}`,
   onSelect,
 }: {
   device: Device;
   isActive: boolean;
+  label?: string;
   onSelect: (event: SelectionEvent) => void;
 }) {
   const { canvasRef, configured, decodeState, frameSize } = useDeviceVideo(device.serial);
@@ -108,7 +110,7 @@ function ScreenTile({
     <button
       type="button"
       data-screen-tile={device.id}
-      aria-label={`Show ${device.name}`}
+      aria-label={label}
       aria-pressed={isActive}
       onClick={(event) =>
         onSelect({

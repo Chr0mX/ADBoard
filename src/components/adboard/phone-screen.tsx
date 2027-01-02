@@ -62,6 +62,7 @@ import { fitVideoBox } from "@/lib/video/fit-box";
 import { postVideoRefresh } from "@/lib/scrcpy/client";
 import { PopOutNotice, PopOutPrompt, continueInSafari, popOutModel } from "@/components/adboard/pop-out";
 import { RotateHint } from "@/components/adboard/force-portrait";
+import { SideScreens } from "@/components/adboard/side-screens";
 import { ScrcpyOptions } from "@/components/adboard/scrcpy-options";
 import { AppShortcuts } from "@/components/adboard/app-shortcuts";
 import { DeviceNavBar } from "@/components/adboard/device-nav-bar";
@@ -221,6 +222,8 @@ export function PhoneScreen({
   const isIos = isIphone(device);
   const olderIphone = isOlderIphone(device, session?.backend);
   const canRotate = canDo("rotate", device, session?.backend);
+  // What is done here goes to these too (Multi, All): they are shown small beside the big picture.
+  const otherTargets = controlMode === "selected" ? [] : (broadcastTargets ?? []).filter((target) => target.id !== device?.id);
   const controlGroup = controlGroupLabel(controlMode, broadcastTargets ?? [], device?.id);
   const offlineCopy = offlineOverlayCopy(device);
   const captureTargets =
@@ -1224,6 +1227,15 @@ export function PhoneScreen({
             )}
             {!mouseOn && !noInput && <TouchOff onTurnOn={() => onMouseChange(true)} />}
           </div>
+          {!floatingChrome && otherTargets.length > 0 && fitted.width > 0 && (
+            <SideScreens
+              devices={otherTargets}
+              width={Math.floor((stageSize.width - fitted.width) / 2) - 12}
+              height={stageSize.height}
+              top={mouseOn || noInput ? 40 : 92}
+              onFocus={(deviceId) => onFocusDevice?.(deviceId)}
+            />
+          )}
           {sideControls && (
             <div
               data-side-volume
