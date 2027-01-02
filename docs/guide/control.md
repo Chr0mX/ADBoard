@@ -122,6 +122,8 @@ The control mode decides which phones receive your taps, swipes, typing, Back/Ho
 | **Multi** | The phones whose tick box is ticked. The counter shows how many are ticked. |
 | **All** | Every online phone. The counter shows how many are online. |
 
+**On a computer, the other phones are shown too.** With Multi or All, small live screens of the other phones you control stand left and right of the big one, as many as there is room for; the rest is counted ("3 more in Grid"). Click one to bring it to the middle; that only changes which phone is large and taps nothing. Each is a live picture of its own, so many phones at once use more network and processor.
+
 Offline phones never receive input, in any mode.
 
 The mode belongs to this browser: another browser, or a new one, starts with **Selected**, whatever you chose here.
@@ -329,8 +331,6 @@ What your touches do depends on the mode:
 | **Selected** | Goes only to the phone you touched. |
 | **Multi** | A touch on a ticked (highlighted) tile goes to all ticked phones. A touch on an unticked tile goes only to that phone. |
 | **All** | A touch on any online tile goes to every online phone. |
-
-**On a computer, the other phones are shown too.** With Multi or All, small live screens of the other phones you control stand left and right of the big one, as many as there is room for; the rest is counted ("3 more in Grid"). Click one to bring it to the middle; that only changes which phone is large and taps nothing. Each is a live picture of its own, so many phones at once use more network and processor.
 
 Hover over the mode switch to see this explained for your current state, such as "Touch on a highlighted tile goes to 2 phones" or "No phones checked - tick Include on a tile". Ticking **Include** in Multi adds or removes a phone from the group. In All mode, unticking a tile means "all except this one": the other online phones are ticked and the mode switches to Multi.
 
